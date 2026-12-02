@@ -1,6 +1,28 @@
 #include "audio/audio_engine.hpp"
 
+#include <exception>
+#include <string>
+#include <utility>
+
 namespace vmsound::audio {
+namespace {
+
+template <typename Callable>
+[[nodiscard]] core::Result<void> invoke_backend(Callable&& callable, const char* operation) {
+    try {
+        return callable();
+    } catch (const std::exception& exception) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Backend,
+            std::string("Audio backend ") + operation + " threw: " + exception.what());
+    } catch (...) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Backend,
+            std::string("Audio backend ") + operation + " threw a non-standard exception.");
+    }
+}
+
+} // namespace
 
 using core::ErrorCode;
 using core::Result;
@@ -27,8 +49,14 @@ Result<void> AudioEngine::start(const AudioDeviceConfig& config) {
         return Result<void>::failure(ErrorCode::InvalidState, "Audio engine is not stopped.");
     }
 
-    const auto initialized = backend_.initialize(config, &AudioEngine::audio_callback, this);
+    const auto initialized = invoke_backend(
+        [this, &config] {
+            return backend_.initialize(config, &AudioEngine::audio_callback, this);
+        },
+        "initialize"
+    );
     if (!initialized) {
+        // shutdown() is required to be safe after partial initialization.
         backend_.shutdown();
         backend_initialized_ = false;
         state_.store(AudioEngineState::Stopped, std::memory_order_release);
@@ -51,7 +79,7 @@ Result<void> AudioEngine::start(const AudioDeviceConfig& config) {
     // stop() has joined the backend's audio thread.
     active_sample_rate_ = actual_config.sample_rate;
 
-    const auto started = backend_.start();
+    const auto started = invoke_backend([this] { return backend_.start(); }, "start");
     if (!started) {
         backend_.shutdown();
         backend_initialized_ = false;
@@ -72,8 +100,9 @@ Result<void> AudioEngine::stop() {
         return Result<void>::failure(ErrorCode::InvalidState, "Audio engine cannot stop from its current state.");
     }
 
-    // Backend stop contract: quiesce and join all callback invocations before return.
-    const auto stopped = backend_.stop();
+    // Even when stop reports/throws an error, shutdown must quiesce callbacks.
+    // Backend contract: shutdown is safe after partial stop and is noexcept.
+    const auto stopped = invoke_backend([this] { return backend_.stop(); }, "stop");
     backend_.shutdown();
     backend_initialized_ = false;
     state_.store(AudioEngineState::Stopped, std::memory_order_release);

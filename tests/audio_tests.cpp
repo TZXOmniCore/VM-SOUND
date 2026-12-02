@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <stdexcept>
 
 namespace {
 
@@ -45,15 +46,24 @@ public:
         callback_ = callback;
         user_data_ = user_data;
         initialized = true;
+        if (throw_on_initialize) {
+            throw std::runtime_error("simulated initialize failure");
+        }
         return vmsound::core::Result<void>::success();
     }
 
     [[nodiscard]] vmsound::core::Result<void> start() override {
         running = true;
+        if (throw_on_start) {
+            throw std::runtime_error("simulated start failure");
+        }
         return vmsound::core::Result<void>::success();
     }
 
     [[nodiscard]] vmsound::core::Result<void> stop() override {
+        if (throw_on_stop) {
+            throw std::runtime_error("simulated stop failure");
+        }
         running = false;
         return vmsound::core::Result<void>::success();
     }
@@ -74,6 +84,9 @@ public:
     bool initialized{false};
     bool running{false};
     int shutdown_count{0};
+    bool throw_on_initialize{false};
+    bool throw_on_start{false};
+    bool throw_on_stop{false};
 
 private:
     vmsound::audio::AudioCallback callback_{nullptr};
@@ -313,4 +326,49 @@ TEST_CASE("Audio runtime service rejects missing dependencies and invalid config
     REQUIRE_FALSE(config_result);
     REQUIRE(config_result.error().code == vmsound::core::ErrorCode::InvalidArgument);
     REQUIRE(invalid_config.state() == AudioEngineState::Stopped);
+}
+
+TEST_CASE("Audio engine contains backend exceptions and restores a retryable state") {
+    using namespace vmsound::audio;
+
+    FakeAudioBackend backend;
+    DoublingProcessor processor;
+    AudioEngine engine(backend, processor);
+    AudioDeviceConfig config{48000.0, 256U, 0U, 2U};
+
+    backend.throw_on_initialize = true;
+    const auto initialize_result = engine.start(config);
+    REQUIRE_FALSE(initialize_result);
+    REQUIRE(initialize_result.error().code == vmsound::core::ErrorCode::Backend);
+    REQUIRE(engine.state() == AudioEngineState::Stopped);
+    REQUIRE_FALSE(backend.initialized);
+    REQUIRE_FALSE(backend.running);
+    REQUIRE(backend.shutdown_count == 1);
+
+    backend.throw_on_initialize = false;
+    backend.throw_on_start = true;
+    const auto start_result = engine.start(config);
+    REQUIRE_FALSE(start_result);
+    REQUIRE(start_result.error().code == vmsound::core::ErrorCode::Backend);
+    REQUIRE(engine.state() == AudioEngineState::Stopped);
+    REQUIRE_FALSE(backend.initialized);
+    REQUIRE_FALSE(backend.running);
+    REQUIRE(backend.shutdown_count == 2);
+
+    backend.throw_on_start = false;
+    REQUIRE(engine.start(config));
+    REQUIRE(engine.state() == AudioEngineState::Running);
+
+    backend.throw_on_stop = true;
+    const auto stop_result = engine.stop();
+    REQUIRE_FALSE(stop_result);
+    REQUIRE(stop_result.error().code == vmsound::core::ErrorCode::Backend);
+    REQUIRE(engine.state() == AudioEngineState::Stopped);
+    REQUIRE_FALSE(backend.initialized);
+    REQUIRE_FALSE(backend.running);
+    REQUIRE(backend.shutdown_count == 4);
+
+    backend.throw_on_stop = false;
+    REQUIRE(engine.start(config));
+    REQUIRE(engine.stop());
 }

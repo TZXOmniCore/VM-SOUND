@@ -26,6 +26,7 @@ add_library(vmsound_core
     src/projects/project_codec.cpp
     src/projects/project_store.cpp
     src/audio/audio_engine.cpp
+    src/audio/audio_runtime_service.cpp
     src/audio/pcm_conversion.cpp
 )
 add_library(VMSound::Core ALIAS vmsound_core)

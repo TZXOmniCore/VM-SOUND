@@ -1,4 +1,5 @@
 #include "audio/audio_engine.hpp"
+#include "audio/audio_runtime_service.hpp"
 #include "audio/pcm_conversion.hpp"
 #ifdef _WIN32
 #include "platform/windows/wasapi_render_backend.hpp"
@@ -259,3 +260,56 @@ TEST_CASE("WASAPI backend releases its worker after an invalid endpoint") {
     backend.shutdown();
 }
 #endif
+
+TEST_CASE("Audio runtime service participates in application lifecycle and supports restart") {
+    using namespace vmsound::audio;
+
+    auto backend = std::make_unique<FakeAudioBackend>();
+    auto* backend_view = backend.get();
+    auto processor = std::make_unique<DoublingProcessor>();
+
+    AudioRuntimeService service(
+        std::move(backend),
+        std::move(processor),
+        AudioDeviceConfig{48000.0, 256U, 0U, 2U}
+    );
+
+    REQUIRE(service.state() == AudioEngineState::Stopped);
+    REQUIRE(service.start());
+    REQUIRE(service.state() == AudioEngineState::Running);
+    REQUIRE(backend_view->initialized);
+    REQUIRE_FALSE(service.start());
+
+    REQUIRE(service.stop());
+    REQUIRE(service.state() == AudioEngineState::Stopped);
+    REQUIRE_FALSE(backend_view->initialized);
+    REQUIRE(backend_view->shutdown_count == 1);
+
+    REQUIRE(service.start());
+    REQUIRE(service.state() == AudioEngineState::Running);
+    REQUIRE(service.stop());
+    REQUIRE(backend_view->shutdown_count == 2);
+}
+
+TEST_CASE("Audio runtime service rejects missing dependencies and invalid configuration") {
+    using namespace vmsound::audio;
+
+    AudioRuntimeService missing_backend(
+        nullptr,
+        std::make_unique<DoublingProcessor>(),
+        AudioDeviceConfig{}
+    );
+    const auto missing_result = missing_backend.start();
+    REQUIRE_FALSE(missing_result);
+    REQUIRE(missing_result.error().code == vmsound::core::ErrorCode::InvalidArgument);
+
+    AudioRuntimeService invalid_config(
+        std::make_unique<FakeAudioBackend>(),
+        std::make_unique<DoublingProcessor>(),
+        AudioDeviceConfig{0.0, 256U, 0U, 2U}
+    );
+    const auto config_result = invalid_config.start();
+    REQUIRE_FALSE(config_result);
+    REQUIRE(config_result.error().code == vmsound::core::ErrorCode::InvalidArgument);
+    REQUIRE(invalid_config.state() == AudioEngineState::Stopped);
+}

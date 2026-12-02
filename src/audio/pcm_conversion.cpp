@@ -18,14 +18,19 @@ std::uint32_t expected_bytes(PcmEncoding encoding) noexcept {
     return 0U;
 }
 
-float sanitize(float sample) noexcept {
-    return std::isfinite(sample) ? std::clamp(sample, -1.0F, 1.0F) : 0.0F;
+float finite_or_zero(float sample) noexcept {
+    return std::isfinite(sample) ? sample : 0.0F;
+}
+
+float clip_integer_sample(float sample) noexcept {
+    return std::clamp(finite_or_zero(sample), -1.0F, 1.0F);
 }
 
 void write_sample(float input, PcmSampleFormat format, std::byte* output) noexcept {
-    const double sample = static_cast<double>(sanitize(input));
     if (format.encoding == PcmEncoding::Float32) {
-        const auto bits = std::bit_cast<std::uint32_t>(static_cast<float>(sample));
+        // IEEE Float32 preserves headroom above 0 dBFS. Only non-finite values
+        // are sanitized; integer PCM paths below are clipped to their ranges.
+        const auto bits = std::bit_cast<std::uint32_t>(finite_or_zero(input));
         output[0] = static_cast<std::byte>(bits & 0xFFU);
         output[1] = static_cast<std::byte>((bits >> 8U) & 0xFFU);
         output[2] = static_cast<std::byte>((bits >> 16U) & 0xFFU);
@@ -33,6 +38,7 @@ void write_sample(float input, PcmSampleFormat format, std::byte* output) noexce
         return;
     }
 
+    const double sample = static_cast<double>(clip_integer_sample(input));
     std::int64_t value = 0;
     switch (format.encoding) {
         case PcmEncoding::Signed16:

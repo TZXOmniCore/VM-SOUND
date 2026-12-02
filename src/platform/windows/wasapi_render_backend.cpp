@@ -210,7 +210,10 @@ struct WasapiRenderBackend::Impl final {
         }
         start_requested = true;
         condition.notify_all();
-        condition.wait(lock, [this] { return start_completed; });
+        condition.wait(lock, [this] { return start_completed || !runtime_error.empty(); });
+        if (!runtime_error.empty() && !start_completed) {
+            return Result<void>::failure(ErrorCode::Backend, runtime_error);
+        }
         if (!start_succeeded) return Result<void>::failure(ErrorCode::Backend, start_error);
         return Result<void>::success();
     }
@@ -264,8 +267,32 @@ struct WasapiRenderBackend::Impl final {
     }
 
     void report_runtime_failure(const std::string& message) {
-        std::scoped_lock lock(mutex);
-        if (runtime_error.empty()) runtime_error = message;
+        {
+            std::scoped_lock lock(mutex);
+            if (runtime_error.empty()) runtime_error = message;
+        }
+        condition.notify_all();
+    }
+
+    void report_worker_exception(const std::string& message) {
+        {
+            std::scoped_lock lock(mutex);
+            if (!initialization_completed) {
+                initialization_completed = true;
+                initialization_succeeded = false;
+                initialization_error = message;
+            } else {
+                if (runtime_error.empty()) runtime_error = message;
+                // Wake start_backend() if the worker fails after initialization
+                // but before it reports the result of IAudioClient::Start().
+                if (start_requested && !start_completed) {
+                    start_completed = true;
+                    start_succeeded = false;
+                    start_error = message;
+                }
+            }
+        }
+        condition.notify_all();
     }
 
     void close_worker_events(HANDLE local_render_event, HANDLE local_stop_event) noexcept {
@@ -575,29 +602,10 @@ struct WasapiRenderBackend::Impl final {
 
             cleanup();
         } catch (const std::exception& exception) {
-            bool initialization_was_reported = false;
-            {
-                std::scoped_lock lock(mutex);
-                initialization_was_reported = initialization_completed;
-            }
-            if (!initialization_was_reported) {
-                report_initialization_failure(
-                    std::string("WASAPI initialization exception: ") + exception.what());
-            } else {
-                report_runtime_failure(std::string("WASAPI worker exception: ") + exception.what());
-            }
+            report_worker_exception(std::string("WASAPI worker exception: ") + exception.what());
             cleanup();
         } catch (...) {
-            bool initialization_was_reported = false;
-            {
-                std::scoped_lock lock(mutex);
-                initialization_was_reported = initialization_completed;
-            }
-            if (!initialization_was_reported) {
-                report_initialization_failure("WASAPI initialization raised a non-standard exception.");
-            } else {
-                report_runtime_failure("WASAPI worker raised a non-standard exception.");
-            }
+            report_worker_exception("WASAPI worker raised a non-standard exception.");
             cleanup();
         }
     }

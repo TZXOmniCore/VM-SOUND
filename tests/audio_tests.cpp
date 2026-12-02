@@ -4,8 +4,10 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 
 namespace {
 
@@ -183,4 +185,49 @@ TEST_CASE("PCM conversion rejects insufficient output memory and null channels")
     std::array<std::byte, 4> output{};
     REQUIRE_FALSE(convert_planar_float_to_interleaved(
         null_inputs, 1U, 2U, {PcmEncoding::Signed16, 2U}, output.data(), output.size()));
+}
+
+TEST_CASE("Float32 conversion preserves headroom and sanitizes non-finite samples") {
+    using namespace vmsound::audio;
+
+    const std::array<float, 4> mono{
+        1.25F,
+        -1.5F,
+        std::numeric_limits<float>::infinity(),
+        std::numeric_limits<float>::quiet_NaN()
+    };
+    const float* inputs[] = {mono.data()};
+    std::array<std::byte, 16> output{};
+
+    REQUIRE(convert_planar_float_to_interleaved(
+        inputs, 1U, 4U, {PcmEncoding::Float32, 4U}, output.data(), output.size()));
+
+    for (std::size_t sample = 0; sample < mono.size(); ++sample) {
+        const float finite_sample = std::isfinite(mono[sample]) ? mono[sample] : 0.0F;
+        const auto expected_bits = std::bit_cast<std::uint32_t>(finite_sample);
+        for (std::size_t byte = 0; byte < 4U; ++byte) {
+            const auto expected = static_cast<std::uint8_t>((expected_bits >> (byte * 8U)) & 0xFFU);
+            REQUIRE(std::to_integer<std::uint8_t>(output[sample * 4U + byte]) == expected);
+        }
+    }
+}
+
+TEST_CASE("PCM32 conversion saturates signed 32-bit integer endpoints") {
+    using namespace vmsound::audio;
+
+    const std::array<float, 3> mono{-1.0F, 0.5F, 1.0F};
+    const float* inputs[] = {mono.data()};
+    std::array<std::byte, 12> output{};
+
+    REQUIRE(convert_planar_float_to_interleaved(
+        inputs, 1U, 3U, {PcmEncoding::Signed32, 4U}, output.data(), output.size()));
+
+    const std::array<std::uint8_t, 12> expected{
+        0x00U, 0x00U, 0x00U, 0x80U,
+        0x00U, 0x00U, 0x00U, 0x40U,
+        0xFFU, 0xFFU, 0xFFU, 0x7FU
+    };
+    for (std::size_t i = 0; i < output.size(); ++i) {
+        REQUIRE(std::to_integer<std::uint8_t>(output[i]) == expected[i]);
+    }
 }

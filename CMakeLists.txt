@@ -38,6 +38,13 @@ if(WIN32)
         src/platform/windows/wasapi_render_backend.cpp
     )
     target_link_libraries(vmsound_core PRIVATE ole32 uuid avrt propsys)
+
+    # Developer-only hardware smoke test; not part of the DAW product or default build.
+    add_executable(vmsound_wasapi_smoke EXCLUDE_FROM_ALL tools/wasapi_smoke.cpp)
+    target_link_libraries(vmsound_wasapi_smoke PRIVATE VMSound::Core)
+    if(MSVC)
+        target_compile_options(vmsound_wasapi_smoke PRIVATE /W4 /permissive- /Zc:preprocessor /EHsc)
+    endif()
 endif()
 
 if(MSVC)

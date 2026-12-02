@@ -18,10 +18,11 @@ The dependency direction is inward: domain and core contracts do not depend on J
 
 - core/result: explicit success/error return values for control-plane operations.
 - core/application: ordered service startup, reverse shutdown, and rollback after partial startup failure.
-- core/event_bus: typed control-plane event delivery. It is thread-safe but may lock and allocate; it is prohibited on the audio callback.
+- core/event_bus: typed control-plane event delivery with exception isolation. It is thread-safe but may lock and allocate; it is prohibited on the audio callback.
 - projects: schema-v1 document, validation, JSON codec, bounded read, and temp-file replacement.
 - audio: device configuration, non-owning callback buffers, processor/backend contracts, lifecycle orchestration, and planar-to-interleaved PCM conversion.
 - platform/windows: shared-mode WASAPI render adapter and active render-endpoint enumeration.
+- tools/wasapi_smoke.cpp: opt-in developer harness for audible hardware validation.
 
 ## Audio thread contract
 
@@ -31,11 +32,19 @@ The sample rate and negotiated channel configuration are written before the back
 
 The WASAPI renderer uses an event-driven shared-mode stream. The worker thread owns COM activation, IAudioClient, IAudioRenderClient, buffer access, and stream shutdown. The application control thread communicates only through bounded lifecycle handshakes and stop signaling. Audio buffers and planar conversion scratch storage are allocated before the stream starts.
 
-The PCM converter supports Float32, signed PCM16, PCM24 and PCM32 interleaving. It performs no allocation and saturates integer output. The initial renderer supports output only; input capture and synchronized duplex operation are deliberately separate follow-up work.
+The PCM converter supports Float32, signed PCM16, PCM24 and PCM32 interleaving. It performs no allocation. Float32 preserves floating-point headroom above 0 dBFS while non-finite samples become silence; integer PCM saturates to the target representation.
 
-WASAPI shared mode uses the endpoint's supported shared stream format. If the preferred float format is unsupported, the backend uses the closest format returned by IsFormatSupported, or the endpoint mix format. The actual sample rate is returned through negotiated_config() and is supplied to the audio processor. The requested block size is a hint; the actual shared endpoint buffer capacity is reported by the backend and callback frame counts may vary.
+The backend enumerates active render endpoints. It accepts either a selected endpoint ID or the system default, negotiates a supported shared-mode format, primes the endpoint buffer with silence, and reports the actual sample rate and buffer capacity. Callback frame counts may vary and follow the available endpoint buffer space.
 
-The current WASAPI implementation is not yet evidence of glitch-free, low-latency operation. It requires hardware validation, device-loss recovery, and callback stress measurement on real Windows endpoints.
+The worker is enrolled in MMCSS under the Pro Audio task category. Stop signaling is synchronized with event-handle lifetime and joins the worker before shutdown returns. Worker exceptions and startup failures are reported to the control thread rather than leaving Start waiting indefinitely.
+
+The initial renderer is output-only. Capture and synchronized duplex operation are deliberately separate follow-up work because input/output clock domains require explicit synchronization.
+
+This code has passed Windows CI compilation and hardware-independent tests. That does not prove glitch-free or low-latency operation on physical hardware.
+
+## Manual hardware validation
+
+The optional tools/wasapi_smoke.cpp executable enumerates active endpoints, opens the default render endpoint and emits a low-level 440 Hz tone for three seconds. It is excluded from the default build, compiled explicitly by CI, and must be run on a Windows development machine with an active output device for audible validation.
 
 ## Project persistence
 

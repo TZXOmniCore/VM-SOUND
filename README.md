@@ -2,7 +2,7 @@
 
 VM SOUND is a Windows-first digital audio workstation (DAW) developed by TZX OmniCore.
 
-The repository starts from a clean slate. The current milestone is the engineering foundation: application lifecycle, domain boundaries, project persistence, real-time audio contracts, automated tests, and Windows CI. A feature is not considered implemented until it has executable behavior and automated or documented validation.
+The repository starts from a clean slate. The current milestone is the engineering foundation and the first Windows audio output adapter. A feature is not considered implemented until it has executable behavior and automated or documented validation.
 
 ## Current milestone
 
@@ -11,11 +11,13 @@ Phase 1 — Foundation and architecture
 - [x] Repository baseline and initial architecture decisions
 - [x] Core lifecycle and event infrastructure implemented
 - [x] Versioned project document and atomic persistence implemented
-- [x] Real-time audio backend/processor boundary implemented
-- [x] Windows foundation CMake configure, MSVC build and CTest passed
-- [ ] Foundation architecture review and real Windows audio backend
+- [x] Windows shared-mode WASAPI render backend implemented
+- [x] PCM Float32/PCM16/PCM24/PCM32 conversion and tests
+- [x] Windows CI compiles the backend and passes CTest
+- [x] Developer-only WASAPI hardware smoke tool added
+- [ ] Physical endpoint smoke test and audio-service integration
 
-See [docs/STATUS.md](docs/STATUS.md) for evidence-based progress, validation evidence and pending work.
+See docs/STATUS.md for evidence-based progress, validation evidence and pending work.
 
 ## Technology baseline
 
@@ -43,19 +45,27 @@ Requirements:
 
 From a Visual Studio Developer PowerShell:
 
-```powershell
-cmake -S . -B build -A x64 -DVMSOUND_BUILD_TESTS=ON
-cmake --build build --config Release --parallel
-ctest --test-dir build -C Release --output-on-failure
-```
+    cmake -S . -B build -A x64 -DVMSOUND_BUILD_TESTS=ON
+    cmake --build build --config Release --parallel
+    ctest --test-dir build -C Release --output-on-failure
 
-This validates the foundation libraries and tests. It does not produce the integrated DAW, an installer, or a distribution package.
+The developer-only hardware smoke tool is excluded from the default build. Build it explicitly:
+
+    cmake --build build --config Release --target vmsound_wasapi_smoke --parallel
+
+Run on a Windows machine with an active playback device:
+
+    .\build\Release\vmsound_wasapi_smoke.exe
+
+It lists render endpoints, opens the default output and emits a low-level 440 Hz tone for three seconds. This is a hardware diagnostic, not the DAW's media playback service.
 
 ## Architecture map
 
 - src/core: lifecycle, errors/results, and typed control-plane events.
 - src/projects: schema-v1 document, JSON codec, validation and persistence.
-- src/audio: callback data, backend/processor contracts and engine lifecycle.
+- src/audio: callback data, backend/processor contracts, PCM conversion and engine lifecycle.
+- src/platform/windows: shared-mode WASAPI render adapter.
+- tools: developer-only Windows audio smoke test.
 - tests: automated tests for implemented foundation behavior.
 - docs/architecture: architecture overview and architecture decisions.
 - .github/workflows: Windows CI pipeline.
@@ -73,7 +83,7 @@ Editor, media library, mixer, effects, plugins, AI, voice, spatial audio, master
 
 ## Current limitations
 
-No executable DAW entry point or graphical interface exists yet. There is no physical WASAPI/ASIO backend, decoder, playback graph, editor, mixer, effect implementation, plugin host, AI module, or export renderer. The audio engine in this milestone is a testable orchestration boundary only.
+The WASAPI backend is shared-mode output-only and has passed Windows CI compilation and hardware-independent tests. Physical playback, device hot-plug recovery, capture and duplex clock synchronization still require validation or implementation. There is no application-level media playback service, decoder, waveform, timeline editor, mixer, effects, plugin host, AI module, mastering, export renderer, GUI or installer yet.
 
 ## License
 

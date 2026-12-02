@@ -1,0 +1,88 @@
+#include "audio/audio_engine.hpp"
+
+namespace vmsound::audio {
+
+using core::ErrorCode;
+using core::Result;
+
+AudioEngine::AudioEngine(IAudioDeviceBackend& backend, IAudioProcessor& processor) noexcept
+    : backend_(backend), processor_(processor) {}
+
+AudioEngine::~AudioEngine() {
+    if (state() == AudioEngineState::Running) {
+        (void)stop();
+    } else if (backend_initialized_) {
+        backend_.shutdown();
+        backend_initialized_ = false;
+    }
+}
+
+Result<void> AudioEngine::start(const AudioDeviceConfig& config) {
+    if (!config.is_valid()) {
+        return Result<void>::failure(ErrorCode::InvalidArgument, "Audio device configuration is invalid.");
+    }
+
+    auto expected = AudioEngineState::Stopped;
+    if (!state_.compare_exchange_strong(expected, AudioEngineState::Starting, std::memory_order_acq_rel)) {
+        return Result<void>::failure(ErrorCode::InvalidState, "Audio engine is not stopped.");
+    }
+
+    active_sample_rate_.store(config.sample_rate, std::memory_order_release);
+
+    const auto initialized = backend_.initialize(config, &AudioEngine::audio_callback, this);
+    if (!initialized) {
+        state_.store(AudioEngineState::Stopped, std::memory_order_release);
+        return Result<void>::failure(initialized.error().code, initialized.error().message);
+    }
+    backend_initialized_ = true;
+
+    const auto started = backend_.start();
+    if (!started) {
+        backend_.shutdown();
+        backend_initialized_ = false;
+        state_.store(AudioEngineState::Stopped, std::memory_order_release);
+        return Result<void>::failure(started.error().code, started.error().message);
+    }
+
+    state_.store(AudioEngineState::Running, std::memory_order_release);
+    return Result<void>::success();
+}
+
+Result<void> AudioEngine::stop() {
+    auto expected = AudioEngineState::Running;
+    if (!state_.compare_exchange_strong(expected, AudioEngineState::Stopping, std::memory_order_acq_rel)) {
+        if (expected == AudioEngineState::Stopped) {
+            return Result<void>::success();
+        }
+        return Result<void>::failure(ErrorCode::InvalidState, "Audio engine cannot stop from its current state.");
+    }
+
+    const auto stopped = backend_.stop();
+    backend_.shutdown();
+    backend_initialized_ = false;
+    state_.store(AudioEngineState::Stopped, std::memory_order_release);
+
+    if (!stopped) {
+        return Result<void>::failure(stopped.error().code, stopped.error().message);
+    }
+    return Result<void>::success();
+}
+
+void AudioEngine::audio_callback(void* user_data, const AudioCallbackData& data) noexcept {
+    auto* engine = static_cast<AudioEngine*>(user_data);
+    if (engine == nullptr) {
+        return;
+    }
+
+    const AudioProcessContext context{
+        data.input_channels,
+        data.output_channels,
+        data.input_channel_count,
+        data.output_channel_count,
+        data.frame_count,
+        engine->active_sample_rate_.load(std::memory_order_relaxed)
+    };
+    engine->processor_.process(context);
+}
+
+} // namespace vmsound::audio

@@ -1,21 +1,21 @@
 # VM SOUND
 
-**VM SOUND** is a Windows-first digital audio workstation (DAW) developed by TZX OmniCore.
+VM SOUND is a Windows-first digital audio workstation (DAW) developed by TZX OmniCore.
 
 The repository starts from a clean slate. The current milestone is the engineering foundation: application lifecycle, domain boundaries, project persistence, real-time audio contracts, automated tests, and Windows CI. A feature is not considered implemented until it has executable behavior and automated or documented validation.
 
 ## Current milestone
 
-**Phase 1 — Foundation and architecture**
+Phase 1 — Foundation and architecture
 
 - [x] Repository baseline and initial architecture decisions
 - [x] Core lifecycle and event infrastructure implemented
 - [x] Versioned project document and atomic persistence implemented
 - [x] Real-time audio backend/processor boundary implemented
-- [x] Automated tests and Windows CI configured
-- [ ] Windows CI passes and foundation review is approved
+- [x] Windows foundation CMake configure, MSVC build and CTest passed
+- [ ] Foundation architecture review and real Windows audio backend
 
-See [docs/STATUS.md](docs/STATUS.md) for evidence-based progress and pending work.
+See [docs/STATUS.md](docs/STATUS.md) for evidence-based progress, validation evidence and pending work.
 
 ## Technology baseline
 

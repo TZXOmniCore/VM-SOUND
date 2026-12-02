@@ -26,11 +26,19 @@ add_library(vmsound_core
     src/projects/project_codec.cpp
     src/projects/project_store.cpp
     src/audio/audio_engine.cpp
+    src/audio/pcm_conversion.cpp
 )
 add_library(VMSound::Core ALIAS vmsound_core)
 target_include_directories(vmsound_core PUBLIC src)
 target_link_libraries(vmsound_core PUBLIC nlohmann_json::nlohmann_json)
 target_compile_features(vmsound_core PUBLIC cxx_std_20)
+
+if(WIN32)
+    target_sources(vmsound_core PRIVATE
+        src/platform/windows/wasapi_render_backend.cpp
+    )
+    target_link_libraries(vmsound_core PRIVATE ole32 uuid avrt propsys)
+endif()
 
 if(MSVC)
     target_compile_options(vmsound_core PRIVATE /W4 /permissive- /Zc:preprocessor /EHsc)

@@ -9,60 +9,51 @@ Progress percentages represent the implementation and validation of the scoped m
 | Area | Progress | State | Evidence / remaining work |
 |---|---:|---|---|
 | Repository baseline | 100% | Concluído e validado | Clean repository baseline established |
-| Architecture | 40% | Em desenvolvimento | Initial dependency direction and ADR documented; module contracts, lifecycle ownership and recovery design remain |
+| Architecture | 45% | Em desenvolvimento | Initial dependency direction and ADR documented; full module contracts and recovery design remain |
 | CMake foundation | 100% | Concluído e validado | Windows Server 2022 / MSVC configure and build passed |
-| Core lifecycle | 60% | Em desenvolvimento | Service registration, ordered startup, reverse shutdown and startup rollback implemented and tested; application host and full service graph remain |
-| Event infrastructure | 65% | Em desenvolvimento | Typed synchronous control-plane EventBus, subscription and handler exception isolation implemented and tested; queued cross-thread dispatch remains |
-| Project management | 30% | Em desenvolvimento | Schema-v1 document, validation, JSON codec and file save/load/replace tested; migrations, recovery journal, autosave, backups and application integration remain |
-| Audio engine | 15% | Em desenvolvimento | Backend/processor contracts and lifecycle coordinator tested with a fake backend; no real device backend or processing graph |
-| Test infrastructure | 100% | Concluído e validado (fundação) | Catch2 + CTest executed successfully on the Windows runner |
-| Windows foundation CI | 100% | Concluído e validado (fundação) | Configure, Build and Test passed; run 46969736229 |
-| Audio import / playback | 0% | Não iniciado | No decoder or physical audio backend |
+| Core lifecycle | 60% | Em desenvolvimento | Service registration, ordered startup, reverse shutdown and startup rollback implemented and tested |
+| Event infrastructure | 65% | Em desenvolvimento | Typed synchronous control-plane EventBus, subscription and handler exception isolation implemented and tested |
+| Project management | 30% | Em desenvolvimento | Schema-v1 document, validation, JSON codec and file save/load/replace tested; migrations, recovery journal and autosave remain |
+| PCM conversion | 85% | Em desenvolvimento | Allocation-free planar-to-interleaved Float32/PCM16/PCM24/PCM32 converter with unit tests; fuzz and performance tests remain |
+| WASAPI renderer | 25% | Em desenvolvimento | Shared-mode render adapter, endpoint enumeration, event-driven worker, format negotiation and clean stop path implemented; latest Windows CI and hardware validation pending |
+| Audio engine | 30% | Em desenvolvimento | Backend/processor contracts, negotiated format and WASAPI output path; no capture/duplex graph or device-loss recovery |
+| Test infrastructure | 100% | Concluído e validado (foundation baseline) | Catch2 + CTest passed on Windows Server 2022 before the latest WASAPI commit |
+| Audio import / playback | 0% | Não iniciado | No decoder or application playback service yet |
 | Waveform / editor / timeline | 0% | Não iniciado | No implementation |
 | Mixer / effects / routing | 0% | Não iniciado | No implementation |
 | VST3 plugins | 0% | Não iniciado | No host, scanning or plugin sandbox |
 | AI / Voice Lab | 0% | Não iniciado | No inference or voice processing |
-| Spatial / binaural / surround | 0% | Não iniciado | No implementation |
+| Spatial / binaural / surround | 0% | Não iniciado | No complete implementation |
 | Mastering / export | 0% | Não iniciado | No renderer or export formats |
 | UI / workspace | 0% | Não iniciado | Intentionally deferred |
 | Product integration | 0% | Não iniciado | No end-to-end DAW flow |
 | Distribution | 0% | Não iniciado | Intentionally last |
 
-## Validated in the foundation CI
+## Previously validated foundation baseline
 
-Commit tested: cb0448d42e528287655bc5619d77278cc71fba15  
-Workflow run: https://github.com/TZXOmniCore/VM-SOUND/actions/runs/46969736229
+Workflow run: https://github.com/TZXOmniCore/VM-SOUND/actions/runs/46971126332
 
 - CMake configured successfully with Visual Studio 2022 / MSVC x64.
 - Core, project and audio foundation libraries compiled successfully.
-- The Catch2 test executable linked successfully.
-- CTest result: 1/1 test executable passed; 100% tests passed, 0 tests failed.
-- No MSVC compiler warnings or errors were reported in the completed build log.
+- Catch2 test executable linked successfully.
+- CTest passed with 0 failed tests.
 
-The test executable includes cases for lifecycle order and rollback, typed event delivery and handler exceptions, project schema round-trip and invalid data, project file save/replace/load, audio engine lifecycle using a fake backend, and audio callback buffer forwarding.
+This run predates the current WASAPI source and is not evidence that the new adapter compiles. The new commit must pass the Windows CI job before this module can be marked validated.
 
-## Implemented but not production-complete
+## Current implementation scope
 
-- The audio engine is only an orchestration contract. It does not open WASAPI or ASIO devices and does not prove hardware latency or glitch-free operation.
 - The EventBus is for the application control plane. It locks and allocates and must never be called from the audio callback.
-- ProjectStore persists the current schema, but does not yet implement schema migrations, autosave, crash recovery, backup rotation or full timeline/plugin state.
-- No executable DAW entry point exists yet.
-
-## Not implemented
-
-- No physical WASAPI/ASIO device backend.
-- No audio decoding, import pipeline or playback graph.
-- No waveform, timeline editor, mixer, routing graph or effects.
-- No VST3 hosting or crash isolation.
-- No AI separation, voice conversion or noise-reduction module.
-- No spatial, binaural or surround processing.
-- No mastering, metering or export renderer.
-- No GUI, installer or release package.
+- ProjectStore persists the current schema, but does not yet implement migrations, autosave, crash recovery, backup rotation or full timeline/plugin state.
+- The WASAPI renderer is shared-mode, output-only. It enumerates active render endpoints and can select the default endpoint or a caller-supplied endpoint ID.
+- The renderer negotiates an endpoint-supported shared stream format and supplies the actual sample rate to the processor.
+- Capture, duplex clock synchronization, device hot-plug recovery and low-latency IAudioClient3 periods are not implemented.
+- No executable DAW entry point or GUI exists yet.
 
 ## Next gate
 
-1. Complete the architectural contracts and review the real-time lifecycle/thread-safety edge cases.
-2. Implement the first native Windows audio backend, beginning with WASAPI and a hardware-free integration test seam.
-3. Add device enumeration, negotiated sample-rate/buffer handling, start/stop recovery and callback stress tests.
-4. Integrate audio engine services into an application host.
-5. Implement audio import/decoding and a real playback path only after the backend is stable.
+1. Run the Windows CI build and resolve all compile/test errors without weakening tests.
+2. Add backend lifecycle tests for initialization failure, start failure, stop and repeated start/stop.
+3. Validate endpoint enumeration and rendering against actual Windows audio endpoints.
+4. Add device invalidation/hot-plug recovery and runtime error telemetry.
+5. Implement WASAPI capture separately and design duplex clock synchronization.
+6. Integrate the backend with an application audio service before building import/playback.

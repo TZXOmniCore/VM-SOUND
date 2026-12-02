@@ -1,0 +1,66 @@
+cmake_minimum_required(VERSION 3.25)
+
+project(VMSound VERSION 0.1.0 DESCRIPTION "Windows-first DAW foundation" LANGUAGES CXX)
+
+option(VMSOUND_BUILD_TESTS "Build VM SOUND automated tests" ON)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+include(FetchContent)
+
+set(JSON_BuildTests OFF CACHE BOOL "" FORCE)
+set(JSON_Install OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(
+    nlohmann_json
+    GIT_REPOSITORY https://github.com/nlohmann/json.git
+    GIT_TAG v3.12.0
+    GIT_SHALLOW TRUE
+)
+FetchContent_MakeAvailable(nlohmann_json)
+
+add_library(vmsound_core
+    src/core/application.cpp
+    src/core/event_bus.cpp
+    src/projects/project_codec.cpp
+    src/projects/project_store.cpp
+    src/audio/audio_engine.cpp
+)
+add_library(VMSound::Core ALIAS vmsound_core)
+target_include_directories(vmsound_core PUBLIC $<BUILD_INTERFACE:\${CMAKE_CURRENT_SOURCE_DIR}/src>)
+target_link_libraries(vmsound_core PUBLIC nlohmann_json::nlohmann_json)
+target_compile_features(vmsound_core PUBLIC cxx_std_20)
+
+if(MSVC)
+    target_compile_options(vmsound_core PRIVATE /W4 /permissive- /Zc:preprocessor /EHsc)
+    target_compile_definitions(vmsound_core PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
+else()
+    target_compile_options(vmsound_core PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+endif()
+
+if(VMSOUND_BUILD_TESTS)
+    include(CTest)
+    FetchContent_Declare(
+        Catch2
+        GIT_REPOSITORY https://github.com/catchorg/Catch2.git
+        GIT_TAG v3.16.1
+        GIT_SHALLOW TRUE
+    )
+    FetchContent_MakeAvailable(Catch2)
+    list(APPEND CMAKE_MODULE_PATH \${catch2_SOURCE_DIR}/extras)
+    include(Catch)
+
+    add_executable(vmsound_tests
+        tests/core_tests.cpp
+        tests/project_tests.cpp
+        tests/audio_tests.cpp
+    )
+    target_link_libraries(vmsound_tests PRIVATE VMSound::Core Catch2::Catch2WithMain)
+    if(MSVC)
+        target_compile_options(vmsound_tests PRIVATE /W4 /permissive- /Zc:preprocessor /EHsc)
+    else()
+        target_compile_options(vmsound_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+    endif()
+    catch_discover_tests(vmsound_tests)
+endif()

@@ -28,7 +28,7 @@ add_library(vmsound_core
     src/audio/audio_engine.cpp
 )
 add_library(VMSound::Core ALIAS vmsound_core)
-target_include_directories(vmsound_core PUBLIC $<BUILD_INTERFACE:\${CMAKE_CURRENT_SOURCE_DIR}/src>)
+target_include_directories(vmsound_core PUBLIC src)
 target_link_libraries(vmsound_core PUBLIC nlohmann_json::nlohmann_json)
 target_compile_features(vmsound_core PUBLIC cxx_std_20)
 
@@ -48,8 +48,6 @@ if(VMSOUND_BUILD_TESTS)
         GIT_SHALLOW TRUE
     )
     FetchContent_MakeAvailable(Catch2)
-    list(APPEND CMAKE_MODULE_PATH \${catch2_SOURCE_DIR}/extras)
-    include(Catch)
 
     add_executable(vmsound_tests
         tests/core_tests.cpp
@@ -62,5 +60,5 @@ if(VMSOUND_BUILD_TESTS)
     else()
         target_compile_options(vmsound_tests PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
     endif()
-    catch_discover_tests(vmsound_tests)
+    add_test(NAME vmsound_tests COMMAND vmsound_tests)
 endif()

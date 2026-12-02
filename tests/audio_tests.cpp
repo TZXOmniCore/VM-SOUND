@@ -366,9 +366,10 @@ TEST_CASE("Audio engine contains backend exceptions and restores a retryable sta
     REQUIRE(engine.state() == AudioEngineState::Stopped);
     REQUIRE_FALSE(backend.initialized);
     REQUIRE_FALSE(backend.running);
-    REQUIRE(backend.shutdown_count == 4);
+    REQUIRE(backend.shutdown_count == 3);
 
     backend.throw_on_stop = false;
     REQUIRE(engine.start(config));
     REQUIRE(engine.stop());
+    REQUIRE(backend.shutdown_count == 4);
 }

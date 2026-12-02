@@ -8,12 +8,12 @@ The repository starts from a clean slate. The current milestone is the engineeri
 
 **Phase 1 — Foundation and architecture**
 
-- [x] Repository baseline and architectural direction
-- [ ] Core lifecycle and event infrastructure
-- [ ] Versioned project document and atomic persistence
-- [ ] Real-time-safe audio engine boundary
-- [ ] Automated tests and Windows CI validation
-- [ ] Foundation review before production features
+- [x] Repository baseline and initial architecture decisions
+- [x] Core lifecycle and event infrastructure implemented
+- [x] Versioned project document and atomic persistence implemented
+- [x] Real-time audio backend/processor boundary implemented
+- [x] Automated tests and Windows CI configured
+- [ ] Windows CI passes and foundation review is approved
 
 See [docs/STATUS.md](docs/STATUS.md) for evidence-based progress and pending work.
 
@@ -22,14 +22,14 @@ See [docs/STATUS.md](docs/STATUS.md) for evidence-based progress and pending wor
 | Area | Selection |
 |---|---|
 | Language | C++20 |
-| Build system | CMake |
+| Build system | CMake 3.25+ |
 | Windows toolchain | Visual Studio 2022 / MSVC |
-| Audio and GUI framework | JUCE 9.0.6, subject to license approval |
+| Audio and GUI framework | JUCE 9.0.6 evaluated; integration pending license approval |
 | Project serialization | nlohmann/json 3.12.0 |
 | Test framework | Catch2 3.16.1 |
-| CI | GitHub Actions, Windows Server 2022 |
+| CI | GitHub Actions / Windows Server 2022 |
 
-JUCE is intentionally not fetched or compiled by the foundation build. Its AGPLv3/commercial licensing must be resolved before integrating it into a product intended for proprietary distribution. The core is kept independent of JUCE so that licensing and platform adapters do not leak into the domain model.
+JUCE is intentionally not fetched or compiled by the foundation build. Its AGPLv3/commercial licensing must be resolved before integrating it into a product intended for proprietary distribution. The core is kept independent of JUCE.
 
 ## Build the foundation
 
@@ -39,28 +39,28 @@ Requirements:
 - Visual Studio 2022 with the Desktop development with C++ workload
 - CMake 3.25 or newer
 - Git
-- Internet access on the first configure, to retrieve pinned test/serialization dependencies
+- Internet access on first configure, to retrieve pinned dependencies
 
 From a Visual Studio Developer PowerShell:
 
 ```powershell
-cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DVMSOUND_BUILD_TESTS=ON
+cmake -S . -B build -A x64 -DVMSOUND_BUILD_TESTS=ON
 cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-The foundation build is not the integrated DAW build and does not produce the final application or installer. It validates the core libraries and their tests.
+This validates the foundation libraries and tests. It does not produce the integrated DAW, an installer, or a distribution package.
 
-## Architecture
+## Architecture map
 
-- `src/core`: lifecycle coordination, typed control-plane events, errors, and result types.
-- `src/projects`: versioned project document, codec, validation, and crash-conscious file persistence.
-- `src/audio`: device configuration, buffer views, processing callback contract, and engine lifecycle.
-- `tests`: unit and integration tests for implemented foundation behavior.
-- `docs/architecture`: architecture overview and recorded decisions.
-- `.github/workflows`: Windows CI pipeline.
+- src/core: lifecycle, errors/results, and typed control-plane events.
+- src/projects: schema-v1 document, JSON codec, validation and persistence.
+- src/audio: callback data, backend/processor contracts and engine lifecycle.
+- tests: automated tests for implemented foundation behavior.
+- docs/architecture: architecture overview and architecture decisions.
+- .github/workflows: Windows CI pipeline.
 
-Future modules (editor, media library, mixer, effects, plugins, AI, voice, spatial audio, mastering, export, and UI) will be introduced only when their domain contracts and implementation scope are ready.
+Editor, media library, mixer, effects, plugins, AI, voice, spatial audio, mastering, export, and UI modules will be introduced only when their contracts and implementation scope are ready.
 
 ## Engineering constraints
 
@@ -71,6 +71,10 @@ Future modules (editor, media library, mixer, effects, plugins, AI, voice, spati
 5. Platform/framework details belong in adapters, not in domain objects.
 6. Progress is based on implemented and validated behavior, not file count or visual appearance.
 
-## License and third-party notices
+## Current limitations
 
-The VM SOUND source license and distribution model have not yet been declared. No project-wide open-source license is implied by this repository being hosted on GitHub. Third-party license notices will be preserved and collected before binary distribution.
+No executable DAW entry point or graphical interface exists yet. There is no physical WASAPI/ASIO backend, decoder, playback graph, editor, mixer, effect implementation, plugin host, AI module, or export renderer. The audio engine in this milestone is a testable orchestration boundary only.
+
+## License
+
+The VM SOUND source license and distribution model have not yet been declared. No project-wide open-source license is implied by hosting this repository on GitHub. Third-party license notices will be preserved and collected before binary distribution.

@@ -1,5 +1,8 @@
 #include "audio/audio_engine.hpp"
 #include "audio/pcm_conversion.hpp"
+#ifdef _WIN32
+#include "platform/windows/wasapi_render_backend.hpp"
+#endif
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -232,3 +235,27 @@ TEST_CASE("PCM32 conversion saturates signed 32-bit integer endpoints") {
         REQUIRE(std::to_integer<std::uint8_t>(output[i]) == expected[i]);
     }
 }
+
+#ifdef _WIN32
+TEST_CASE("WASAPI backend releases its worker after an invalid endpoint") {
+    using namespace vmsound::audio;
+
+    WasapiRenderBackend backend(L"VM-SOUND-NONEXISTENT-RENDER-ENDPOINT");
+    AudioDeviceConfig config;
+    config.sample_rate = 48000.0;
+    config.input_channels = 0U;
+    config.output_channels = 2U;
+
+    const auto first_attempt = backend.initialize(config, nullptr, nullptr);
+    REQUIRE_FALSE(first_attempt);
+    REQUIRE(first_attempt.error().code == vmsound::core::ErrorCode::Backend);
+    backend.shutdown();
+
+    // A second attempt must not be rejected as "already initialized": the
+    // failed initialization must have joined and released the previous worker.
+    const auto second_attempt = backend.initialize(config, nullptr, nullptr);
+    REQUIRE_FALSE(second_attempt);
+    REQUIRE(second_attempt.error().code == vmsound::core::ErrorCode::Backend);
+    backend.shutdown();
+}
+#endif

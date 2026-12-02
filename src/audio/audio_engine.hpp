@@ -17,8 +17,9 @@ public:
     [[nodiscard]] virtual core::Result<void> initialize(
         const AudioDeviceConfig& config, AudioCallback callback, void* user_data) = 0;
     [[nodiscard]] virtual core::Result<void> start() = 0;
+    // Must stop and join the callback thread before returning.
     [[nodiscard]] virtual core::Result<void> stop() = 0;
-    // Must stop/join the callback thread; safe after partial initialization.
+    // Must also be safe after partial initialization.
     virtual void shutdown() noexcept = 0;
 };
 enum class AudioEngineState { Stopped, Starting, Running, Stopping };
@@ -38,7 +39,12 @@ private:
     IAudioDeviceBackend& backend_;
     IAudioProcessor& processor_; // Must outlive this engine.
     std::atomic<AudioEngineState> state_{AudioEngineState::Stopped};
-    std::atomic<double> active_sample_rate_{48000.0};
+
+    // Written by the control thread before backend.start(), then immutable until
+    // backend.stop() has joined the callback thread. This avoids atomic<double>
+    // in the real-time callback (which is not guaranteed lock-free by C++).
+    double active_sample_rate_{48000.0};
+
     bool backend_initialized_{false}; // Control-thread-only.
 };
 } // namespace vmsound::audio

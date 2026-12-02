@@ -9,16 +9,17 @@ Progress percentages represent the implementation and validation of the scoped m
 | Area | Progress | State | Evidence / remaining work |
 |---|---:|---|---|
 | Repository baseline | 100% | Concluído e validado | Clean repository baseline established |
-| Architecture | 50% | Em desenvolvimento | Core boundaries, realtime contract, WASAPI ownership model and ADR documented; full service graph and recovery design remain |
+| Architecture | 55% | Em desenvolvimento | Core boundaries, realtime contract, WASAPI ownership model and application audio-service contract documented; full service graph and recovery design remain |
 | CMake foundation | 100% | Concluído e validado | Windows Server 2022 / MSVC configure and build passed |
-| Core lifecycle | 60% | Em desenvolvimento | Service registration, ordered startup, reverse shutdown and startup rollback implemented and tested |
+| Core lifecycle | 65% | Em desenvolvimento | Service registration, ordered startup, reverse shutdown and startup rollback implemented and tested |
 | Event infrastructure | 65% | Em desenvolvimento | Typed synchronous control-plane EventBus, subscription and handler exception isolation implemented and tested |
 | Project management | 30% | Em desenvolvimento | Schema-v1 document, validation, JSON codec and file save/load/replace tested; migrations, recovery journal and autosave remain |
 | PCM conversion | 95% | Em desenvolvimento | Allocation-free planar/interleaved Float32, PCM16, PCM24 and PCM32 conversion tested; fuzz/performance tests remain |
 | WASAPI renderer | 50% | Em desenvolvimento | Shared-mode output adapter, endpoint enumeration, format negotiation, initial silent buffer, MMCSS worker, stop/join and invalid-endpoint cleanup compiled/tested; physical endpoint smoke test remains |
-| Audio engine | 35% | Em desenvolvimento | Backend/processor contracts, negotiated format, callback lifecycle and WASAPI output adapter; no capture/duplex graph or device-loss recovery |
+| Audio engine | 40% | Em desenvolvimento | Backend/processor contracts, negotiated format, callback lifecycle and WASAPI output adapter; no capture/duplex graph or device-loss recovery |
+| Audio runtime service | 55% | Em desenvolvimento | AudioRuntimeService implements core::IService, owns backend/processor/engine in safe destruction order and passes lifecycle/restart tests; no default platform composition or application host yet |
 | Test infrastructure | 100% | Concluído e validado (foundation + Windows audio paths) | Catch2 + CTest passed on Windows Server 2022; see runs below |
-| Audio import / playback | 0% | Não iniciado | No decoder or application playback service yet |
+| Audio import / playback | 0% | Não iniciado | No decoder or application media playback service yet |
 | Waveform / editor / timeline | 0% | Não iniciado | No implementation |
 | Mixer / effects / routing | 0% | Não iniciado | No implementation |
 | VST3 plugins | 0% | Não iniciado | No host, scanning or plugin sandbox |
@@ -26,7 +27,7 @@ Progress percentages represent the implementation and validation of the scoped m
 | Spatial / binaural / surround | 0% | Não iniciado | No complete implementation |
 | Mastering / export | 0% | Não iniciado | No renderer or export formats |
 | UI / workspace | 0% | Não iniciado | Intentionally deferred |
-| Product integration | 0% | Não iniciado | No end-to-end DAW flow |
+| Product integration | 5% | Em desenvolvimento | Audio runtime lifecycle adapter is implemented and tested; no executable application host or end-to-end workflow yet |
 | Distribution | 0% | Não iniciado | Intentionally last |
 
 ## Validated Windows CI runs
@@ -35,8 +36,10 @@ Progress percentages represent the implementation and validation of the scoped m
 - WASAPI backend compile, PCM tests and shared-mode integration contracts: https://github.com/TZXOmniCore/VM-SOUND/actions/runs/46974258097
 - Float32 headroom, PCM32 and worker exception-handling regression tests: https://github.com/TZXOmniCore/VM-SOUND/actions/runs/46975299796
 - WASAPI invalid endpoint cleanup and retry: https://github.com/TZXOmniCore/VM-SOUND/actions/runs/46975999168
+- Developer WASAPI smoke tool build and tests: https://github.com/TZXOmniCore/VM-SOUND/actions/runs/46977099986
+- AudioRuntimeService compile, smoke-tool build and unit tests: https://github.com/TZXOmniCore/VM-SOUND/actions/runs/46978052180
 
-The latest completed run compiled with MSVC x64, built the WASAPI backend and passed CTest with zero failed tests. The CI uses a deliberately nonexistent WASAPI endpoint for the failure path; it does not require or prove playback through physical hardware.
+The latest completed run compiled with MSVC x64, linked the developer smoke executable, and passed CTest with zero failed tests. CI uses an injected fake backend for the application audio-service lifecycle and a deliberately nonexistent WASAPI endpoint for the device-failure path. CI does not require or prove playback through physical hardware.
 
 ## Current implementation scope
 
@@ -45,15 +48,16 @@ The latest completed run compiled with MSVC x64, built the WASAPI backend and pa
 - The WASAPI renderer is shared-mode and output-only. It enumerates active render endpoints, selects a default or caller-supplied endpoint, negotiates a supported shared format, primes the initial buffer with silence, and renders callback output through preallocated scratch memory.
 - PCM conversion is allocation-free for Float32 and integer PCM16/24/32. Float32 preserves headroom; integer formats saturate to their representable ranges.
 - The backend worker owns COM interfaces and event handles. Stop signals the worker and joins it before the engine's immutable callback configuration can be changed.
-- A developer-only WASAPI smoke tool is being added to enumerate real endpoints and emit a low-level 440 Hz tone for three seconds. Its build will be validated in CI; audible playback requires running it on a Windows machine with a physical output device.
+- AudioRuntimeService is the application lifecycle adapter. It owns its injected backend and processor and controls AudioEngine start/stop/restart from the application control thread. It does not contain media playback logic.
+- A developer-only WASAPI smoke tool enumerates real endpoints and emits a low-level 440 Hz tone for three seconds. Its build and link are validated in CI; audible playback still requires running it on a Windows machine with a physical output device.
 - Capture, duplex clock synchronization, device hot-plug recovery and low-latency IAudioClient3 periods are not implemented.
-- No application-level playback service, media decoder, DAW entry point or GUI exists yet.
+- No executable DAW entry point, media decoder, editor, mixer or GUI exists yet.
 
 ## Next gate
 
-1. Compile the WASAPI smoke tool in Windows CI.
-2. Run it on a development PC with a physical Windows output endpoint and confirm audible output, start/stop behavior and negotiated sample rate.
-3. Add device invalidation/hot-plug recovery and runtime error telemetry.
-4. Implement WASAPI capture separately and design duplex clock synchronization.
-5. Integrate the backend with an application audio service.
+1. Validate the Application-to-AudioRuntimeService lifecycle test in the latest Windows CI run.
+2. Run the WASAPI smoke utility on a development PC with a physical output endpoint and confirm audible output, start/stop behavior and negotiated sample rate.
+3. Add a platform audio-backend factory and default application composition.
+4. Add device invalidation/hot-plug recovery and runtime error telemetry.
+5. Implement WASAPI capture separately and design duplex clock synchronization.
 6. Implement decoding/import and a real media playback path before editor/mixer work.

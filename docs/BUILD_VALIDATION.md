@@ -34,13 +34,14 @@ This tool is a diagnostic harness, not a product UI, media player, or benchmark.
 
 1. CMake configure and generate complete without errors.
 2. All foundation and WASAPI source files compile with the configured warning level.
-3. The Catch2 test executable links successfully.
-4. CTest runs the test executable and returns exit code zero.
-5. The WASAPI invalid-endpoint test fails initialization cleanly and permits a retry without a stale worker thread.
-6. Failed tests are fixed at their source; tests are never disabled or weakened to obtain a green run.
+3. AudioRuntimeService builds as part of the core and is exercised through core::Application start/stop/restart tests.
+4. The developer WASAPI smoke executable compiles and links successfully.
+5. The Catch2 test executable links, runs under CTest and returns exit code zero.
+6. The WASAPI invalid-endpoint test fails initialization cleanly and permits a retry without a stale worker thread.
+7. Failed tests are fixed at their source; tests are never disabled or weakened to obtain a green run.
 
 ## Current automated scope
 
-The tests exercise the application service lifecycle and rollback, event delivery and exception containment, project document validation/JSON round-trip, file save/replace/load behavior, audio-engine lifecycle using an injected fake backend, planar-to-interleaved PCM16/PCM24/PCM32 conversion, Float32 headroom preservation and non-finite sample sanitization, capacity validation, and WASAPI initialization failure/worker cleanup on Windows.
+The tests exercise application service lifecycle and rollback, AudioRuntimeService integration and restart, event delivery and exception containment, project document validation/JSON round-trip, file save/replace/load behavior, audio-engine lifecycle using an injected fake backend, planar-to-interleaved PCM16/PCM24/PCM32 conversion, Float32 headroom preservation and non-finite sample sanitization, capacity validation, and WASAPI initialization failure/worker cleanup on Windows.
 
-Passing CI proves Windows compilation and the hardware-independent tests. It does not prove playback through a physical endpoint; that requires running the manual smoke executable on a development machine with a real output device.
+Passing CI proves Windows compilation and hardware-independent tests. It does not prove playback through a physical endpoint; that requires running the manual smoke executable on a development machine with a real output device.

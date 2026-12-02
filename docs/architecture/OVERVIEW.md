@@ -20,9 +20,15 @@ The dependency direction is inward: domain and core contracts do not depend on J
 - core/application: ordered service startup, reverse shutdown, and rollback after partial startup failure.
 - core/event_bus: typed control-plane event delivery with exception isolation. It is thread-safe but may lock and allocate; it is prohibited on the audio callback.
 - projects: schema-v1 document, validation, JSON codec, bounded read, and temp-file replacement.
-- audio: device configuration, non-owning callback buffers, processor/backend contracts, lifecycle orchestration, and planar-to-interleaved PCM conversion.
+- audio: device configuration, non-owning callback buffers, processor/backend contracts, PCM conversion, engine lifecycle and AudioRuntimeService.
 - platform/windows: shared-mode WASAPI render adapter and active render-endpoint enumeration.
 - tools/wasapi_smoke.cpp: opt-in developer harness for audible hardware validation.
+
+## Application audio-service boundary
+
+AudioRuntimeService implements core::IService and owns an injected IAudioDeviceBackend, IAudioProcessor and AudioEngine. This keeps the application lifecycle independent from WASAPI, Win32 and the future UI. Application::start() opens the injected backend, while Application::stop() stops and joins it through reverse-order service shutdown.
+
+The service validates dependencies and AudioDeviceConfig, prevents duplicate starts while active, supports clean restart after stop, and destroys AudioEngine before its referenced backend and processor. Platform backend selection remains a composition/factory responsibility; no default application host exists yet.
 
 ## Audio thread contract
 

@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <memory>
 
 namespace {
 
@@ -261,33 +262,33 @@ TEST_CASE("WASAPI backend releases its worker after an invalid endpoint") {
 }
 #endif
 
-TEST_CASE("Audio runtime service participates in application lifecycle and supports restart") {
+TEST_CASE("Audio runtime service participates in Application lifecycle and supports restart") {
     using namespace vmsound::audio;
 
     auto backend = std::make_unique<FakeAudioBackend>();
     auto* backend_view = backend.get();
     auto processor = std::make_unique<DoublingProcessor>();
-
-    AudioRuntimeService service(
+    auto service = std::make_shared<AudioRuntimeService>(
         std::move(backend),
         std::move(processor),
         AudioDeviceConfig{48000.0, 256U, 0U, 2U}
     );
 
-    REQUIRE(service.state() == AudioEngineState::Stopped);
-    REQUIRE(service.start());
-    REQUIRE(service.state() == AudioEngineState::Running);
+    vmsound::core::Application application;
+    REQUIRE(application.add_service(service));
+    REQUIRE(application.start());
+    REQUIRE(service->state() == AudioEngineState::Running);
     REQUIRE(backend_view->initialized);
-    REQUIRE_FALSE(service.start());
+    REQUIRE_FALSE(service->start());
 
-    REQUIRE(service.stop());
-    REQUIRE(service.state() == AudioEngineState::Stopped);
+    REQUIRE(application.stop());
+    REQUIRE(service->state() == AudioEngineState::Stopped);
     REQUIRE_FALSE(backend_view->initialized);
     REQUIRE(backend_view->shutdown_count == 1);
 
-    REQUIRE(service.start());
-    REQUIRE(service.state() == AudioEngineState::Running);
-    REQUIRE(service.stop());
+    REQUIRE(application.start());
+    REQUIRE(service->state() == AudioEngineState::Running);
+    REQUIRE(application.stop());
     REQUIRE(backend_view->shutdown_count == 2);
 }
 

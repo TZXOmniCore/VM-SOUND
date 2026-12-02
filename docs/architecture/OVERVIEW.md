@@ -24,7 +24,9 @@ The dependency direction is inward: domain and core contracts do not depend on J
 
 ## Audio thread contract
 
-The backend owns all device buffers and invokes the callback with views valid only until callback return. The processor must perform bounded work and may not allocate, lock, log, access files, or throw. The callback does not call the EventBus or application services. Heavy work is scheduled by higher-level services on worker/control threads. The backend must stop and join its callback thread before shutdown() returns.
+The backend owns all device buffers and invokes the callback with views valid only until callback return. The processor must perform bounded work and may not allocate, lock, log, access files, or throw. The callback does not call the EventBus or application services. Heavy work is scheduled by higher-level services on worker/control threads.
+
+The sample rate is written by the control thread before backend initialization/start and remains immutable for the entire callback-thread lifetime. The backend's stop operation must quiesce and join all callback invocations before returning; only then may control-thread configuration be changed for a subsequent start. This avoids relying on an atomic floating-point operation being lock-free inside the callback.
 
 The current AudioEngine is an orchestration boundary with an injectable backend. No WASAPI or ASIO implementation exists yet; therefore this repository does not yet play audio through a physical device.
 

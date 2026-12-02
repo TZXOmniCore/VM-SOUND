@@ -1,50 +1,72 @@
 #pragma once
+
 #include "audio/audio_types.hpp"
 #include "core/result.hpp"
+
 #include <atomic>
 
 namespace vmsound::audio {
+
 class IAudioProcessor {
 public:
     virtual ~IAudioProcessor() = default;
+
     // Real-time contract: no allocation, locks, I/O, logging, exceptions or unbounded work.
     virtual void process(const AudioProcessContext& context) noexcept = 0;
 };
+
 using AudioCallback = void (*)(void* user_data, const AudioCallbackData& data) noexcept;
+
 class IAudioDeviceBackend {
 public:
     virtual ~IAudioDeviceBackend() = default;
+
     [[nodiscard]] virtual core::Result<void> initialize(
         const AudioDeviceConfig& config, AudioCallback callback, void* user_data) = 0;
     [[nodiscard]] virtual core::Result<void> start() = 0;
+
+    // The returned configuration is the format actually accepted by the device.
+    // The default implementation means "the requested format was accepted".
+    [[nodiscard]] virtual AudioDeviceConfig negotiated_config(
+        const AudioDeviceConfig& requested) const noexcept {
+        return requested;
+    }
+
     // Must stop and join the callback thread before returning.
     [[nodiscard]] virtual core::Result<void> stop() = 0;
     // Must also be safe after partial initialization.
     virtual void shutdown() noexcept = 0;
 };
+
 enum class AudioEngineState { Stopped, Starting, Running, Stopping };
+
 class AudioEngine final {
 public:
     AudioEngine(IAudioDeviceBackend& backend, IAudioProcessor& processor) noexcept;
     ~AudioEngine();
+
     AudioEngine(const AudioEngine&) = delete;
     AudioEngine& operator=(const AudioEngine&) = delete;
+
     [[nodiscard]] core::Result<void> start(const AudioDeviceConfig& config);
     [[nodiscard]] core::Result<void> stop();
+
     [[nodiscard]] AudioEngineState state() const noexcept {
         return state_.load(std::memory_order_acquire);
     }
+
 private:
     static void audio_callback(void* user_data, const AudioCallbackData& data) noexcept;
+
     IAudioDeviceBackend& backend_;
     IAudioProcessor& processor_; // Must outlive this engine.
     std::atomic<AudioEngineState> state_{AudioEngineState::Stopped};
 
     // Written by the control thread before backend.start(), then immutable until
-    // backend.stop() has joined the callback thread. This avoids atomic<double>
-    // in the real-time callback (which is not guaranteed lock-free by C++).
+    // backend.stop() has joined the callback thread.
     double active_sample_rate_{48000.0};
 
     bool backend_initialized_{false}; // Control-thread-only.
 };
+
 } // namespace vmsound::audio

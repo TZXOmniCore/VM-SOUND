@@ -21,14 +21,14 @@ The dependency direction is inward: domain and core contracts do not depend on J
 - core/event_bus: typed control-plane event delivery with exception isolation. It is thread-safe but may lock and allocate; it is prohibited on the audio callback.
 - projects: schema-v1 document, validation, JSON codec, bounded read, and temp-file replacement.
 - audio: device configuration, non-owning callback buffers, processor/backend contracts, PCM conversion, engine lifecycle and AudioRuntimeService.
-- platform/windows: shared-mode WASAPI render adapter and active render-endpoint enumeration.
+- platform: native audio-backend factory; on Windows it creates the shared-mode WASAPI render adapter.
 - tools/wasapi_smoke.cpp: opt-in developer harness for audible hardware validation.
 
 ## Application audio-service boundary
 
 AudioRuntimeService implements core::IService and owns an injected IAudioDeviceBackend, IAudioProcessor and AudioEngine. This keeps the application lifecycle independent from WASAPI, Win32 and the future UI. Application::start() opens the injected backend, while Application::stop() stops and joins it through reverse-order service shutdown.
 
-The service validates dependencies and AudioDeviceConfig, prevents duplicate starts while active, supports clean restart after stop, and destroys AudioEngine before its referenced backend and processor. Platform backend selection remains a composition/factory responsibility; no default application host exists yet.
+The service validates dependencies and AudioDeviceConfig, prevents duplicate starts while active, supports clean restart after stop, and destroys AudioEngine before its referenced backend and processor. The platform factory creates the native backend (WASAPI shared-mode on Windows) without opening an endpoint; the endpoint is opened only when the service starts. The application still has no executable host, and the processor/graph remains explicitly injected.
 
 ## Audio thread contract
 
@@ -45,6 +45,8 @@ The backend enumerates active render endpoints. It accepts either a selected end
 The worker is enrolled in MMCSS under the Pro Audio task category. Stop signaling is synchronized with event-handle lifetime and joins the worker before shutdown returns. Worker exceptions and startup failures are reported to the control thread rather than leaving Start waiting indefinitely.
 
 The initial renderer is output-only. Capture and synchronized duplex operation are deliberately separate follow-up work because input/output clock domains require explicit synchronization.
+
+The platform backend factory selects WASAPI shared-mode rendering on Windows and returns an explicit backend error on unsupported hosts. Factory construction is side-effect-light: it allocates the adapter but does not enumerate, activate, or open a device. Endpoint activation remains part of the AudioRuntimeService startup path, so application composition can be assembled before hardware availability is known.
 
 This code has passed Windows CI compilation and hardware-independent tests. That does not prove glitch-free or low-latency operation on physical hardware.
 

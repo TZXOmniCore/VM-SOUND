@@ -17,7 +17,7 @@ Progress percentages represent the implementation and validation of the scoped m
 | PCM conversion | 95% | Em desenvolvimento | Allocation-free planar/interleaved Float32, PCM16, PCM24 and PCM32 conversion tested; fuzz/performance tests remain |
 | WASAPI renderer | 50% | Em desenvolvimento | Shared-mode output adapter, endpoint enumeration, format negotiation, initial silent buffer, MMCSS worker, stop/join and invalid-endpoint cleanup compiled/tested; physical endpoint smoke test remains |
 | Audio engine | 40% | Em desenvolvimento | Backend/processor contracts, negotiated format, callback lifecycle and WASAPI output adapter; no capture/duplex graph or device-loss recovery |
-| Audio runtime service | 55% | Em desenvolvimento | AudioRuntimeService implements core::IService, owns backend/processor/engine in safe destruction order and passes lifecycle/restart tests; no default platform composition or application host yet |
+| Audio runtime service | 60% | Em desenvolvimento | AudioRuntimeService implements core::IService and passes lifecycle/restart tests; platform factory now creates the default backend without opening hardware; no executable application host yet |
 | Test infrastructure | 100% | Concluído e validado (foundation + Windows audio paths) | Catch2 + CTest passed on Windows Server 2022; see runs below |
 | Audio import / playback | 0% | Não iniciado | No decoder or application media playback service yet |
 | Waveform / editor / timeline | 0% | Não iniciado | No implementation |
@@ -48,16 +48,16 @@ The latest completed run compiled with MSVC x64, linked the developer smoke exec
 - The WASAPI renderer is shared-mode and output-only. It enumerates active render endpoints, selects a default or caller-supplied endpoint, negotiates a supported shared format, primes the initial buffer with silence, and renders callback output through preallocated scratch memory.
 - PCM conversion is allocation-free for Float32 and integer PCM16/24/32. Float32 preserves headroom; integer formats saturate to their representable ranges.
 - The backend worker owns COM interfaces and event handles. Stop signals the worker and joins it before the engine's immutable callback configuration can be changed.
-- AudioRuntimeService is the application lifecycle adapter. It owns its injected backend and processor and controls AudioEngine start/stop/restart from the application control thread. It does not contain media playback logic.
+- AudioRuntimeService is the application lifecycle adapter. It owns its injected backend and processor and controls AudioEngine start/stop/restart from the application control thread. The platform factory creates the native backend separately; factory construction does not open the device. The service does not contain media playback logic.
 - A developer-only WASAPI smoke tool enumerates real endpoints and emits a low-level 440 Hz tone for three seconds. Its build and link are validated in CI; audible playback still requires running it on a Windows machine with a physical output device.
 - Capture, duplex clock synchronization, device hot-plug recovery and low-latency IAudioClient3 periods are not implemented.
 - No executable DAW entry point, media decoder, editor, mixer or GUI exists yet.
 
 ## Next gate
 
-1. Validate the Application-to-AudioRuntimeService lifecycle test in the latest Windows CI run.
+1. Validate the backend factory and exception-containment tests in Windows CI.
 2. Run the WASAPI smoke utility on a development PC with a physical output endpoint and confirm audible output, start/stop behavior and negotiated sample rate.
-3. Add a platform audio-backend factory and default application composition.
+3. Build the executable application composition around AudioRuntimeService and a concrete processing graph.
 4. Add device invalidation/hot-plug recovery and runtime error telemetry.
 5. Implement WASAPI capture separately and design duplex clock synchronization.
 6. Implement decoding/import and a real media playback path before editor/mixer work.

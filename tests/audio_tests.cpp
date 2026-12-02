@@ -1,6 +1,7 @@
 #include "audio/audio_engine.hpp"
 #include "audio/audio_runtime_service.hpp"
 #include "audio/pcm_conversion.hpp"
+#include "platform/audio_backend_factory.hpp"
 #ifdef _WIN32
 #include "platform/windows/wasapi_render_backend.hpp"
 #endif
@@ -249,6 +250,18 @@ TEST_CASE("PCM32 conversion saturates signed 32-bit integer endpoints") {
     for (std::size_t i = 0; i < output.size(); ++i) {
         REQUIRE(std::to_integer<std::uint8_t>(output[i]) == expected[i]);
     }
+}
+
+TEST_CASE("Default platform audio backend factory constructs without opening a device") {
+    const auto result = vmsound::platform::create_default_audio_backend();
+#ifdef _WIN32
+    REQUIRE(result);
+    REQUIRE(result.value() != nullptr);
+    REQUIRE(dynamic_cast<vmsound::audio::WasapiRenderBackend*>(result.value().get()) != nullptr);
+#else
+    REQUIRE_FALSE(result);
+    REQUIRE(result.error().code == vmsound::core::ErrorCode::Backend);
+#endif
 }
 
 #ifdef _WIN32

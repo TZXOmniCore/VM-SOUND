@@ -28,6 +28,7 @@ add_library(vmsound_core
     src/audio/audio_engine.cpp
     src/audio/audio_runtime_service.cpp
     src/audio/pcm_conversion.cpp
+    src/platform/audio_backend_factory.cpp
 )
 add_library(VMSound::Core ALIAS vmsound_core)
 target_include_directories(vmsound_core PUBLIC src)

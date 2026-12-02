@@ -6,6 +6,7 @@
 #include <Windows.h>
 #include <audioclient.h>
 #include <avrt.h>
+#include <propkeydef.h>
 #include <functiondiscoverykeys_devpkey.h>
 #include <ksmedia.h>
 #include <mmdeviceapi.h>
@@ -41,6 +42,9 @@ using core::Result;
 struct ComApartment final {
     HRESULT result{CoInitializeEx(nullptr, COINIT_MULTITHREADED)};
     bool must_uninitialize{SUCCEEDED(result)};
+    [[nodiscard]] bool usable() const noexcept {
+        return SUCCEEDED(result) || result == RPC_E_CHANGED_MODE;
+    }
     ~ComApartment() { if (must_uninitialize) CoUninitialize(); }
 };
 
@@ -276,7 +280,7 @@ struct WasapiRenderBackend::Impl final {
 
     void run_worker() noexcept {
         ComApartment apartment;
-        if (FAILED(apartment.result)) {
+        if (!apartment.usable()) {
             report_initialization_failure(describe_hresult("CoInitializeEx", apartment.result));
             return;
         }
@@ -445,6 +449,24 @@ struct WasapiRenderBackend::Impl final {
                 return;
             }
 
+            // Prime the shared endpoint buffer with silence before Start.
+            // Microsoft recommends loading the initial render buffer to avoid startup glitches.
+            BYTE* initial_render_data = nullptr;
+            result = render_client->GetBuffer(buffer_frames, &initial_render_data);
+            if (FAILED(result) || initial_render_data == nullptr) {
+                report_initialization_failure(
+                    describe_hresult("IAudioRenderClient::GetBuffer(initial silence)", result));
+                cleanup();
+                return;
+            }
+            result = render_client->ReleaseBuffer(buffer_frames, AUDCLNT_BUFFERFLAGS_SILENT);
+            if (FAILED(result)) {
+                report_initialization_failure(
+                    describe_hresult("IAudioRenderClient::ReleaseBuffer(initial silence)", result));
+                cleanup();
+                return;
+            }
+
             const auto samples_count =
                 static_cast<std::size_t>(buffer_frames) * static_cast<std::size_t>(channel_count);
             planar_storage.resize(samples_count);
@@ -591,7 +613,7 @@ WasapiRenderBackend::~WasapiRenderBackend() { shutdown(); }
 
 Result<std::vector<WasapiDeviceInfo>> WasapiRenderBackend::enumerate_output_devices() {
     ComApartment apartment;
-    if (FAILED(apartment.result)) {
+    if (!apartment.usable()) {
         return Result<std::vector<WasapiDeviceInfo>>::failure(
             ErrorCode::Backend, describe_hresult("CoInitializeEx", apartment.result));
     }

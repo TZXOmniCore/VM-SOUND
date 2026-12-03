@@ -732,9 +732,9 @@ struct WasapiRenderBackend::Impl final {
     }
 
     void run_worker() noexcept {
+        ComApartment apartment;
         WorkerResources resources;
         try {
-            ComApartment apartment;
             if (!apartment.usable()) {
                 report_initialization_failure(describe_hresult("CoInitializeEx", apartment.result));
                 return;

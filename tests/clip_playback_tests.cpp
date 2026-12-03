@@ -1,9 +1,11 @@
 #include "audio/clip_playback_processor.hpp"
+#include "audio/wav_decoder.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <memory>
 #include <utility>

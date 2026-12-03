@@ -95,6 +95,10 @@ public:
         ++shutdown_count;
     }
 
+    [[nodiscard]] bool has_runtime_error() const noexcept override {
+        return runtime_failed;
+    }
+
     void trigger(const vmsound::audio::AudioCallbackData& data) noexcept {
         if (callback_ != nullptr && running) {
             callback_(user_data_, data);
@@ -108,6 +112,7 @@ public:
     bool throw_on_initialize{false};
     bool throw_on_start{false};
     bool throw_on_stop{false};
+    bool runtime_failed{false};
     bool override_negotiated_config{false};
     vmsound::audio::AudioDeviceConfig negotiated_config_value{};
 
@@ -773,6 +778,28 @@ TEST_CASE("Audio runtime service rejects missing dependencies and invalid config
     REQUIRE_FALSE(config_result);
     REQUIRE(config_result.error().code == vmsound::core::ErrorCode::InvalidArgument);
     REQUIRE(invalid_config.state() == AudioEngineState::Stopped);
+}
+
+TEST_CASE("Audio engine exposes asynchronous backend failure and remains stoppable") {
+    using namespace vmsound::audio;
+
+    FakeAudioBackend backend;
+    DoublingProcessor processor;
+    AudioEngine engine(backend, processor);
+    const AudioDeviceConfig config{48000.0, 256U, 0U, 2U};
+
+    REQUIRE(engine.start(config));
+    REQUIRE(engine.state() == AudioEngineState::Running);
+
+    // Simulate a WASAPI worker failure after start() has already returned.
+    backend.runtime_failed = true;
+    REQUIRE(engine.state() == AudioEngineState::Failed);
+
+    // stop() must still enter the normal join/shutdown path from the failed state.
+    REQUIRE(engine.stop());
+    REQUIRE(engine.state() == AudioEngineState::Stopped);
+    REQUIRE_FALSE(backend.initialized);
+    REQUIRE(backend.shutdown_count == 1);
 }
 
 TEST_CASE("Audio engine contains backend exceptions and restores a retryable state") {

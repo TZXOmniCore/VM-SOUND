@@ -23,6 +23,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 namespace {
@@ -448,7 +449,8 @@ TEST_CASE("WAV decoder rejects truncated, malformed and unsupported input") {
     using namespace vmsound::audio;
 
     const std::array<std::byte, 4> truncated{
-        std::byte{'R'}, std::byte{'I'}, std::byte{'F'}, std::byte{'F'}
+        static_cast<std::byte>('R'), static_cast<std::byte>('I'),
+        static_cast<std::byte>('F'), static_cast<std::byte>('F')
     };
     const auto short_result = decode_wav(truncated);
     REQUIRE_FALSE(short_result);

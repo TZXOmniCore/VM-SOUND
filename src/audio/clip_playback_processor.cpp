@@ -55,25 +55,49 @@ AudioClipPlaybackProcessor::create(DecodedAudioClip clip) {
 }
 
 core::Result<void> AudioClipPlaybackProcessor::play() {
-    const auto current = state_.load(std::memory_order_acquire);
-    if (current == ClipPlaybackState::Playing) {
-        return core::Result<void>::failure(
-            core::ErrorCode::InvalidState, "Audio clip is already playing.");
-    }
-    if (current == ClipPlaybackState::Finishing) {
-        // EOF owns a short lock-free hand-off with the audio callback. Do not
-        // report a successful restart until that transition reaches Finished;
-        // otherwise the cursor may still be at frame_count and render silence.
-        return core::Result<void>::failure(
-            core::ErrorCode::InvalidState, "Audio clip is completing playback; retry after EOF.");
-    }
+    auto observed = state_.load(std::memory_order_acquire);
+    for (;;) {
+        if (observed == ClipPlaybackState::Playing) {
+            return core::Result<void>::failure(
+                core::ErrorCode::InvalidState, "Audio clip is already playing.");
+        }
+        if (observed == ClipPlaybackState::Finishing ||
+            observed == ClipPlaybackState::Starting) {
+            return core::Result<void>::failure(
+                core::ErrorCode::InvalidState,
+                "Audio clip is changing playback state; retry after the transition.");
+        }
 
-    const bool restart_from_beginning =
-        current == ClipPlaybackState::Stopped || current == ClipPlaybackState::Finished;
-    if (restart_from_beginning) request_seek(0U);
+        if (observed == ClipPlaybackState::Paused) {
+            if (state_.compare_exchange_weak(
+                    observed,
+                    ClipPlaybackState::Playing,
+                    std::memory_order_acq_rel,
+                    std::memory_order_acquire)) {
+                return core::Result<void>::success();
+            }
+            continue;
+        }
 
-    state_.store(ClipPlaybackState::Playing, std::memory_order_release);
-    return core::Result<void>::success();
+        // Claim the restart before queuing frame zero. A callback that races
+        // with this operation sees Starting and emits silence; it cannot
+        // publish EOF over a stale control-thread store to Playing.
+        if (observed == ClipPlaybackState::Stopped ||
+            observed == ClipPlaybackState::Finished) {
+            const auto previous = observed;
+            if (!state_.compare_exchange_weak(
+                    observed,
+                    ClipPlaybackState::Starting,
+                    std::memory_order_acq_rel,
+                    std::memory_order_acquire)) {
+                continue;
+            }
+            (void)previous;
+            request_seek(0U);
+            state_.store(ClipPlaybackState::Playing, std::memory_order_release);
+            return core::Result<void>::success();
+        }
+    }
 }
 
 core::Result<void> AudioClipPlaybackProcessor::pause() {

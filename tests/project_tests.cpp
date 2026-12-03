@@ -12,6 +12,7 @@
 #define NOMINMAX
 #endif
 #include <Windows.h>
+#include <sddl.h>
 #else
 #include <cstdlib>
 #endif
@@ -66,8 +67,23 @@ private:
                 L"-" + std::to_wstring(random());
             const auto candidate =
                 std::filesystem::path(temporary_root) / (L"vmsound-foundation-" + suffix);
-            if (CreateDirectoryW(candidate.c_str(), nullptr) != 0) return candidate;
-            if (GetLastError() != ERROR_ALREADY_EXISTS) {
+            PSECURITY_DESCRIPTOR security_descriptor = nullptr;
+            if (ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                    L"D:P(A;OICI;FA;;;OW)",
+                    SDDL_REVISION_1,
+                    &security_descriptor,
+                    nullptr) == 0) {
+                throw std::runtime_error("Unable to create the Windows test directory security descriptor.");
+            }
+
+            SECURITY_ATTRIBUTES security_attributes{
+                sizeof(SECURITY_ATTRIBUTES), security_descriptor, FALSE};
+            const BOOL created = CreateDirectoryW(candidate.c_str(), &security_attributes);
+            const DWORD creation_error = created != 0 ? ERROR_SUCCESS : GetLastError();
+            LocalFree(security_descriptor);
+
+            if (created != 0) return candidate;
+            if (creation_error != ERROR_ALREADY_EXISTS && creation_error != ERROR_FILE_EXISTS) {
                 throw std::runtime_error("Unable to create a private Windows test directory.");
             }
         }

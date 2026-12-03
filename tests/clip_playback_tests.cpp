@@ -32,6 +32,20 @@ make_playback_processor(vmsound::audio::DecodedAudioClip clip) {
 
 } // namespace
 
+TEST_CASE("Clip playback rejects multichannel clips until layout-aware downmix is implemented") {
+    using namespace vmsound::audio;
+
+    auto clip = make_audio_clip(
+        48000U,
+        6U,
+        {0.1F, 0.2F, 0.3F, 0.4F, 0.5F, 0.6F});
+    const auto result = AudioClipPlaybackProcessor::create(std::move(clip));
+
+    REQUIRE_FALSE(result);
+    REQUIRE(result.error().code == vmsound::core::ErrorCode::Validation);
+    REQUIRE(result.error().message.find("mono and stereo") != std::string::npos);
+}
+
 TEST_CASE("Clip playback renders mono to stereo and advances position") {
     using namespace vmsound::audio;
 

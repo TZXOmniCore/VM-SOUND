@@ -162,6 +162,19 @@ struct WasapiRenderBackend::Impl final {
     HANDLE render_event{nullptr};
     HANDLE stop_event{nullptr};
 
+    struct RenderContext {
+        IAudioClient* audio_client{nullptr};
+        IAudioRenderClient* render_client{nullptr};
+        HANDLE stop_event{nullptr};
+        HANDLE render_event{nullptr};
+        UINT32 buffer_frames{0U};
+        const WAVEFORMATEX* active_format{nullptr};
+        PcmSampleFormat pcm_format{};
+        std::uint32_t channel_count{0U};
+        std::vector<float*>* output_channel_pointers{nullptr};
+        const std::vector<const float*>* output_channel_views{nullptr};
+    };
+
     [[nodiscard]] Result<void> initialize_backend(
         const AudioDeviceConfig& config, AudioCallback audio_callback, void* user_data) {
         if (!config.is_valid()) {
@@ -342,6 +355,90 @@ struct WasapiRenderBackend::Impl final {
         }
         if (local_render_event != nullptr) CloseHandle(local_render_event);
         if (local_stop_event != nullptr) CloseHandle(local_stop_event);
+    }
+
+    [[nodiscard]] bool render_one_buffer(const RenderContext& context) {
+        UINT32 padding = 0U;
+        HRESULT result = context.audio_client->GetCurrentPadding(&padding);
+        if (FAILED(result)) {
+            report_runtime_failure(describe_hresult("IAudioClient::GetCurrentPadding", result), result);
+            return false;
+        }
+        if (padding > context.buffer_frames) {
+            report_runtime_failure("WASAPI reported padding larger than the endpoint buffer.");
+            return false;
+        }
+
+        const UINT32 frames_available = context.buffer_frames - padding;
+        if (frames_available == 0U) return true;
+
+        BYTE* render_data = nullptr;
+        result = context.render_client->GetBuffer(frames_available, &render_data);
+        if (FAILED(result)) {
+            report_runtime_failure(describe_hresult("IAudioRenderClient::GetBuffer", result), result);
+            return false;
+        }
+        if (render_data == nullptr) {
+            report_runtime_failure("IAudioRenderClient::GetBuffer returned a null buffer.");
+            return false;
+        }
+
+        for (std::uint32_t channel = 0; channel < context.channel_count; ++channel) {
+            std::fill_n((*context.output_channel_pointers)[channel], frames_available, 0.0F);
+        }
+
+        if (callback != nullptr) {
+            const AudioCallbackData callback_data{
+                nullptr,
+                context.output_channel_pointers->data(),
+                0U,
+                context.channel_count,
+                frames_available};
+            callback(callback_user_data, callback_data);
+        }
+
+        const auto render_capacity =
+            static_cast<std::size_t>(frames_available) * context.active_format->nBlockAlign;
+        const bool converted = convert_planar_float_to_interleaved(
+            context.output_channel_views->data(),
+            context.channel_count,
+            frames_available,
+            context.pcm_format,
+            reinterpret_cast<std::byte*>(render_data),
+            render_capacity);
+
+        const DWORD release_flags = converted ? 0U : AUDCLNT_BUFFERFLAGS_SILENT;
+        const HRESULT release_result =
+            context.render_client->ReleaseBuffer(frames_available, release_flags);
+        if (FAILED(release_result)) {
+            report_runtime_failure(
+                describe_hresult("IAudioRenderClient::ReleaseBuffer", release_result),
+                release_result);
+            return false;
+        }
+        if (!converted) {
+            report_runtime_failure("WASAPI PCM conversion rejected the negotiated render format.");
+            return false;
+        }
+        return true;
+    }
+
+    void render_loop(const RenderContext& context) {
+        HANDLE wait_handles[2] = {context.stop_event, context.render_event};
+        for (;;) {
+            const DWORD wait_result = WaitForMultipleObjects(2U, wait_handles, FALSE, INFINITE);
+            if (wait_result == WAIT_OBJECT_0) return;
+            if (wait_result == WAIT_FAILED) {
+                report_runtime_failure(
+                    "WASAPI event wait failed. Win32 error: " + std::to_string(GetLastError()));
+                return;
+            }
+            if (wait_result != WAIT_OBJECT_0 + 1U) {
+                report_runtime_failure("WASAPI event wait returned an unexpected result.");
+                return;
+            }
+            if (!render_one_buffer(context)) return;
+        }
     }
 
     void run_worker() noexcept {
@@ -581,72 +678,18 @@ struct WasapiRenderBackend::Impl final {
             }
             client_started = true;
 
-            HANDLE wait_handles[2] = {local_stop_event, local_render_event};
-            while (true) {
-                const DWORD wait_result = WaitForMultipleObjects(2U, wait_handles, FALSE, INFINITE);
-                if (wait_result == WAIT_OBJECT_0) break;
-                if (wait_result == WAIT_FAILED) {
-                    report_runtime_failure(
-                        "WASAPI event wait failed. Win32 error: " + std::to_string(GetLastError()));
-                    break;
-                }
-                if (wait_result != WAIT_OBJECT_0 + 1U) {
-                    report_runtime_failure("WASAPI event wait returned an unexpected result.");
-                    break;
-                }
-
-                UINT32 padding = 0U;
-                result = audio_client->GetCurrentPadding(&padding);
-                if (FAILED(result)) {
-                    report_runtime_failure(describe_hresult("IAudioClient::GetCurrentPadding", result), result);
-                    break;
-                }
-                if (padding > buffer_frames) {
-                    report_runtime_failure("WASAPI reported padding larger than the endpoint buffer.");
-                    break;
-                }
-
-                const UINT32 frames_available = buffer_frames - padding;
-                if (frames_available == 0U) continue;
-
-                BYTE* render_data = nullptr;
-                result = render_client->GetBuffer(frames_available, &render_data);
-                if (FAILED(result)) {
-                    report_runtime_failure(describe_hresult("IAudioRenderClient::GetBuffer", result), result);
-                    break;
-                }
-                if (render_data == nullptr) {
-                    report_runtime_failure("IAudioRenderClient::GetBuffer returned a null buffer.");
-                    break;
-                }
-
-                for (std::uint32_t channel = 0; channel < channel_count; ++channel) {
-                    std::fill_n(output_channel_pointers[channel], frames_available, 0.0F);
-                }
-
-                if (callback != nullptr) {
-                    const AudioCallbackData callback_data{
-                        nullptr, output_channel_pointers.data(), 0U, channel_count, frames_available};
-                    callback(callback_user_data, callback_data);
-                }
-
-                const auto render_capacity =
-                    static_cast<std::size_t>(frames_available) * active_format->nBlockAlign;
-                const bool converted = convert_planar_float_to_interleaved(
-                    output_channel_views.data(), channel_count, frames_available, pcm_format,
-                    reinterpret_cast<std::byte*>(render_data), render_capacity);
-
-                const DWORD release_flags = converted ? 0U : AUDCLNT_BUFFERFLAGS_SILENT;
-                const HRESULT release_result = render_client->ReleaseBuffer(frames_available, release_flags);
-                if (FAILED(release_result)) {
-                    report_runtime_failure(describe_hresult("IAudioRenderClient::ReleaseBuffer", release_result), release_result);
-                    break;
-                }
-                if (!converted) {
-                    report_runtime_failure("WASAPI PCM conversion rejected the negotiated render format.");
-                    break;
-                }
-            }
+            const RenderContext render_context{
+                audio_client.Get(),
+                render_client.Get(),
+                local_stop_event,
+                local_render_event,
+                buffer_frames,
+                active_format,
+                pcm_format,
+                channel_count,
+                &output_channel_pointers,
+                &output_channel_views};
+            render_loop(render_context);
 
             cleanup();
         } catch (const std::exception& exception) {

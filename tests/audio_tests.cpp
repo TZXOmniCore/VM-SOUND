@@ -248,21 +248,16 @@ struct ScopedTemporaryFile final {
     std::uint32_t sample_rate,
     std::uint32_t channel_count,
     std::vector<float> interleaved_samples) {
-    if (channel_count == 0U || interleaved_samples.size() % channel_count != 0U) {
-        throw std::invalid_argument("Test clip samples must form complete interleaved frames.");
-    }
-    return {
-        sample_rate,
-        channel_count,
-        interleaved_samples.size() / channel_count,
-        std::move(interleaved_samples)
-    };
+    const auto frame_count = channel_count == 0U
+        ? 0U
+        : interleaved_samples.size() / channel_count;
+    return {sample_rate, channel_count, frame_count, std::move(interleaved_samples)};
 }
 
 [[nodiscard]] std::unique_ptr<vmsound::audio::AudioClipPlaybackProcessor>
 make_playback_processor(vmsound::audio::DecodedAudioClip clip) {
     auto result = vmsound::audio::AudioClipPlaybackProcessor::create(std::move(clip));
-    if (!result) throw std::runtime_error(result.error().message);
+    if (!result) return {};
     return std::move(result).value();
 }
 
@@ -605,6 +600,7 @@ TEST_CASE("Clip playback renders mono to stereo and advances position") {
 
     auto clip = make_audio_clip(48000U, 1U, {0.25F, 0.5F, -0.5F, -1.0F});
     auto processor = make_playback_processor(std::move(clip));
+    REQUIRE(processor != nullptr);
 
     REQUIRE(processor->state() == ClipPlaybackState::Stopped);
     REQUIRE(processor->duration_frames() == 4U);
@@ -632,6 +628,7 @@ TEST_CASE("Clip playback pauses to silence and applies seek when resumed") {
 
     auto clip = make_mono_playback_clip();
     auto processor = make_playback_processor(std::move(clip));
+    REQUIRE(processor != nullptr);
     REQUIRE(processor->play());
 
     std::array<float, 3> initial_output{};
@@ -667,6 +664,7 @@ TEST_CASE("Clip playback finishes at EOF and stop resets transport") {
 
     auto clip = make_mono_playback_clip();
     auto processor = make_playback_processor(std::move(clip));
+    REQUIRE(processor != nullptr);
     REQUIRE(processor->play());
 
     std::array<float, 5> output{};
@@ -705,6 +703,7 @@ TEST_CASE("Clip playback processor linearly resamples and downmixes to mono") {
     });
 
     auto processor = make_playback_processor(std::move(clip));
+    REQUIRE(processor != nullptr);
     REQUIRE(processor->play());
 
     std::array<float, 4> mono{};
@@ -727,6 +726,7 @@ TEST_CASE("Clip playback interpolation stays finite for opposite-sign Float32 ex
     auto clip = make_audio_clip(48000U, 1U, {maximum, -maximum});
 
     auto processor = make_playback_processor(std::move(clip));
+    REQUIRE(processor != nullptr);
     REQUIRE(processor->play());
 
     std::array<float, 4> output{};
@@ -753,6 +753,7 @@ TEST_CASE("Clip playback processor rejects invalid clips, seek ranges and sample
     auto clip = make_audio_clip(48000U, 1U, {0.25F, 0.5F});
 
     auto processor = make_playback_processor(std::move(clip));
+    REQUIRE(processor != nullptr);
     REQUIRE_FALSE(processor->seek_to_frame(3U));
     REQUIRE(processor->play());
 

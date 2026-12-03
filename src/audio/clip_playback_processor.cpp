@@ -84,7 +84,6 @@ core::Result<void> AudioClipPlaybackProcessor::play() {
         // publish EOF over a stale control-thread store to Playing.
         if (observed == ClipPlaybackState::Stopped ||
             observed == ClipPlaybackState::Finished) {
-            const auto previous = observed;
             if (!state_.compare_exchange_weak(
                     observed,
                     ClipPlaybackState::Starting,
@@ -92,7 +91,6 @@ core::Result<void> AudioClipPlaybackProcessor::play() {
                     std::memory_order_acquire)) {
                 continue;
             }
-            (void)previous;
             request_seek(0U);
             state_.store(ClipPlaybackState::Playing, std::memory_order_release);
             return core::Result<void>::success();

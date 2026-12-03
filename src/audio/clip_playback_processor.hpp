@@ -19,8 +19,9 @@ enum class ClipPlaybackState : std::uint8_t {
     Finished
 };
 
-// Plays one fully decoded, immutable clip. Construct/load clips on a control or
-// worker thread. Lifecycle and seek methods are control-thread operations and
+// Plays one fully decoded, immutable mono or stereo clip. Multichannel clips
+// are rejected until channel-layout-aware downmix is implemented. Construct/load
+// clips on a control or worker thread. Lifecycle and seek methods are control-thread operations and
 // must be serialized with each other. process() is the only audio-thread entry.
 class AudioClipPlaybackProcessor final : public IAudioProcessor {
 public:

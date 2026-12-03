@@ -88,6 +88,11 @@ public:
             throw std::runtime_error("simulated stop failure");
         }
         running = false;
+        if (runtime_failed) {
+            return vmsound::core::Result<void>::failure(
+                vmsound::core::ErrorCode::Backend,
+                "simulated asynchronous backend failure");
+        }
         return vmsound::core::Result<void>::success();
     }
 
@@ -278,7 +283,10 @@ TEST_CASE("Audio engine validates config and manages backend lifecycle") {
     REQUIRE(backend.initialized);
     REQUIRE(backend.received_config.sample_rate == 96000.0);
 
-    REQUIRE(engine.stop());
+    const auto failed_stop = engine.stop();
+    REQUIRE_FALSE(failed_stop);
+    REQUIRE(failed_stop.error().code == vmsound::core::ErrorCode::Backend);
+    REQUIRE(failed_stop.error().message == "simulated asynchronous backend failure");
     REQUIRE(engine.state() == AudioEngineState::Stopped);
     REQUIRE_FALSE(backend.initialized);
     REQUIRE(backend.shutdown_count == 1);
@@ -633,7 +641,11 @@ TEST_CASE("AudioApplication composes the audio runtime and supports lifecycle re
     REQUIRE(application->audio_failure_kind() == AudioBackendFailureKind::DeviceInvalidated);
 
     // Stopping quiesces the backend but retains the last failure for diagnostics.
-    REQUIRE(application->stop());
+    const auto failed_stop = application->stop();
+    REQUIRE_FALSE(failed_stop);
+    REQUIRE(failed_stop.error().code == vmsound::core::ErrorCode::Backend);
+    REQUIRE(failed_stop.error().message == "simulated asynchronous backend failure");
+    REQUIRE(application->state() == vmsound::core::ApplicationState::Stopped);
     REQUIRE(application->audio_state() == AudioEngineState::Stopped);
     REQUIRE(application->audio_failure_kind() == AudioBackendFailureKind::DeviceInvalidated);
     REQUIRE(backend_view->shutdown_count == 2);
@@ -786,7 +798,11 @@ TEST_CASE("Audio runtime service participates in Application lifecycle and suppo
     backend_view->runtime_failed = true;
     REQUIRE(service->state() == AudioEngineState::Failed);
     REQUIRE(service->failure_kind() == AudioBackendFailureKind::DeviceInvalidated);
-    REQUIRE(application.stop());
+    const auto failed_stop = application.stop();
+    REQUIRE_FALSE(failed_stop);
+    REQUIRE(failed_stop.error().code == vmsound::core::ErrorCode::Backend);
+    REQUIRE(failed_stop.error().message == "simulated asynchronous backend failure");
+    REQUIRE(application.state() == vmsound::core::ApplicationState::Stopped);
     REQUIRE(service->state() == AudioEngineState::Stopped);
     REQUIRE(service->failure_kind() == AudioBackendFailureKind::DeviceInvalidated);
     REQUIRE(backend_view->shutdown_count == 2);

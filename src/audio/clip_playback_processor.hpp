@@ -14,6 +14,7 @@ enum class ClipPlaybackState : std::uint8_t {
     Stopped,
     Playing,
     Paused,
+    Finishing, // Internal hand-off state used while EOF competes with a control-thread seek.
     Finished
 };
 
@@ -50,6 +51,7 @@ private:
     explicit AudioClipPlaybackProcessor(std::shared_ptr<const DecodedAudioClip> clip) noexcept;
 
     void request_seek(std::size_t frame) noexcept;
+    void resume_after_accepted_seek() noexcept;
     [[nodiscard]] std::uint64_t apply_pending_seek() noexcept;
     void publish_position(std::uint64_t request_sequence) noexcept;
     void clear_output(const AudioProcessContext& context) const noexcept;

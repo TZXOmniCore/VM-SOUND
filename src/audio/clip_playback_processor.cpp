@@ -97,13 +97,16 @@ core::Result<void> AudioClipPlaybackProcessor::seek_to_frame(std::size_t frame) 
 
     const auto current = state_.load(std::memory_order_acquire);
     const bool can_seek =
-        current == ClipPlaybackState::Playing || current == ClipPlaybackState::Paused;
+        current == ClipPlaybackState::Playing ||
+        current == ClipPlaybackState::Paused ||
+        current == ClipPlaybackState::Finishing;
     if (!can_seek) {
         return core::Result<void>::failure(
             core::ErrorCode::InvalidState, "Audio clip can only seek while playing or paused.");
     }
 
     request_seek(frame);
+    resume_after_accepted_seek();
     return core::Result<void>::success();
 }
 
@@ -124,6 +127,20 @@ void AudioClipPlaybackProcessor::request_seek(std::size_t frame) noexcept {
     seek_sequence_.fetch_add(1U, std::memory_order_release);
 }
 
+void AudioClipPlaybackProcessor::resume_after_accepted_seek() noexcept {
+    auto observed = state_.load(std::memory_order_acquire);
+    while (observed == ClipPlaybackState::Finishing ||
+           observed == ClipPlaybackState::Finished) {
+        if (state_.compare_exchange_weak(
+                observed,
+                ClipPlaybackState::Playing,
+                std::memory_order_acq_rel,
+                std::memory_order_acquire)) {
+            return;
+        }
+    }
+}
+
 std::uint64_t AudioClipPlaybackProcessor::apply_pending_seek() noexcept {
     const auto request_sequence = seek_sequence_.load(std::memory_order_acquire);
     if (request_sequence != applied_seek_sequence_) {
@@ -141,14 +158,30 @@ void AudioClipPlaybackProcessor::publish_position(
     const auto total_frames = clip_->frame_count;
     if (cursor_frames_ >= static_cast<double>(total_frames)) {
         cursor_frames_ = static_cast<double>(total_frames);
+
+        // Publish Finishing before the final sequence check. A seek accepted
+        // during this window can atomically restore Playing, so EOF cannot
+        // overwrite a control-thread request that already returned success.
         auto expected = ClipPlaybackState::Playing;
-        (void)state_.compare_exchange_strong(
-            expected,
-            ClipPlaybackState::Finished,
-            std::memory_order_acq_rel,
-            std::memory_order_acquire);
+        if (state_.compare_exchange_strong(
+                expected,
+                ClipPlaybackState::Finishing,
+                std::memory_order_acq_rel,
+                std::memory_order_acquire)) {
+            const auto final_state =
+                seek_sequence_.load(std::memory_order_acquire) == request_sequence
+                    ? ClipPlaybackState::Finished
+                    : ClipPlaybackState::Playing;
+            expected = ClipPlaybackState::Finishing;
+            (void)state_.compare_exchange_strong(
+                expected,
+                final_state,
+                std::memory_order_acq_rel,
+                std::memory_order_acquire);
+        }
     }
 
+    if (seek_sequence_.load(std::memory_order_acquire) != request_sequence) return;
     const auto bounded_position = std::min(
         static_cast<std::size_t>(cursor_frames_), total_frames);
     position_frames_.store(bounded_position, std::memory_order_release);

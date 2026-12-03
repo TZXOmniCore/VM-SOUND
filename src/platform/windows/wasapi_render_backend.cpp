@@ -293,8 +293,10 @@ struct WasapiRenderBackend::Impl final {
         AudioBackendFailureKind kind = AudioBackendFailureKind::Other) {
         {
             std::scoped_lock lock(mutex);
-            if (runtime_error.empty()) runtime_error = message;
-            runtime_failure.store(kind, std::memory_order_release);
+            if (runtime_error.empty()) {
+                runtime_error = message;
+                runtime_failure.store(kind, std::memory_order_release);
+            }
             runtime_failed.store(true, std::memory_order_release);
         }
         condition.notify_all();
@@ -312,10 +314,12 @@ struct WasapiRenderBackend::Impl final {
                 initialization_succeeded = false;
                 initialization_error = message;
             } else {
-                if (runtime_error.empty()) runtime_error = message;
+                if (runtime_error.empty()) {
+                    runtime_error = message;
+                    runtime_failure.store(AudioBackendFailureKind::Other, std::memory_order_release);
+                }
                 // Publish the same lock-free health signal used by HRESULT failures.
                 // AudioEngine::state() must expose exceptions from the worker too.
-                runtime_failure.store(AudioBackendFailureKind::Other, std::memory_order_release);
                 runtime_failed.store(true, std::memory_order_release);
                 // Wake start_backend() if the worker fails after initialization
                 // but before it reports the result of IAudioClient::Start().

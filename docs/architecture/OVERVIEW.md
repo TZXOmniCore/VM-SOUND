@@ -30,6 +30,14 @@ AudioRuntimeService implements core::IService and owns an injected IAudioDeviceB
 
 The service validates dependencies and AudioDeviceConfig, prevents duplicate starts while active, supports clean restart after stop, and destroys AudioEngine before its referenced backend and processor. The platform factory creates the native backend (WASAPI shared-mode on Windows) without opening an endpoint; the endpoint is opened only when the service starts. The application still has no executable host, and the processor/graph remains explicitly injected.
 
+## Runtime failure diagnostics and manual restart
+
+Asynchronous WASAPI worker failures are published through an atomic health flag and a typed AudioBackendFailureKind. AudioApplication exposes the current lifecycle through audio_state() and the last asynchronous category through audio_failure_kind(). The categories distinguish endpoint invalidation, stream-resource invalidation, Windows Audio Service shutdown and other failures; the first failure's detailed HRESULT/message is retained by the backend and returned by stop().
+
+Recovery is explicit and control-thread-driven: call AudioApplication::stop() before attempting AudioApplication::start() again. A stop result may contain the retained backend error even though the stop path has signaled and joined the worker, released the stream resources, and transitioned the application to Stopped. Check the application state after stop rather than interpreting the diagnostic result as proof that cleanup did not occur.
+
+A subsequent start initializes a new WASAPI worker. When the application was created with an empty endpoint ID, the worker resolves the current default render endpoint again. When a specific endpoint ID was supplied, the worker retries that endpoint; it does not silently select a different device. Automatic reconnect and fallback selection are not implemented.
+
 ## WAV import boundary
 
 The initial import decoder accepts RIFF/WAVE files with PCM 8/16/24/32-bit or IEEE Float32 data, including WAVE_FORMAT_EXTENSIBLE when its PCM/Float subtype and valid-bit metadata are consistent. Samples are decoded to frame-major interleaved Float32. Integer PCM is normalized to [-1, 1); Float32 retains finite headroom and replaces NaN/Inf with silence.

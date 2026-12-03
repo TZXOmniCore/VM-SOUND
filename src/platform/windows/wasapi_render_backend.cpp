@@ -189,13 +189,17 @@ struct WasapiRenderBackend::Impl final {
                 std::string("Unable to create WASAPI worker thread: ") + exception.what());
         }
 
-        std::unique_lock lock(mutex);
-        condition.wait(lock, [this] { return initialization_completed; });
-        if (!initialization_succeeded) {
-            const auto message = initialization_error;
-            lock.unlock();
+        std::string initialization_message;
+        bool initialization_ok = false;
+        {
+            std::unique_lock lock(mutex);
+            condition.wait(lock, [this] { return initialization_completed; });
+            initialization_ok = initialization_succeeded;
+            initialization_message = initialization_error;
+        }
+        if (!initialization_ok) {
             if (worker.joinable()) worker.join();
-            return Result<void>::failure(ErrorCode::Backend, message);
+            return Result<void>::failure(ErrorCode::Backend, initialization_message);
         }
         return Result<void>::success();
     }
@@ -512,18 +516,21 @@ struct WasapiRenderBackend::Impl final {
             negotiated.output_channels = channel_count;
             report_initialization_success(negotiated);
 
+            bool cancelled_before_start = false;
             {
                 std::unique_lock lock(mutex);
                 condition.wait(lock, [this] { return start_requested || stop_requested; });
-                if (stop_requested) {
+                cancelled_before_start = stop_requested;
+                if (cancelled_before_start) {
                     start_completed = true;
                     start_succeeded = false;
                     start_error = "WASAPI start was cancelled before the stream started.";
-                    condition.notify_all();
-                    lock.unlock();
-                    cleanup();
-                    return;
                 }
+            }
+            if (cancelled_before_start) {
+                condition.notify_all();
+                cleanup();
+                return;
             }
 
             mmcss_handle = AvSetMmThreadCharacteristicsW(L"Pro Audio", &mmcss_task_index);

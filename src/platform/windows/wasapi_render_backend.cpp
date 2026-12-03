@@ -450,7 +450,7 @@ struct WasapiRenderBackend::Impl final {
         }
     }
 
-    [[nodiscard]] bool initialize_worker(WorkerResources& resources) {
+    [[nodiscard]] bool initialize_endpoint(WorkerResources& resources) {
         HRESULT result = CoCreateInstance(
             __uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&resources.enumerator));
         if (FAILED(result)) {
@@ -472,9 +472,12 @@ struct WasapiRenderBackend::Impl final {
             report_initialization_failure(describe_hresult("IMMDevice::Activate(IAudioClient)", result));
             return false;
         }
+        return true;
+    }
 
+    [[nodiscard]] bool select_render_format(WorkerResources& resources) {
         WAVEFORMATEX* raw_mix_format = nullptr;
-        result = resources.audio_client->GetMixFormat(&raw_mix_format);
+        HRESULT result = resources.audio_client->GetMixFormat(&raw_mix_format);
         std::unique_ptr<WAVEFORMATEX, TaskMemDeleter> mix_format(raw_mix_format);
         if (FAILED(result) || mix_format == nullptr) {
             report_initialization_failure(describe_hresult("IAudioClient::GetMixFormat", result));
@@ -528,7 +531,10 @@ struct WasapiRenderBackend::Impl final {
                 "WASAPI selected a different channel count than requested; channel mapping is not implemented.");
             return false;
         }
+        return true;
+    }
 
+    [[nodiscard]] bool initialize_render_stream(WorkerResources& resources) {
         resources.local_render_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         resources.local_stop_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         if (resources.local_render_event == nullptr || resources.local_stop_event == nullptr) {
@@ -543,7 +549,7 @@ struct WasapiRenderBackend::Impl final {
             stop_event = resources.local_stop_event;
         }
 
-        result = resources.audio_client->Initialize(
+        HRESULT result = resources.audio_client->Initialize(
             AUDCLNT_SHAREMODE_SHARED,
             AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_NOPERSIST,
             0,
@@ -588,7 +594,10 @@ struct WasapiRenderBackend::Impl final {
                 describe_hresult("IAudioRenderClient::ReleaseBuffer(initial silence)", result));
             return false;
         }
+        return true;
+    }
 
+    void allocate_render_buffers(WorkerResources& resources) {
         const auto samples_count =
             static_cast<std::size_t>(resources.buffer_frames) *
             static_cast<std::size_t>(resources.channel_count);
@@ -601,6 +610,14 @@ struct WasapiRenderBackend::Impl final {
                 static_cast<std::size_t>(channel) * resources.buffer_frames;
             resources.output_channel_views[channel] = resources.output_channel_pointers[channel];
         }
+    }
+
+    [[nodiscard]] bool initialize_worker(WorkerResources& resources) {
+        if (!initialize_endpoint(resources)) return false;
+        if (!select_render_format(resources)) return false;
+        if (!initialize_render_stream(resources)) return false;
+
+        allocate_render_buffers(resources);
 
         AudioDeviceConfig negotiated = requested;
         negotiated.sample_rate = static_cast<double>(resources.active_format()->nSamplesPerSec);

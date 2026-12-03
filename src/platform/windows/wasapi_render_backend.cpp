@@ -291,6 +291,9 @@ struct WasapiRenderBackend::Impl final {
                 initialization_error = message;
             } else {
                 if (runtime_error.empty()) runtime_error = message;
+                // Publish the same lock-free health signal used by HRESULT failures.
+                // AudioEngine::state() must expose exceptions from the worker too.
+                runtime_failed.store(true, std::memory_order_release);
                 // Wake start_backend() if the worker fails after initialization
                 // but before it reports the result of IAudioClient::Start().
                 if (start_requested && !start_completed) {

@@ -141,6 +141,7 @@ struct WasapiRenderBackend::Impl final {
     std::string start_error;
     bool stop_requested{false};
     std::string runtime_error;
+    std::atomic_bool runtime_failed{false};
 
     HANDLE render_event{nullptr};
     HANDLE stop_event{nullptr};
@@ -177,6 +178,7 @@ struct WasapiRenderBackend::Impl final {
             start_error.clear();
             stop_requested = false;
             runtime_error.clear();
+            runtime_failed.store(false, std::memory_order_release);
             render_event = nullptr;
             stop_event = nullptr;
         }
@@ -274,6 +276,7 @@ struct WasapiRenderBackend::Impl final {
         {
             std::scoped_lock lock(mutex);
             if (runtime_error.empty()) runtime_error = message;
+            runtime_failed.store(true, std::memory_order_release);
         }
         condition.notify_all();
     }
@@ -688,6 +691,10 @@ AudioDeviceConfig WasapiRenderBackend::negotiated_config(
 Result<void> WasapiRenderBackend::stop() { return impl_->stop_backend(); }
 
 void WasapiRenderBackend::shutdown() noexcept { impl_->shutdown_backend(); }
+
+bool WasapiRenderBackend::has_runtime_error() const noexcept {
+    return impl_->runtime_failed.load(std::memory_order_acquire);
+}
 
 } // namespace vmsound::audio
 

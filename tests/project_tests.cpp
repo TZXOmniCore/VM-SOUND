@@ -1,7 +1,6 @@
 #include "projects/project_codec.hpp"
 #include "projects/project_store.hpp"
 #include <catch2/catch_test_macros.hpp>
-#include <chrono>
 #include <filesystem>
 #include <random>
 #include <stdexcept>
@@ -51,11 +50,11 @@ private:
 #ifdef _WIN32
         // CreateDirectoryW is exclusive: a pre-existing file, directory or
         // reparse-point collision is never followed or reused. The child
-        // inherits the access-control list of the current user's temp folder.
-        std::wstring temporary_root(MAX_PATH + 1U, L'\\0');
+        // inherits the access-control list of its parent temporary directory.
+        std::wstring temporary_root(MAX_PATH + 1U, L'\0');
         const DWORD root_length = GetTempPathW(
             static_cast<DWORD>(temporary_root.size()), temporary_root.data());
-        if (root_length == 0U || root_length >= temporary_root.size()) {
+        if (root_length == 0U || root_length >= static_cast<DWORD>(temporary_root.size())) {
             throw std::runtime_error("Unable to resolve the Windows temporary directory.");
         }
         temporary_root.resize(root_length);
@@ -77,7 +76,7 @@ private:
         auto pattern = (std::filesystem::temp_directory_path() /
             "vmsound-foundation-XXXXXX").string();
         std::vector<char> writable_pattern(pattern.begin(), pattern.end());
-        writable_pattern.push_back('\\0');
+        writable_pattern.push_back('\0');
         if (mkdtemp(writable_pattern.data()) == nullptr) {
             throw std::runtime_error("Unable to create a private test directory.");
         }

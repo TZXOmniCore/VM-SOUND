@@ -626,7 +626,7 @@ TEST_CASE("Clip playback renders mono to stereo and advances position") {
 TEST_CASE("Clip playback pauses to silence and applies seek when resumed") {
     using namespace vmsound::audio;
 
-    auto clip = make_mono_playback_clip();
+    auto clip = make_audio_clip(48000U, 1U, {0.25F, 0.5F, -0.5F, -1.0F});
     auto processor = make_playback_processor(std::move(clip));
     REQUIRE(processor != nullptr);
     REQUIRE(processor->play());
@@ -662,7 +662,7 @@ TEST_CASE("Clip playback pauses to silence and applies seek when resumed") {
 TEST_CASE("Clip playback finishes at EOF and stop resets transport") {
     using namespace vmsound::audio;
 
-    auto clip = make_mono_playback_clip();
+    auto clip = make_audio_clip(48000U, 1U, {0.25F, 0.5F, -0.5F, -1.0F});
     auto processor = make_playback_processor(std::move(clip));
     REQUIRE(processor != nullptr);
     REQUIRE(processor->play());

@@ -11,9 +11,9 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <cerrno>
 #include <bit>
 #include <cmath>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -25,6 +25,12 @@
 #include <string_view>
 #include <system_error>
 #include <vector>
+
+#ifdef _WIN32
+#include <Windows.h>
+#else
+#include <unistd.h>
+#endif
 
 namespace {
 
@@ -189,6 +195,37 @@ std::vector<std::byte> make_wav(
     append_u32(file, static_cast<std::uint32_t>(body.size()));
     file.insert(file.end(), body.begin(), body.end());
     return file;
+}
+
+[[nodiscard]] std::filesystem::path create_secure_temporary_file() {
+#ifdef _WIN32
+    std::array<wchar_t, MAX_PATH + 1U> directory{};
+    const auto directory_length = GetTempPathW(
+        static_cast<DWORD>(directory.size()), directory.data());
+    if (directory_length == 0U || directory_length >= directory.size()) {
+        throw std::runtime_error("Unable to obtain the Windows temporary directory.");
+    }
+
+    std::array<wchar_t, MAX_PATH + 1U> file_name{};
+    if (GetTempFileNameW(directory.data(), L"vms", 0U, file_name.data()) == 0U) {
+        throw std::runtime_error("Unable to create a unique Windows temporary file.");
+    }
+    return std::filesystem::path(file_name.data());
+#else
+    auto pattern = (std::filesystem::temp_directory_path() / "vmsound-wav-XXXXXX").string();
+    std::vector<char> writable_pattern(pattern.begin(), pattern.end());
+    writable_pattern.push_back('\0');
+    const int descriptor = ::mkstemp(writable_pattern.data());
+    if (descriptor < 0) {
+        throw std::runtime_error("Unable to create a unique POSIX temporary file.");
+    }
+    if (::close(descriptor) != 0) {
+        std::error_code error;
+        std::filesystem::remove(std::filesystem::path(writable_pattern.data()), error);
+        throw std::runtime_error("Unable to close the newly created temporary file.");
+    }
+    return std::filesystem::path(writable_pattern.data());
+#endif
 }
 
 struct ScopedTemporaryFile final {
@@ -512,9 +549,7 @@ TEST_CASE("WAV file loader reads a file outside the audio callback path") {
     const auto file_bytes = make_wav(1U, 1U, 48000U, 16U, samples);
 
     ScopedTemporaryFile temporary;
-    temporary.path = std::filesystem::temp_directory_path() /
-        ("vmsound-wav-" + std::to_string(
-            std::chrono::steady_clock::now().time_since_epoch().count()) + ".wav");
+    temporary.path = create_secure_temporary_file();
     {
         std::ofstream stream(temporary.path, std::ios::binary | std::ios::trunc);
         REQUIRE(stream.good());

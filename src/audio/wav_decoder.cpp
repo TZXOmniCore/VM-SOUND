@@ -50,11 +50,13 @@ struct ChunkView final {
 
 [[nodiscard]] std::uint8_t read_u8(
     std::span<const std::byte> bytes, std::size_t offset) noexcept {
+    if (offset >= bytes.size()) return 0U;
     return std::to_integer<std::uint8_t>(bytes[offset]);
 }
 
 [[nodiscard]] std::uint16_t read_u16(
     std::span<const std::byte> bytes, std::size_t offset) noexcept {
+    if (offset > bytes.size() || bytes.size() - offset < 2U) return 0U;
     return static_cast<std::uint16_t>(
         static_cast<std::uint16_t>(read_u8(bytes, offset)) |
         static_cast<std::uint16_t>(static_cast<std::uint16_t>(read_u8(bytes, offset + 1U)) << 8U));
@@ -62,6 +64,7 @@ struct ChunkView final {
 
 [[nodiscard]] std::uint32_t read_u32(
     std::span<const std::byte> bytes, std::size_t offset) noexcept {
+    if (offset > bytes.size() || bytes.size() - offset < 4U) return 0U;
     return static_cast<std::uint32_t>(read_u8(bytes, offset)) |
         (static_cast<std::uint32_t>(read_u8(bytes, offset + 1U)) << 8U) |
         (static_cast<std::uint32_t>(read_u8(bytes, offset + 2U)) << 16U) |
@@ -70,6 +73,7 @@ struct ChunkView final {
 
 [[nodiscard]] bool has_tag(
     std::span<const std::byte> bytes, std::size_t offset, const char* tag) noexcept {
+    if (offset > bytes.size() || bytes.size() - offset < 4U) return false;
     for (std::size_t index = 0; index < 4U; ++index) {
         if (read_u8(bytes, offset + index) != static_cast<std::uint8_t>(tag[index])) {
             return false;
@@ -207,6 +211,10 @@ struct ChunkView final {
     std::span<const std::byte> bytes,
     std::size_t offset,
     std::uint32_t bytes_per_sample) noexcept {
+    if (offset > bytes.size() ||
+        static_cast<std::size_t>(bytes_per_sample) > bytes.size() - offset) {
+        return 0U;
+    }
     std::uint32_t bits = 0;
     for (std::uint32_t index = 0; index < bytes_per_sample; ++index) {
         bits |= static_cast<std::uint32_t>(read_u8(bytes, offset + index)) << (index * 8U);

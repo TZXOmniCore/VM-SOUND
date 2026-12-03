@@ -19,15 +19,22 @@ template <typename Value>
     return false;
 }
 
+[[nodiscard]] bool is_playback_active(
+    vmsound::audio::ClipPlaybackState state) noexcept {
+    return state == vmsound::audio::ClipPlaybackState::Playing ||
+        state == vmsound::audio::ClipPlaybackState::Finishing;
+}
+
 [[nodiscard]] bool wait_for_playback(
     const vmsound::audio::AudioClipPlaybackProcessor& playback) {
     const auto deadline = std::chrono::steady_clock::now() +
         std::chrono::duration<double>(playback.duration_seconds() + 10.0);
-    while (playback.state() == vmsound::audio::ClipPlaybackState::Playing &&
-           std::chrono::steady_clock::now() < deadline) {
+    auto state = playback.state();
+    while (is_playback_active(state) && std::chrono::steady_clock::now() < deadline) {
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        state = playback.state();
     }
-    return playback.state() == vmsound::audio::ClipPlaybackState::Finished;
+    return state == vmsound::audio::ClipPlaybackState::Finished;
 }
 
 void wait_for_render_buffer_drain(

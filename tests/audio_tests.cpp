@@ -585,7 +585,7 @@ TEST_CASE("Clip playback processor plays, pauses, stops, seeks and finishes") {
     auto processor = std::move(created).value();
     REQUIRE(processor->state() == ClipPlaybackState::Stopped);
     REQUIRE(processor->duration_frames() == 4U);
-    REQUIRE(processor->duration_seconds() == Approx(4.0 / 48000.0));
+    REQUIRE(std::fabs(processor->duration_seconds() - (4.0 / 48000.0)) < 1.0e-12);
     REQUIRE_FALSE(processor->pause());
     REQUIRE_FALSE(processor->seek_to_frame(1U));
 
@@ -620,6 +620,7 @@ TEST_CASE("Clip playback processor plays, pauses, stops, seeks and finishes") {
     REQUIRE(processor->state() == ClipPlaybackState::Paused);
 
     REQUIRE(processor->seek_to_frame(1U));
+    REQUIRE(processor->play());
     std::array<float, 2> seek_left{};
     float* seek_outputs[] = {seek_left.data()};
     const AudioProcessContext seek_block{nullptr, seek_outputs, 0U, 1U, 2U, 48000.0};
@@ -628,7 +629,6 @@ TEST_CASE("Clip playback processor plays, pauses, stops, seeks and finishes") {
     REQUIRE(seek_left[1] == -0.5F);
     REQUIRE(processor->position_frames() == 3U);
 
-    REQUIRE(processor->play());
     std::array<float, 2> final_output{};
     float* final_outputs[] = {final_output.data()};
     const AudioProcessContext final_block{nullptr, final_outputs, 0U, 1U, 2U, 48000.0};
@@ -669,9 +669,9 @@ TEST_CASE("Clip playback processor linearly resamples and downmixes to mono") {
     processor->process(context);
 
     REQUIRE(mono[0] == 0.0F);
-    REQUIRE(mono[1] == Approx(0.25F));
-    REQUIRE(mono[2] == Approx(0.5F));
-    REQUIRE(mono[3] == Approx(0.5F));
+    REQUIRE(std::fabs(mono[1] - 0.25F) < 1.0e-6F);
+    REQUIRE(std::fabs(mono[2] - 0.5F) < 1.0e-6F);
+    REQUIRE(std::fabs(mono[3] - 0.5F) < 1.0e-6F);
     REQUIRE(processor->position_frames() == 2U);
     REQUIRE(processor->state() == ClipPlaybackState::Playing);
 }

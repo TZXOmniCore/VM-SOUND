@@ -305,7 +305,10 @@ struct ChunkView final {
 } // namespace
 
 bool DecodedAudioClip::is_valid() const noexcept {
-    if (sample_rate == 0U || channel_count == 0U || frame_count == 0U) return false;
+    if (sample_rate < minimum_sample_rate || sample_rate > maximum_sample_rate ||
+        channel_count == 0U || channel_count > absolute_max_channels || frame_count == 0U) {
+        return false;
+    }
     const auto channels = static_cast<std::size_t>(channel_count);
     if (frame_count > std::numeric_limits<std::size_t>::max() / channels) return false;
     return interleaved_samples.size() == frame_count * channels;

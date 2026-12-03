@@ -32,6 +32,11 @@ AudioClipPlaybackProcessor::create(DecodedAudioClip clip) {
             core::ErrorCode::Validation,
             "Playback processor requires a valid decoded audio clip.");
     }
+    if (clip.channel_count > 2U) {
+        return core::Result<std::unique_ptr<AudioClipPlaybackProcessor>>::failure(
+            core::ErrorCode::Validation,
+            "Playback currently supports mono and stereo clips only; multichannel downmix is not implemented.");
+    }
 
     try {
         auto immutable_clip = std::make_shared<const DecodedAudioClip>(std::move(clip));

@@ -14,6 +14,7 @@ enum class ClipPlaybackState : std::uint8_t {
     Stopped,
     Playing,
     Paused,
+    Starting,  // Control-thread restart hand-off; callbacks emit silence until frame zero is queued.
     Finishing, // Internal hand-off state used while EOF competes with a control-thread seek.
     Finished
 };

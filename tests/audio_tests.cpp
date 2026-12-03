@@ -244,6 +244,10 @@ struct ScopedTemporaryFile final {
     }
 };
 
+[[nodiscard]] vmsound::audio::DecodedAudioClip make_mono_playback_clip() {
+    return {48000U, 1U, 4U, {0.25F, 0.5F, -0.5F, -1.0F}};
+}
+
 } // namespace
 
 TEST_CASE("Audio engine validates config and manages backend lifecycle") {
@@ -581,7 +585,7 @@ TEST_CASE("WAV file loader reads a file outside the audio callback path") {
 TEST_CASE("Clip playback renders mono to stereo and advances position") {
     using namespace vmsound::audio;
 
-    DecodedAudioClip clip{48000U, 1U, 4U, {0.25F, 0.5F, -0.5F, -1.0F}};
+    auto clip = make_mono_playback_clip();
     auto created = AudioClipPlaybackProcessor::create(std::move(clip));
     REQUIRE(created);
     auto processor = std::move(created).value();
@@ -610,7 +614,7 @@ TEST_CASE("Clip playback renders mono to stereo and advances position") {
 TEST_CASE("Clip playback pauses to silence and applies seek when resumed") {
     using namespace vmsound::audio;
 
-    DecodedAudioClip clip{48000U, 1U, 4U, {0.25F, 0.5F, -0.5F, -1.0F}};
+    auto clip = make_mono_playback_clip();
     auto created = AudioClipPlaybackProcessor::create(std::move(clip));
     REQUIRE(created);
     auto processor = std::move(created).value();
@@ -647,7 +651,7 @@ TEST_CASE("Clip playback pauses to silence and applies seek when resumed") {
 TEST_CASE("Clip playback finishes at EOF and stop resets transport") {
     using namespace vmsound::audio;
 
-    DecodedAudioClip clip{48000U, 1U, 4U, {0.25F, 0.5F, -0.5F, -1.0F}};
+    auto clip = make_mono_playback_clip();
     auto created = AudioClipPlaybackProcessor::create(std::move(clip));
     REQUIRE(created);
     auto processor = std::move(created).value();

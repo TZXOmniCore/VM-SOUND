@@ -92,6 +92,12 @@ audio::AudioEngineState AudioApplication::audio_state() const noexcept {
     return audio_service_ ? audio_service_->state() : audio::AudioEngineState::Stopped;
 }
 
+audio::AudioBackendFailureKind AudioApplication::audio_failure_kind() const noexcept {
+    return audio_service_
+        ? audio_service_->failure_kind()
+        : audio::AudioBackendFailureKind::None;
+}
+
 audio::AudioDeviceConfig AudioApplication::audio_config() const noexcept {
     return audio_service_ ? audio_service_->active_config() : audio::AudioDeviceConfig{};
 }

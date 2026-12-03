@@ -33,6 +33,7 @@ public:
 
     [[nodiscard]] core::ApplicationState state() const noexcept;
     [[nodiscard]] audio::AudioEngineState audio_state() const noexcept;
+    [[nodiscard]] audio::AudioBackendFailureKind audio_failure_kind() const noexcept;
     // Control-thread query; reports the device's negotiated format after start.
     [[nodiscard]] audio::AudioDeviceConfig audio_config() const noexcept;
 

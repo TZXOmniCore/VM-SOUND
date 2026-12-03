@@ -624,8 +624,26 @@ TEST_CASE("AudioApplication composes the audio runtime and supports lifecycle re
 
     REQUIRE(application->start());
     REQUIRE(application->audio_state() == AudioEngineState::Running);
+    REQUIRE(application->audio_failure_kind() == AudioBackendFailureKind::None);
+
+    // The application facade must expose the asynchronous backend diagnostic.
+    backend_view->runtime_failure = AudioBackendFailureKind::DeviceInvalidated;
+    backend_view->runtime_failed = true;
+    REQUIRE(application->audio_state() == AudioEngineState::Failed);
+    REQUIRE(application->audio_failure_kind() == AudioBackendFailureKind::DeviceInvalidated);
+
+    // Stopping quiesces the backend but retains the last failure for diagnostics.
     REQUIRE(application->stop());
+    REQUIRE(application->audio_state() == AudioEngineState::Stopped);
+    REQUIRE(application->audio_failure_kind() == AudioBackendFailureKind::DeviceInvalidated);
     REQUIRE(backend_view->shutdown_count == 2);
+
+    // A successful restart resets the backend's previous failure state.
+    REQUIRE(application->start());
+    REQUIRE(application->audio_state() == AudioEngineState::Running);
+    REQUIRE(application->audio_failure_kind() == AudioBackendFailureKind::None);
+    REQUIRE(application->stop());
+    REQUIRE(backend_view->shutdown_count == 3);
 }
 
 TEST_CASE("AudioApplication recovers after backend startup failure") {

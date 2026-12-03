@@ -1,6 +1,6 @@
 # VM SOUND — engineering status
 
-Last updated: 2026-12-02
+Last updated: 2026-12-03
 
 Progress percentages represent the implementation and validation of the scoped module slice, not the percentage of the full commercial DAW. A module with only an interface or test double is not considered a production audio feature.
 
@@ -57,7 +57,7 @@ The latest completed run compiled with MSVC x64, linked the developer smoke exec
 
 1. Validate the backend factory and exception-containment tests in Windows CI.
 2. Run the WASAPI smoke utility on a development PC with a physical output endpoint and confirm audible output, start/stop behavior and negotiated sample rate.
-3. Build the executable application composition around AudioRuntimeService and a concrete processing graph.
+3. Add an executable desktop entry point and a concrete processing graph on top of AudioApplication.
 4. Add device invalidation/hot-plug recovery and runtime error telemetry.
 5. Implement WASAPI capture separately and design duplex clock synchronization.
 6. Implement decoding/import and a real media playback path before editor/mixer work.

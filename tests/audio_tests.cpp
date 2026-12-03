@@ -252,6 +252,111 @@ TEST_CASE("PCM32 conversion saturates signed 32-bit integer endpoints") {
     }
 }
 
+TEST_CASE("AudioApplication composes the audio runtime and supports lifecycle restart") {
+    using vmsound::app::AudioApplication;
+    using namespace vmsound::audio;
+
+    auto backend = std::make_unique<FakeAudioBackend>();
+    auto* backend_view = backend.get();
+    auto result = AudioApplication::create(
+        std::move(backend),
+        std::make_unique<DoublingProcessor>(),
+        AudioDeviceConfig{48000.0, 256U, 0U, 2U});
+
+    REQUIRE(result);
+    auto application = std::move(result).value();
+    REQUIRE(application->state() == vmsound::core::ApplicationState::Stopped);
+    REQUIRE(application->audio_state() == AudioEngineState::Stopped);
+
+    REQUIRE(application->start());
+    REQUIRE(application->state() == vmsound::core::ApplicationState::Running);
+    REQUIRE(application->audio_state() == AudioEngineState::Running);
+    REQUIRE(backend_view->initialized);
+    REQUIRE_FALSE(application->start());
+
+    REQUIRE(application->stop());
+    REQUIRE(application->state() == vmsound::core::ApplicationState::Stopped);
+    REQUIRE(application->audio_state() == AudioEngineState::Stopped);
+    REQUIRE_FALSE(backend_view->initialized);
+    REQUIRE(backend_view->shutdown_count == 1);
+
+    REQUIRE(application->start());
+    REQUIRE(application->audio_state() == AudioEngineState::Running);
+    REQUIRE(application->stop());
+    REQUIRE(backend_view->shutdown_count == 2);
+}
+
+TEST_CASE("AudioApplication recovers after backend startup failure") {
+    using vmsound::app::AudioApplication;
+    using namespace vmsound::audio;
+
+    auto backend = std::make_unique<FakeAudioBackend>();
+    auto* backend_view = backend.get();
+    backend_view->throw_on_initialize = true;
+
+    auto result = AudioApplication::create(
+        std::move(backend),
+        std::make_unique<DoublingProcessor>(),
+        AudioDeviceConfig{48000.0, 256U, 0U, 2U});
+    REQUIRE(result);
+    auto application = std::move(result).value();
+
+    const auto failed_start = application->start();
+    REQUIRE_FALSE(failed_start);
+    REQUIRE(application->state() == vmsound::core::ApplicationState::Stopped);
+    REQUIRE(application->audio_state() == AudioEngineState::Stopped);
+    REQUIRE_FALSE(backend_view->initialized);
+    REQUIRE(backend_view->shutdown_count == 1);
+
+    backend_view->throw_on_initialize = false;
+    REQUIRE(application->start());
+    REQUIRE(application->audio_state() == AudioEngineState::Running);
+    REQUIRE(application->stop());
+    REQUIRE(backend_view->shutdown_count == 2);
+}
+
+TEST_CASE("AudioApplication validates its composition dependencies and configuration") {
+    using vmsound::app::AudioApplication;
+    using namespace vmsound::audio;
+
+    const auto missing_backend = AudioApplication::create(
+        nullptr,
+        std::make_unique<DoublingProcessor>(),
+        AudioDeviceConfig{});
+    REQUIRE_FALSE(missing_backend);
+    REQUIRE(missing_backend.error().code == vmsound::core::ErrorCode::InvalidArgument);
+
+    auto missing_processor_backend = std::make_unique<FakeAudioBackend>();
+    const auto missing_processor = AudioApplication::create(
+        std::move(missing_processor_backend),
+        nullptr,
+        AudioDeviceConfig{});
+    REQUIRE_FALSE(missing_processor);
+    REQUIRE(missing_processor.error().code == vmsound::core::ErrorCode::InvalidArgument);
+
+    const auto invalid_config = AudioApplication::create(
+        std::make_unique<FakeAudioBackend>(),
+        std::make_unique<DoublingProcessor>(),
+        AudioDeviceConfig{0.0, 256U, 0U, 2U});
+    REQUIRE_FALSE(invalid_config);
+    REQUIRE(invalid_config.error().code == vmsound::core::ErrorCode::InvalidArgument);
+}
+
+TEST_CASE("AudioApplication default composition is platform-selected without opening hardware") {
+    auto result = vmsound::app::AudioApplication::create_default(
+        std::make_unique<DoublingProcessor>(),
+        vmsound::audio::AudioDeviceConfig{48000.0, 256U, 0U, 2U});
+#ifdef _WIN32
+    REQUIRE(result);
+    REQUIRE(result.value() != nullptr);
+    REQUIRE(result.value()->state() == vmsound::core::ApplicationState::Stopped);
+    REQUIRE(result.value()->audio_state() == vmsound::audio::AudioEngineState::Stopped);
+#else
+    REQUIRE_FALSE(result);
+    REQUIRE(result.error().code == vmsound::core::ErrorCode::Backend);
+#endif
+}
+
 TEST_CASE("Default platform audio backend factory constructs without opening a device") {
     const auto result = vmsound::platform::create_default_audio_backend();
 #ifdef _WIN32

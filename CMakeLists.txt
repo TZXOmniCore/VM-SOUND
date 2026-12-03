@@ -21,6 +21,7 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(nlohmann_json)
 
 add_library(vmsound_core
+    src/app/audio_application.cpp
     src/core/application.cpp
     src/core/event_bus.cpp
     src/projects/project_codec.cpp

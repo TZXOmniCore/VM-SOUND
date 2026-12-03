@@ -80,6 +80,7 @@ if(VMSOUND_BUILD_TESTS)
         tests/core_tests.cpp
         tests/project_tests.cpp
         tests/audio_tests.cpp
+        tests/clip_playback_tests.cpp
     )
     target_link_libraries(vmsound_tests PRIVATE VMSound::Core Catch2::Catch2WithMain)
     if(MSVC)

@@ -92,6 +92,9 @@ Result<void> AudioEngine::start(const AudioDeviceConfig& config) {
 }
 
 Result<void> AudioEngine::stop() {
+    // A backend may fail asynchronously after start() has returned. state()
+    // exposes that condition as Failed, while the internal lifecycle remains
+    // Running until this control-thread stop path quiesces and joins the worker.
     auto expected = AudioEngineState::Running;
     if (!state_.compare_exchange_strong(expected, AudioEngineState::Stopping, std::memory_order::seq_cst)) {
         if (expected == AudioEngineState::Stopped) {

@@ -45,7 +45,7 @@ Result<void> AudioEngine::start(const AudioDeviceConfig& config) {
     }
 
     auto expected = AudioEngineState::Stopped;
-    if (!state_.compare_exchange_strong(expected, AudioEngineState::Starting, std::memory_order_acq_rel)) {
+    if (!state_.compare_exchange_strong(expected, AudioEngineState::Starting, std::memory_order::seq_cst)) {
         return Result<void>::failure(ErrorCode::InvalidState, "Audio engine is not stopped.");
     }
 
@@ -59,7 +59,7 @@ Result<void> AudioEngine::start(const AudioDeviceConfig& config) {
         // shutdown() is required to be safe after partial initialization.
         backend_.shutdown();
         backend_initialized_ = false;
-        state_.store(AudioEngineState::Stopped, std::memory_order_release);
+        state_.store(AudioEngineState::Stopped, std::memory_order::seq_cst);
         return Result<void>::failure(initialized.error().code, initialized.error().message);
     }
     backend_initialized_ = true;
@@ -68,7 +68,7 @@ Result<void> AudioEngine::start(const AudioDeviceConfig& config) {
     if (!actual_config.is_valid()) {
         backend_.shutdown();
         backend_initialized_ = false;
-        state_.store(AudioEngineState::Stopped, std::memory_order_release);
+        state_.store(AudioEngineState::Stopped, std::memory_order::seq_cst);
         return Result<void>::failure(
             ErrorCode::Backend,
             "The audio backend returned an invalid negotiated configuration."
@@ -83,17 +83,17 @@ Result<void> AudioEngine::start(const AudioDeviceConfig& config) {
     if (!started) {
         backend_.shutdown();
         backend_initialized_ = false;
-        state_.store(AudioEngineState::Stopped, std::memory_order_release);
+        state_.store(AudioEngineState::Stopped, std::memory_order::seq_cst);
         return Result<void>::failure(started.error().code, started.error().message);
     }
 
-    state_.store(AudioEngineState::Running, std::memory_order_release);
+    state_.store(AudioEngineState::Running, std::memory_order::seq_cst);
     return Result<void>::success();
 }
 
 Result<void> AudioEngine::stop() {
     auto expected = AudioEngineState::Running;
-    if (!state_.compare_exchange_strong(expected, AudioEngineState::Stopping, std::memory_order_acq_rel)) {
+    if (!state_.compare_exchange_strong(expected, AudioEngineState::Stopping, std::memory_order::seq_cst)) {
         if (expected == AudioEngineState::Stopped) {
             return Result<void>::success();
         }
@@ -105,7 +105,7 @@ Result<void> AudioEngine::stop() {
     const auto stopped = invoke_backend([this] { return backend_.stop(); }, "stop");
     backend_.shutdown();
     backend_initialized_ = false;
-    state_.store(AudioEngineState::Stopped, std::memory_order_release);
+    state_.store(AudioEngineState::Stopped, std::memory_order::seq_cst);
 
     if (!stopped) {
         return Result<void>::failure(stopped.error().code, stopped.error().message);

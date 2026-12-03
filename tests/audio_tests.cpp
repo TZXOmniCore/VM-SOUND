@@ -764,14 +764,18 @@ TEST_CASE("Audio runtime service participates in Application lifecycle and suppo
 
     // A runtime worker failure must be visible through the service and recover
     // through the ordinary application stop/start lifecycle.
+    backend_view->runtime_failure = AudioBackendFailureKind::DeviceInvalidated;
     backend_view->runtime_failed = true;
     REQUIRE(service->state() == AudioEngineState::Failed);
+    REQUIRE(service->failure_kind() == AudioBackendFailureKind::DeviceInvalidated);
     REQUIRE(application.stop());
     REQUIRE(service->state() == AudioEngineState::Stopped);
+    REQUIRE(service->failure_kind() == AudioBackendFailureKind::DeviceInvalidated);
     REQUIRE(backend_view->shutdown_count == 2);
 
     REQUIRE(application.start());
     REQUIRE(service->state() == AudioEngineState::Running);
+    REQUIRE(service->failure_kind() == AudioBackendFailureKind::None);
     REQUIRE(application.stop());
     REQUIRE(backend_view->shutdown_count == 3);
 }

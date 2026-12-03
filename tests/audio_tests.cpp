@@ -600,8 +600,9 @@ TEST_CASE("Clip playback renders mono to stereo and advances position") {
     const AudioProcessContext context{nullptr, outputs, 0U, 2U, 3U, 48000.0};
     processor->process(context);
 
-    REQUIRE(left == std::array<float, 3>{0.25F, 0.5F, -0.5F});
-    REQUIRE(right == std::array<float, 3>{0.25F, 0.5F, -0.5F});
+    const std::array<float, 3> expected{0.25F, 0.5F, -0.5F};
+    REQUIRE(left == expected);
+    REQUIRE(right == expected);
     REQUIRE(processor->position_frames() == 3U);
     REQUIRE(processor->state() == ClipPlaybackState::Playing);
 }

@@ -25,16 +25,31 @@ template <typename Value>
         state == vmsound::audio::ClipPlaybackState::Finishing;
 }
 
-[[nodiscard]] bool wait_for_playback(
-    const vmsound::audio::AudioClipPlaybackProcessor& playback) {
+enum class PlaybackWaitResult {
+    Finished,
+    BackendFailed,
+    TimedOut
+};
+
+[[nodiscard]] PlaybackWaitResult wait_for_playback(
+    const vmsound::audio::AudioClipPlaybackProcessor& playback,
+    const vmsound::app::AudioApplication& application) {
     const auto deadline = std::chrono::steady_clock::now() +
         std::chrono::duration<double>(playback.duration_seconds() + 10.0);
     auto state = playback.state();
     while (is_playback_active(state) && std::chrono::steady_clock::now() < deadline) {
+        if (application.audio_state() == vmsound::audio::AudioEngineState::Failed) {
+            return PlaybackWaitResult::BackendFailed;
+        }
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
         state = playback.state();
     }
-    return state == vmsound::audio::ClipPlaybackState::Finished;
+    if (application.audio_state() == vmsound::audio::AudioEngineState::Failed) {
+        return PlaybackWaitResult::BackendFailed;
+    }
+    return state == vmsound::audio::ClipPlaybackState::Finished
+        ? PlaybackWaitResult::Finished
+        : PlaybackWaitResult::TimedOut;
 }
 
 void wait_for_render_buffer_drain(
@@ -84,11 +99,18 @@ void wait_for_render_buffer_drain(
     }
 
     std::wcout << L"Playing through the default Windows output device...\n";
-    const bool finished = wait_for_playback(*playback_view);
-    if (finished) wait_for_render_buffer_drain(application->audio_config());
+    const auto wait_result = wait_for_playback(*playback_view, *application);
+    if (wait_result == PlaybackWaitResult::Finished) {
+        wait_for_render_buffer_drain(application->audio_config());
+    }
     const auto stopped = application->stop();
     if (!succeeded(stopped, "Audio device stop failed")) return 1;
-    if (!finished) {
+
+    if (wait_result == PlaybackWaitResult::BackendFailed) {
+        std::cerr << "Audio backend failed during WAV playback.\n";
+        return 1;
+    }
+    if (wait_result == PlaybackWaitResult::TimedOut) {
         std::cerr << "Playback did not reach end-of-file before the timeout.\n";
         return 1;
     }

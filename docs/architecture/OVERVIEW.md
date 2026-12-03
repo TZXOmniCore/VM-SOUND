@@ -20,7 +20,7 @@ The dependency direction is inward: domain and core contracts do not depend on J
 - core/application: ordered service startup, reverse shutdown, and rollback after partial startup failure.
 - core/event_bus: typed control-plane event delivery with exception isolation. It is thread-safe but may lock and allocate; it is prohibited on the audio callback.
 - projects: schema-v1 document, validation, JSON codec, bounded read, and temp-file replacement.
-- audio: device configuration, non-owning callback buffers, processor/backend contracts, PCM conversion, bounded WAV decode into frame-major Float32 clips, engine lifecycle and AudioRuntimeService.
+- audio: device configuration, non-owning callback buffers, processor/backend contracts, PCM conversion, bounded WAV decode, clip playback processor, engine lifecycle and AudioRuntimeService.
 - platform: native audio-backend factory; on Windows it creates the shared-mode WASAPI render adapter.
 - tools/wasapi_smoke.cpp: opt-in developer harness for audible hardware validation.
 
@@ -35,6 +35,12 @@ The service validates dependencies and AudioDeviceConfig, prevents duplicate sta
 The initial import decoder accepts RIFF/WAVE files with PCM 8/16/24/32-bit or IEEE Float32 data, including WAVE_FORMAT_EXTENSIBLE when its PCM/Float subtype and valid-bit metadata are consistent. Samples are decoded to frame-major interleaved Float32. Integer PCM is normalized to [-1, 1); Float32 retains finite headroom and replaces NaN/Inf with silence.
 
 The parser validates RIFF and chunk boundaries, odd-sized chunk padding, required fmt/data chunks, sample rate, channel count, byte rate, block alignment, frame alignment, valid bits, and configured input/output memory limits. Files are read and decoded on the control/worker side, never from the real-time callback. Compressed formats, RIFX, RF64, multiple data chunks and more than 64 channels are not supported in this first slice. This module does not yet provide playback, transport, resampling or media streaming.
+
+## Clip playback processor
+
+AudioClipPlaybackProcessor owns an immutable DecodedAudioClip and implements IAudioProcessor. Its play/pause/stop/seek controls are serialized on the application control thread; seek requests cross into the audio callback through atomics and a sequence counter. The callback only reads preloaded Float32 samples, performs linear interpolation, maps mono clips to all outputs, averages multi-channel clips when rendering to mono, and leaves unmatched extra outputs silent. It clears the complete output block before rendering, so paused/stopped/finished clips produce silence.
+
+The callback performs no allocation, locking, file access or logging. Clip decoding and processor construction must happen before the stream is started. The initial resampler uses linear interpolation only: it preserves playback rate across sample-rate differences but does not provide a band-limited anti-alias filter, pitch shifting, looping, time stretching or a multi-clip mixer. Those are separate audio-quality and graph features.
 
 ## Audio thread contract
 

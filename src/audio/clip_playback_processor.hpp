@@ -1,0 +1,73 @@
+#pragma once
+
+#include "audio/audio_engine.hpp"
+#include "audio/wav_decoder.hpp"
+
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+
+namespace vmsound::audio {
+
+enum class ClipPlaybackState : std::uint8_t {
+    Stopped,
+    Playing,
+    Paused,
+    Finished
+};
+
+// Plays one fully decoded, immutable clip. Construct/load clips on a control or
+// worker thread. Lifecycle and seek methods are control-thread operations and
+// must be serialized with each other. process() is the only audio-thread entry.
+class AudioClipPlaybackProcessor final : public IAudioProcessor {
+public:
+    [[nodiscard]] static core::Result<std::unique_ptr<AudioClipPlaybackProcessor>> create(
+        DecodedAudioClip clip);
+
+    AudioClipPlaybackProcessor(const AudioClipPlaybackProcessor&) = delete;
+    AudioClipPlaybackProcessor& operator=(const AudioClipPlaybackProcessor&) = delete;
+
+    [[nodiscard]] core::Result<void> play();
+    [[nodiscard]] core::Result<void> pause();
+    void stop() noexcept;
+    [[nodiscard]] core::Result<void> seek_to_frame(std::size_t frame);
+
+    [[nodiscard]] ClipPlaybackState state() const noexcept {
+        return state_.load(std::memory_order_acquire);
+    }
+    [[nodiscard]] std::size_t position_frames() const noexcept;
+    [[nodiscard]] std::size_t duration_frames() const noexcept {
+        return clip_->frame_count;
+    }
+    [[nodiscard]] double duration_seconds() const noexcept;
+
+    // Real-time safe: no allocations, locks, I/O, logging or exceptions.
+    // Uses linear interpolation when the device and clip sample rates differ.
+    void process(const AudioProcessContext& context) noexcept override;
+
+private:
+    explicit AudioClipPlaybackProcessor(std::shared_ptr<const DecodedAudioClip> clip) noexcept;
+
+    void request_seek(std::size_t frame) noexcept;
+    void clear_output(const AudioProcessContext& context) const noexcept;
+    [[nodiscard]] float interpolated_sample(
+        std::size_t first_frame,
+        std::size_t second_frame,
+        float fraction,
+        std::uint32_t output_channel,
+        std::uint32_t output_channel_count) const noexcept;
+
+    std::shared_ptr<const DecodedAudioClip> clip_;
+    std::atomic<ClipPlaybackState> state_{ClipPlaybackState::Stopped};
+    std::atomic<std::size_t> position_frames_{0U};
+
+    // A sequence/target pair transfers seek requests to the audio thread without
+    // locking. cursor_frames_ and applied_seek_sequence_ are audio-thread-only.
+    std::atomic<std::size_t> requested_seek_frame_{0U};
+    std::atomic<std::uint64_t> seek_sequence_{0U};
+    std::uint64_t applied_seek_sequence_{0U};
+    double cursor_frames_{0.0};
+};
+
+} // namespace vmsound::audio

@@ -1,3 +1,4 @@
+#include "app/audio_application.hpp"
 #include "audio/audio_engine.hpp"
 #include "audio/audio_runtime_service.hpp"
 #include "audio/pcm_conversion.hpp"

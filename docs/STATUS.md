@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-03
 
-Current PR #3 HEAD: `b6de65163d916a9c054e764957986b4a4e90da3d`. Codex code review completed with no findings and no unresolved review threads. The latest successful Windows CI run on this branch validated the earlier commit `af4860cbf11a68754780742e2db8b1bfdb6452df`; subsequent jobs for the current HEAD failed before checkout with `runner_id: 0` and no executed steps. SonarCloud currently reports Maintainability Rating B on New Code (A required). Physical endpoint playback has not been confirmed.
+Current source-code revision reviewed by Codex: `b6de65163d916a9c054e764957986b4a4e90da3d`; the subsequent commits in this update only synchronize documentation. Codex code review completed with no findings and no unresolved review threads. The latest successful Windows CI run on this branch validated the earlier commit `af4860cbf11a68754780742e2db8b1bfdb6452df`; subsequent jobs for the current HEAD failed before checkout with `runner_id: 0` and no executed steps. SonarCloud currently reports Maintainability Rating B on New Code (A required). Physical endpoint playback has not been confirmed.
 
 Progress percentages represent the implementation and validation of the scoped module slice, not the percentage of the full commercial DAW. A module with only an interface or test double is not considered a production audio feature.
 
@@ -41,6 +41,7 @@ Progress percentages represent the implementation and validation of the scoped m
 - WASAPI invalid endpoint cleanup and retry: https://github.com/TZXOmniCore/VM-SOUND/actions/runs/46975999168
 - Developer WASAPI smoke tool build and tests: https://github.com/TZXOmniCore/VM-SOUND/actions/runs/46977099986
 - AudioRuntimeService compile, smoke-tool build and unit tests: https://github.com/TZXOmniCore/VM-SOUND/actions/runs/46978052180
+- Latest pre-refactor PR validation of the application failure-diagnostic facade: https://github.com/TZXOmniCore/VM-SOUND/actions/runs/47195661118
 
 The last successful run for PR #3 was run `47195661118` on commit `af4860cbf11a68754780742e2db8b1bfdb6452df`; it compiled with MSVC x64 and passed CTest. It does not validate later commits. Runs on `b6de65163d916a9c054e764957986b4a4e90da3d` have failed before runner allocation (`runner_id: 0`, no steps), so their outcome is infrastructure failure rather than a source build result. CI uses an injected fake backend for application audio-service lifecycle and a deliberately nonexistent WASAPI endpoint for the device-failure path. CI does not require or prove playback through physical hardware.
 

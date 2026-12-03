@@ -54,12 +54,13 @@ From a Visual Studio Developer PowerShell:
 The developer-only hardware smoke tool is excluded from the default build. Build it explicitly:
 
     cmake --build build --config Release --target vmsound_wasapi_smoke --parallel
+    cmake --build build --config Release --target vmsound_wav_playback_smoke --parallel
 
-Run on a Windows machine with an active playback device:
+Run the tone smoke on a Windows machine with an active playback device:
 
     .\build\Release\vmsound_wasapi_smoke.exe
 
-It lists render endpoints, opens the default output and emits a low-level 440 Hz tone for three seconds. This is a hardware diagnostic, not the DAW's media playback service.
+It lists render endpoints, opens the default output and emits a low-level 440 Hz tone for three seconds. This is a hardware diagnostic, not the DAW's media playback service. The opt-in `vmsound_wav_playback_smoke` tool accepts a WAV path and exercises decoding, single-clip playback and the default WASAPI output.
 
 ## Architecture map
 

@@ -244,8 +244,26 @@ struct ScopedTemporaryFile final {
     }
 };
 
-[[nodiscard]] vmsound::audio::DecodedAudioClip make_mono_playback_clip() {
-    return {48000U, 1U, 4U, {0.25F, 0.5F, -0.5F, -1.0F}};
+[[nodiscard]] vmsound::audio::DecodedAudioClip make_audio_clip(
+    std::uint32_t sample_rate,
+    std::uint32_t channel_count,
+    std::vector<float> interleaved_samples) {
+    if (channel_count == 0U || interleaved_samples.size() % channel_count != 0U) {
+        throw std::invalid_argument("Test clip samples must form complete interleaved frames.");
+    }
+    return {
+        sample_rate,
+        channel_count,
+        interleaved_samples.size() / channel_count,
+        std::move(interleaved_samples)
+    };
+}
+
+[[nodiscard]] std::unique_ptr<vmsound::audio::AudioClipPlaybackProcessor>
+make_playback_processor(vmsound::audio::DecodedAudioClip clip) {
+    auto result = vmsound::audio::AudioClipPlaybackProcessor::create(std::move(clip));
+    if (!result) throw std::runtime_error(result.error().message);
+    return std::move(result).value();
 }
 
 } // namespace
@@ -585,10 +603,8 @@ TEST_CASE("WAV file loader reads a file outside the audio callback path") {
 TEST_CASE("Clip playback renders mono to stereo and advances position") {
     using namespace vmsound::audio;
 
-    auto clip = make_mono_playback_clip();
-    auto created = AudioClipPlaybackProcessor::create(std::move(clip));
-    REQUIRE(created);
-    auto processor = std::move(created).value();
+    auto clip = make_audio_clip(48000U, 1U, {0.25F, 0.5F, -0.5F, -1.0F});
+    auto processor = make_playback_processor(std::move(clip));
 
     REQUIRE(processor->state() == ClipPlaybackState::Stopped);
     REQUIRE(processor->duration_frames() == 4U);
@@ -615,9 +631,7 @@ TEST_CASE("Clip playback pauses to silence and applies seek when resumed") {
     using namespace vmsound::audio;
 
     auto clip = make_mono_playback_clip();
-    auto created = AudioClipPlaybackProcessor::create(std::move(clip));
-    REQUIRE(created);
-    auto processor = std::move(created).value();
+    auto processor = make_playback_processor(std::move(clip));
     REQUIRE(processor->play());
 
     std::array<float, 3> initial_output{};
@@ -652,9 +666,7 @@ TEST_CASE("Clip playback finishes at EOF and stop resets transport") {
     using namespace vmsound::audio;
 
     auto clip = make_mono_playback_clip();
-    auto created = AudioClipPlaybackProcessor::create(std::move(clip));
-    REQUIRE(created);
-    auto processor = std::move(created).value();
+    auto processor = make_playback_processor(std::move(clip));
     REQUIRE(processor->play());
 
     std::array<float, 5> output{};
@@ -686,19 +698,13 @@ TEST_CASE("Clip playback finishes at EOF and stop resets transport") {
 TEST_CASE("Clip playback processor linearly resamples and downmixes to mono") {
     using namespace vmsound::audio;
 
-    DecodedAudioClip clip;
-    clip.sample_rate = 24000U;
-    clip.channel_count = 2U;
-    clip.frame_count = 3U;
-    clip.interleaved_samples = {
+    auto clip = make_audio_clip(24000U, 2U, {
         0.0F, 0.0F,
         1.0F, 0.0F,
         0.0F, 1.0F
-    };
+    });
 
-    auto created = AudioClipPlaybackProcessor::create(std::move(clip));
-    REQUIRE(created);
-    auto processor = std::move(created).value();
+    auto processor = make_playback_processor(std::move(clip));
     REQUIRE(processor->play());
 
     std::array<float, 4> mono{};
@@ -718,15 +724,9 @@ TEST_CASE("Clip playback interpolation stays finite for opposite-sign Float32 ex
     using namespace vmsound::audio;
 
     const float maximum = std::numeric_limits<float>::max();
-    DecodedAudioClip clip;
-    clip.sample_rate = 48000U;
-    clip.channel_count = 1U;
-    clip.frame_count = 2U;
-    clip.interleaved_samples = {maximum, -maximum};
+    auto clip = make_audio_clip(48000U, 1U, {maximum, -maximum});
 
-    auto created = AudioClipPlaybackProcessor::create(std::move(clip));
-    REQUIRE(created);
-    auto processor = std::move(created).value();
+    auto processor = make_playback_processor(std::move(clip));
     REQUIRE(processor->play());
 
     std::array<float, 4> output{};
@@ -750,15 +750,9 @@ TEST_CASE("Clip playback processor rejects invalid clips, seek ranges and sample
     REQUIRE_FALSE(invalid_result);
     REQUIRE(invalid_result.error().code == vmsound::core::ErrorCode::Validation);
 
-    DecodedAudioClip clip;
-    clip.sample_rate = 48000U;
-    clip.channel_count = 1U;
-    clip.frame_count = 2U;
-    clip.interleaved_samples = {0.25F, 0.5F};
+    auto clip = make_audio_clip(48000U, 1U, {0.25F, 0.5F});
 
-    auto created = AudioClipPlaybackProcessor::create(std::move(clip));
-    REQUIRE(created);
-    auto processor = std::move(created).value();
+    auto processor = make_playback_processor(std::move(clip));
     REQUIRE_FALSE(processor->seek_to_frame(3U));
     REQUIRE(processor->play());
 

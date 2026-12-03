@@ -30,6 +30,15 @@ template <typename Value>
     return playback.state() == vmsound::audio::ClipPlaybackState::Finished;
 }
 
+void wait_for_render_buffer_drain(
+    const vmsound::audio::AudioDeviceConfig& active_config) {
+    const auto buffered_seconds =
+        static_cast<double>(active_config.block_size) / active_config.sample_rate;
+    const auto drain_time = std::chrono::duration<double>(buffered_seconds) +
+        std::chrono::milliseconds(20);
+    std::this_thread::sleep_for(drain_time);
+}
+
 [[nodiscard]] int play_wav_file(const std::filesystem::path& input_path) {
     auto decoded = vmsound::audio::decode_wav_file(input_path);
     if (!succeeded(decoded, "WAV import failed")) return 1;
@@ -69,6 +78,7 @@ template <typename Value>
 
     std::wcout << L"Playing through the default Windows output device...\n";
     const bool finished = wait_for_playback(*playback_view);
+    if (finished) wait_for_render_buffer_drain(application->audio_config());
     const auto stopped = application->stop();
     if (!succeeded(stopped, "Audio device stop failed")) return 1;
     if (!finished) {

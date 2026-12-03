@@ -69,6 +69,11 @@ public:
         return vmsound::core::Result<void>::success();
     }
 
+    [[nodiscard]] vmsound::audio::AudioDeviceConfig negotiated_config(
+        const vmsound::audio::AudioDeviceConfig& requested) const noexcept override {
+        return override_negotiated_config ? negotiated_config_value : requested;
+    }
+
     [[nodiscard]] vmsound::core::Result<void> start() override {
         running = true;
         if (throw_on_start) {
@@ -104,6 +109,8 @@ public:
     bool throw_on_initialize{false};
     bool throw_on_start{false};
     bool throw_on_stop{false};
+    bool override_negotiated_config{false};
+    vmsound::audio::AudioDeviceConfig negotiated_config_value{};
 
 private:
     vmsound::audio::AudioCallback callback_{nullptr};
@@ -712,6 +719,8 @@ TEST_CASE("AudioApplication composes the audio runtime and supports lifecycle re
 
     auto backend = std::make_unique<FakeAudioBackend>();
     auto* backend_view = backend.get();
+    backend_view->override_negotiated_config = true;
+    backend_view->negotiated_config_value = AudioDeviceConfig{44100.0, 1024U, 0U, 2U};
     auto result = AudioApplication::create(
         std::move(backend),
         std::make_unique<DoublingProcessor>(),
@@ -726,6 +735,8 @@ TEST_CASE("AudioApplication composes the audio runtime and supports lifecycle re
     REQUIRE(application->state() == vmsound::core::ApplicationState::Running);
     REQUIRE(application->audio_state() == AudioEngineState::Running);
     REQUIRE(backend_view->initialized);
+    REQUIRE(application->audio_config().sample_rate == 44100.0);
+    REQUIRE(application->audio_config().block_size == 1024U);
     REQUIRE_FALSE(application->start());
 
     REQUIRE(application->stop());

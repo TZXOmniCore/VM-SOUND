@@ -93,3 +93,9 @@ The first schema intentionally stores only project metadata, audio settings, tra
 - Audio graph topology and cycle detection.
 - Worker queue with cancellation and shutdown semantics.
 - Crash reporting and structured diagnostics on non-real-time threads.
+
+## Negotiated render configuration and buffer drain
+
+AudioEngine stores the backend's negotiated AudioDeviceConfig before starting the callback thread. AudioApplication exposes it to control-thread diagnostics; the value remains immutable for the stream lifetime and is safe to read after start returns. The WAV playback smoke tool waits for one full negotiated render-buffer duration (plus a small scheduling margin) after its final callback before stopping WASAPI, so a successfully rendered last block is not immediately discarded from the endpoint queue.
+
+Clip EOF uses a Finishing hand-off state. If a seek was accepted while the final render block was completing, the control thread can restore Playing before the EOF transition commits Finished. The callback never takes a lock to arbitrate this transition.

@@ -683,6 +683,34 @@ TEST_CASE("Clip playback processor linearly resamples and downmixes to mono") {
     REQUIRE(processor->state() == ClipPlaybackState::Playing);
 }
 
+TEST_CASE("Clip playback interpolation stays finite for opposite-sign Float32 extremes") {
+    using namespace vmsound::audio;
+
+    const float maximum = std::numeric_limits<float>::max();
+    DecodedAudioClip clip;
+    clip.sample_rate = 48000U;
+    clip.channel_count = 1U;
+    clip.frame_count = 2U;
+    clip.interleaved_samples = {maximum, -maximum};
+
+    auto created = AudioClipPlaybackProcessor::create(std::move(clip));
+    REQUIRE(created);
+    auto processor = std::move(created).value();
+    REQUIRE(processor->play());
+
+    std::array<float, 4> output{};
+    float* outputs[] = {output.data()};
+    const AudioProcessContext context{nullptr, outputs, 0U, 1U, 4U, 96000.0};
+    processor->process(context);
+
+    REQUIRE(output[0] == maximum);
+    REQUIRE(output[1] == 0.0F);
+    REQUIRE(output[2] == -maximum);
+    REQUIRE(output[3] == -maximum);
+    for (const float sample : output) REQUIRE(std::isfinite(sample));
+    REQUIRE(processor->state() == ClipPlaybackState::Finished);
+}
+
 TEST_CASE("Clip playback processor rejects invalid clips, seek ranges and sample contexts") {
     using namespace vmsound::audio;
 

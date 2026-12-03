@@ -752,6 +752,9 @@ TEST_CASE("Audio runtime service participates in Application lifecycle and suppo
     REQUIRE_FALSE(backend_view->initialized);
     REQUIRE(backend_view->shutdown_count == 1);
 
+    REQUIRE(application.start());
+    REQUIRE(service->state() == AudioEngineState::Running);
+
     // A runtime worker failure must be visible through the service and recover
     // through the ordinary application stop/start lifecycle.
     backend_view->runtime_failed = true;

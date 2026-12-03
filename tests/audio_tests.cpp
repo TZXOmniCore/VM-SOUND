@@ -578,75 +578,101 @@ TEST_CASE("WAV file loader reads a file outside the audio callback path") {
     REQUIRE(missing.error().code == vmsound::core::ErrorCode::Io);
 }
 
-TEST_CASE("Clip playback processor plays, pauses, stops, seeks and finishes") {
+TEST_CASE("Clip playback renders mono to stereo and advances position") {
     using namespace vmsound::audio;
 
-    DecodedAudioClip clip;
-    clip.sample_rate = 48000U;
-    clip.channel_count = 1U;
-    clip.frame_count = 4U;
-    clip.interleaved_samples = {0.25F, 0.5F, -0.5F, -1.0F};
-
+    DecodedAudioClip clip{48000U, 1U, 4U, {0.25F, 0.5F, -0.5F, -1.0F}};
     auto created = AudioClipPlaybackProcessor::create(std::move(clip));
     REQUIRE(created);
     auto processor = std::move(created).value();
+
     REQUIRE(processor->state() == ClipPlaybackState::Stopped);
     REQUIRE(processor->duration_frames() == 4U);
     REQUIRE(std::fabs(processor->duration_seconds() - (4.0 / 48000.0)) < 1.0e-12);
     REQUIRE_FALSE(processor->pause());
     REQUIRE_FALSE(processor->seek_to_frame(1U));
-
     REQUIRE(processor->play());
     REQUIRE_FALSE(processor->play());
 
     std::array<float, 3> left{};
     std::array<float, 3> right{};
     float* outputs[] = {left.data(), right.data()};
-    const AudioProcessContext first_block{nullptr, outputs, 0U, 2U, 3U, 48000.0};
-    processor->process(first_block);
-    REQUIRE(left[0] == 0.25F);
-    REQUIRE(left[1] == 0.5F);
-    REQUIRE(left[2] == -0.5F);
-    REQUIRE(right[0] == 0.25F);
-    REQUIRE(right[1] == 0.5F);
-    REQUIRE(right[2] == -0.5F);
+    const AudioProcessContext context{nullptr, outputs, 0U, 2U, 3U, 48000.0};
+    processor->process(context);
+
+    REQUIRE(left == std::array<float, 3>{0.25F, 0.5F, -0.5F});
+    REQUIRE(right == std::array<float, 3>{0.25F, 0.5F, -0.5F});
     REQUIRE(processor->position_frames() == 3U);
     REQUIRE(processor->state() == ClipPlaybackState::Playing);
+}
+
+TEST_CASE("Clip playback pauses to silence and applies seek when resumed") {
+    using namespace vmsound::audio;
+
+    DecodedAudioClip clip{48000U, 1U, 4U, {0.25F, 0.5F, -0.5F, -1.0F}};
+    auto created = AudioClipPlaybackProcessor::create(std::move(clip));
+    REQUIRE(created);
+    auto processor = std::move(created).value();
+    REQUIRE(processor->play());
+
+    std::array<float, 3> initial_output{};
+    float* initial_channels[] = {initial_output.data()};
+    const AudioProcessContext initial_context{nullptr, initial_channels, 0U, 1U, 3U, 48000.0};
+    processor->process(initial_context);
+    REQUIRE(processor->position_frames() == 3U);
 
     REQUIRE(processor->pause());
-    std::array<float, 2> silence_left{9.0F, 9.0F};
-    std::array<float, 2> silence_right{9.0F, 9.0F};
-    float* paused_outputs[] = {silence_left.data(), silence_right.data()};
-    const AudioProcessContext paused_block{nullptr, paused_outputs, 0U, 2U, 2U, 48000.0};
-    processor->process(paused_block);
-    REQUIRE(silence_left[0] == 0.0F);
-    REQUIRE(silence_left[1] == 0.0F);
-    REQUIRE(silence_right[0] == 0.0F);
-    REQUIRE(silence_right[1] == 0.0F);
+    std::array<float, 2> paused_output{9.0F, 9.0F};
+    float* paused_channels[] = {paused_output.data()};
+    const AudioProcessContext paused_context{nullptr, paused_channels, 0U, 1U, 2U, 48000.0};
+    processor->process(paused_context);
+    REQUIRE(paused_output[0] == 0.0F);
+    REQUIRE(paused_output[1] == 0.0F);
     REQUIRE(processor->position_frames() == 3U);
     REQUIRE(processor->state() == ClipPlaybackState::Paused);
 
     REQUIRE(processor->seek_to_frame(1U));
     REQUIRE(processor->play());
-    std::array<float, 2> seek_left{};
-    float* seek_outputs[] = {seek_left.data()};
-    const AudioProcessContext seek_block{nullptr, seek_outputs, 0U, 1U, 2U, 48000.0};
-    processor->process(seek_block);
-    REQUIRE(seek_left[0] == 0.5F);
-    REQUIRE(seek_left[1] == -0.5F);
+    std::array<float, 2> seek_output{};
+    float* seek_channels[] = {seek_output.data()};
+    const AudioProcessContext seek_context{nullptr, seek_channels, 0U, 1U, 2U, 48000.0};
+    processor->process(seek_context);
+    REQUIRE(seek_output[0] == 0.5F);
+    REQUIRE(seek_output[1] == -0.5F);
     REQUIRE(processor->position_frames() == 3U);
+    REQUIRE(processor->state() == ClipPlaybackState::Playing);
+}
 
-    std::array<float, 2> final_output{};
-    float* final_outputs[] = {final_output.data()};
-    const AudioProcessContext final_block{nullptr, final_outputs, 0U, 1U, 2U, 48000.0};
-    processor->process(final_block);
-    REQUIRE(final_output[0] == -1.0F);
-    REQUIRE(final_output[1] == 0.0F);
+TEST_CASE("Clip playback finishes at EOF and stop resets transport") {
+    using namespace vmsound::audio;
+
+    DecodedAudioClip clip{48000U, 1U, 4U, {0.25F, 0.5F, -0.5F, -1.0F}};
+    auto created = AudioClipPlaybackProcessor::create(std::move(clip));
+    REQUIRE(created);
+    auto processor = std::move(created).value();
+    REQUIRE(processor->play());
+
+    std::array<float, 5> output{};
+    float* channels[] = {output.data()};
+    const AudioProcessContext context{nullptr, channels, 0U, 1U, 5U, 48000.0};
+    processor->process(context);
+
+    REQUIRE(output[0] == 0.25F);
+    REQUIRE(output[1] == 0.5F);
+    REQUIRE(output[2] == -0.5F);
+    REQUIRE(output[3] == -1.0F);
+    REQUIRE(output[4] == 0.0F);
     REQUIRE(processor->state() == ClipPlaybackState::Finished);
     REQUIRE(processor->position_frames() == 4U);
 
     REQUIRE(processor->play());
-    REQUIRE(processor->state() == ClipPlaybackState::Playing);
+    std::array<float, 1> restarted_output{};
+    float* restarted_channels[] = {restarted_output.data()};
+    const AudioProcessContext restarted_context{
+        nullptr, restarted_channels, 0U, 1U, 1U, 48000.0};
+    processor->process(restarted_context);
+    REQUIRE(restarted_output[0] == 0.25F);
+
     processor->stop();
     REQUIRE(processor->state() == ClipPlaybackState::Stopped);
     REQUIRE(processor->position_frames() == 0U);

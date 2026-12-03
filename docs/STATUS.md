@@ -19,7 +19,7 @@ Progress percentages represent the implementation and validation of the scoped m
 | Audio engine | 40% | Em desenvolvimento | Backend/processor contracts, negotiated format, callback lifecycle and WASAPI output adapter; no capture/duplex graph or device-loss recovery |
 | Audio runtime service | 60% | Em desenvolvimento | AudioRuntimeService implements core::IService and passes lifecycle/restart tests; platform factory now creates the default backend without opening hardware; no executable application host yet |
 | Test infrastructure | 100% | Concluído e validado (foundation + Windows audio paths) | Catch2 + CTest passed on Windows Server 2022; see runs below |
-| Audio import / playback | 0% | Não iniciado | No decoder or application media playback service yet |
+| Audio import / playback | 15% | Em desenvolvimento | Bounded RIFF/WAVE parser and PCM/Float32-to-interleaved-Float32 decode; no playback processor, transport or compressed codecs yet |
 | Waveform / editor / timeline | 0% | Não iniciado | No implementation |
 | Mixer / effects / routing | 0% | Não iniciado | No implementation |
 | VST3 plugins | 0% | Não iniciado | No host, scanning or plugin sandbox |
@@ -51,7 +51,7 @@ The latest completed run compiled with MSVC x64, linked the developer smoke exec
 - AudioRuntimeService is the application lifecycle adapter. It owns its injected backend and processor and controls AudioEngine start/stop/restart from the application control thread. The platform factory creates the native backend separately; factory construction does not open the device. The service does not contain media playback logic.
 - A developer-only WASAPI smoke tool enumerates real endpoints and emits a low-level 440 Hz tone for three seconds. Its build and link are validated in CI; audible playback still requires running it on a Windows machine with a physical output device.
 - Capture, duplex clock synchronization, device hot-plug recovery and low-latency IAudioClient3 periods are not implemented.
-- No executable DAW entry point, media decoder, editor, mixer or GUI exists yet.
+- WAV import now decodes PCM 8/16/24/32-bit and IEEE Float32 into bounded frame-major Float32 clip storage. Playback transport, compressed codecs, editor, mixer and GUI are still absent.
 
 ## Next gate
 
@@ -60,4 +60,4 @@ The latest completed run compiled with MSVC x64, linked the developer smoke exec
 3. Add an executable desktop entry point and a concrete processing graph on top of AudioApplication.
 4. Add device invalidation/hot-plug recovery and runtime error telemetry.
 5. Implement WASAPI capture separately and design duplex clock synchronization.
-6. Implement decoding/import and a real media playback path before editor/mixer work.
+6. Add a preallocated clip playback processor and transport controls, then validate continuous playback and stop/seek behavior before editor/mixer work.

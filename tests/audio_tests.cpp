@@ -2,6 +2,7 @@
 #include "audio/audio_engine.hpp"
 #include "audio/audio_runtime_service.hpp"
 #include "audio/pcm_conversion.hpp"
+#include "audio/wav_decoder.hpp"
 #include "platform/audio_backend_factory.hpp"
 #ifdef _WIN32
 #include "platform/windows/wasapi_render_backend.hpp"
@@ -14,9 +15,22 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <memory>
 #include <stdexcept>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <vector>
+
+#ifdef _WIN32
+#include <Windows.h>
+#else
+#include <stdlib.h>
+#include <unistd.h>
+#endif
 
 namespace {
 
@@ -93,6 +107,133 @@ public:
 private:
     vmsound::audio::AudioCallback callback_{nullptr};
     void* user_data_{nullptr};
+};
+
+void append_tag(std::vector<std::byte>& bytes, std::string_view tag) {
+    for (const char character : tag) {
+        bytes.push_back(static_cast<std::byte>(static_cast<std::uint8_t>(character)));
+    }
+}
+
+void append_u16(std::vector<std::byte>& bytes, std::uint16_t value) {
+    bytes.push_back(static_cast<std::byte>(value & 0xFFU));
+    bytes.push_back(static_cast<std::byte>((value >> 8U) & 0xFFU));
+}
+
+void append_u24(std::vector<std::byte>& bytes, std::uint32_t value) {
+    bytes.push_back(static_cast<std::byte>(value & 0xFFU));
+    bytes.push_back(static_cast<std::byte>((value >> 8U) & 0xFFU));
+    bytes.push_back(static_cast<std::byte>((value >> 16U) & 0xFFU));
+}
+
+void append_u32(std::vector<std::byte>& bytes, std::uint32_t value) {
+    for (std::uint32_t shift = 0U; shift < 32U; shift += 8U) {
+        bytes.push_back(static_cast<std::byte>((value >> shift) & 0xFFU));
+    }
+}
+
+void append_chunk(
+    std::vector<std::byte>& destination,
+    std::string_view tag,
+    const std::vector<std::byte>& payload) {
+    append_tag(destination, tag);
+    append_u32(destination, static_cast<std::uint32_t>(payload.size()));
+    destination.insert(destination.end(), payload.begin(), payload.end());
+    if ((payload.size() & 1U) != 0U) destination.push_back(std::byte{0});
+}
+
+std::vector<std::byte> make_wav(
+    std::uint16_t format_tag,
+    std::uint16_t channels,
+    std::uint32_t sample_rate,
+    std::uint16_t container_bits,
+    const std::vector<std::byte>& sample_data,
+    bool data_before_format = false,
+    bool insert_odd_unknown_chunk = false,
+    std::uint16_t valid_bits = 0U,
+    std::uint16_t block_align_override = 0U) {
+    const auto bytes_per_sample = static_cast<std::uint16_t>(container_bits / 8U);
+    const auto expected_align = static_cast<std::uint16_t>(channels * bytes_per_sample);
+    const auto block_align = block_align_override == 0U ? expected_align : block_align_override;
+    const auto byte_rate = sample_rate * static_cast<std::uint32_t>(block_align);
+
+    std::vector<std::byte> format;
+    append_u16(format, format_tag);
+    append_u16(format, channels);
+    append_u32(format, sample_rate);
+    append_u32(format, byte_rate);
+    append_u16(format, block_align);
+    append_u16(format, container_bits);
+
+    if (format_tag == 0xFFFEU) {
+        append_u16(format, 22U); // WAVEFORMATEXTENSIBLE extension size
+        append_u16(format, valid_bits == 0U ? container_bits : valid_bits);
+        append_u32(format, 0U); // Speaker mask is intentionally unspecified in this fixture.
+        constexpr std::uint8_t pcm_guid[16]{
+            0x01U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x10U, 0x00U,
+            0x80U, 0x00U, 0x00U, 0xAAU, 0x00U, 0x38U, 0x9BU, 0x71U
+        };
+        for (const auto value : pcm_guid) format.push_back(static_cast<std::byte>(value));
+    }
+
+    std::vector<std::byte> body;
+    append_tag(body, "WAVE");
+    const std::vector<std::byte> odd_chunk{std::byte{0x5AU}};
+
+    if (data_before_format) {
+        append_chunk(body, "data", sample_data);
+        if (insert_odd_unknown_chunk) append_chunk(body, "JUNK", odd_chunk);
+        append_chunk(body, "fmt ", format);
+    } else {
+        append_chunk(body, "fmt ", format);
+        if (insert_odd_unknown_chunk) append_chunk(body, "JUNK", odd_chunk);
+        append_chunk(body, "data", sample_data);
+    }
+
+    std::vector<std::byte> file;
+    append_tag(file, "RIFF");
+    append_u32(file, static_cast<std::uint32_t>(body.size()));
+    file.insert(file.end(), body.begin(), body.end());
+    return file;
+}
+
+[[nodiscard]] std::filesystem::path create_secure_temporary_file() {
+#ifdef _WIN32
+    std::array<wchar_t, MAX_PATH + 1U> directory{};
+    const auto directory_length = GetTempPathW(
+        static_cast<DWORD>(directory.size()), directory.data());
+    if (directory_length == 0U || directory_length >= directory.size()) {
+        throw std::runtime_error("Unable to obtain the Windows temporary directory.");
+    }
+
+    std::array<wchar_t, MAX_PATH + 1U> file_name{};
+    if (GetTempFileNameW(directory.data(), L"vms", 0U, file_name.data()) == 0U) {
+        throw std::runtime_error("Unable to create a unique Windows temporary file.");
+    }
+    return std::filesystem::path(file_name.data());
+#else
+    auto pattern = (std::filesystem::temp_directory_path() / "vmsound-wav-XXXXXX").string();
+    std::vector<char> writable_pattern(pattern.begin(), pattern.end());
+    writable_pattern.push_back('\0');
+    const int descriptor = ::mkstemp(writable_pattern.data());
+    if (descriptor < 0) {
+        throw std::runtime_error("Unable to create a unique POSIX temporary file.");
+    }
+    if (::close(descriptor) != 0) {
+        std::error_code error;
+        std::filesystem::remove(std::filesystem::path(writable_pattern.data()), error);
+        throw std::runtime_error("Unable to close the newly created temporary file.");
+    }
+    return std::filesystem::path(writable_pattern.data());
+#endif
+}
+
+struct ScopedTemporaryFile final {
+    std::filesystem::path path;
+    ~ScopedTemporaryFile() {
+        std::error_code error;
+        std::filesystem::remove(path, error);
+    }
 };
 
 } // namespace
@@ -251,6 +392,182 @@ TEST_CASE("PCM32 conversion saturates signed 32-bit integer endpoints") {
     for (std::size_t i = 0; i < output.size(); ++i) {
         REQUIRE(std::to_integer<std::uint8_t>(output[i]) == expected[i]);
     }
+}
+
+TEST_CASE("WAV decoder converts unsigned PCM8 and interleaved PCM16") {
+    using namespace vmsound::audio;
+
+    const std::vector<std::byte> pcm8{
+        std::byte{0x00}, std::byte{0x80}, std::byte{0xFF}
+    };
+    const auto decoded8 = decode_wav(make_wav(1U, 1U, 48000U, 8U, pcm8));
+    REQUIRE(decoded8);
+    REQUIRE(decoded8.value().is_valid());
+    REQUIRE(decoded8.value().frame_count == 3U);
+    REQUIRE(decoded8.value().channel_count == 1U);
+    REQUIRE(decoded8.value().interleaved_samples[0] == -1.0F);
+    REQUIRE(decoded8.value().interleaved_samples[1] == 0.0F);
+    REQUIRE(std::fabs(decoded8.value().interleaved_samples[2] - (127.0F / 128.0F)) < 1.0e-6F);
+
+    std::vector<std::byte> pcm16;
+    append_u16(pcm16, 0x8000U);
+    append_u16(pcm16, 0x4000U);
+    append_u16(pcm16, 0x0000U);
+    append_u16(pcm16, 0xC000U);
+    const auto decoded16 = decode_wav(make_wav(1U, 2U, 44100U, 16U, pcm16));
+    REQUIRE(decoded16);
+    REQUIRE(decoded16.value().frame_count == 2U);
+    REQUIRE(decoded16.value().channel_count == 2U);
+    REQUIRE(decoded16.value().interleaved_samples[0] == -1.0F);
+    REQUIRE(decoded16.value().interleaved_samples[1] == 0.5F);
+    REQUIRE(decoded16.value().interleaved_samples[2] == 0.0F);
+    REQUIRE(decoded16.value().interleaved_samples[3] == -0.5F);
+}
+
+TEST_CASE("WAV decoder sign-extends PCM24 and PCM32 samples") {
+    using namespace vmsound::audio;
+
+    std::vector<std::byte> pcm24;
+    append_u24(pcm24, 0x800000U);
+    append_u24(pcm24, 0x000000U);
+    append_u24(pcm24, 0x7FFFFFU);
+    const auto decoded24 = decode_wav(make_wav(1U, 1U, 48000U, 24U, pcm24));
+    REQUIRE(decoded24);
+    REQUIRE(decoded24.value().interleaved_samples[0] == -1.0F);
+    REQUIRE(decoded24.value().interleaved_samples[1] == 0.0F);
+    REQUIRE(decoded24.value().interleaved_samples[2] > 0.999999F);
+
+    std::vector<std::byte> pcm32;
+    append_u32(pcm32, 0x80000000U);
+    append_u32(pcm32, 0x00000000U);
+    append_u32(pcm32, 0x7FFFFFFFU);
+    const auto decoded32 = decode_wav(make_wav(1U, 1U, 48000U, 32U, pcm32));
+    REQUIRE(decoded32);
+    REQUIRE(decoded32.value().interleaved_samples[0] == -1.0F);
+    REQUIRE(decoded32.value().interleaved_samples[1] == 0.0F);
+    REQUIRE(decoded32.value().interleaved_samples[2] > 0.999999F);
+}
+
+TEST_CASE("WAV decoder preserves Float32 headroom and sanitizes non-finite samples") {
+    using namespace vmsound::audio;
+
+    std::vector<std::byte> float_data;
+    append_u32(float_data, std::bit_cast<std::uint32_t>(1.25F));
+    append_u32(float_data, std::bit_cast<std::uint32_t>(-1.5F));
+    append_u32(float_data, 0x7F800000U); // positive infinity
+    append_u32(float_data, 0x7FC00000U); // quiet NaN
+
+    const auto decoded = decode_wav(make_wav(3U, 1U, 48000U, 32U, float_data));
+    REQUIRE(decoded);
+    REQUIRE(decoded.value().interleaved_samples[0] == 1.25F);
+    REQUIRE(decoded.value().interleaved_samples[1] == -1.5F);
+    REQUIRE(decoded.value().interleaved_samples[2] == 0.0F);
+    REQUIRE(decoded.value().interleaved_samples[3] == 0.0F);
+}
+
+TEST_CASE("WAV decoder handles extensible valid bits, data-first chunks and odd padding") {
+    using namespace vmsound::audio;
+
+    std::vector<std::byte> samples;
+    append_u32(samples, 0x80000000U); // 24-bit signed minimum, left-aligned in 32 bits
+    append_u32(samples, 0x7FFFFF00U); // 24-bit signed maximum, left-aligned in 32 bits
+
+    const auto file = make_wav(
+        0xFFFEU, 1U, 48000U, 32U, samples,
+        true, true, 24U);
+    const auto decoded = decode_wav(file);
+    REQUIRE(decoded);
+    REQUIRE(decoded.value().frame_count == 2U);
+    REQUIRE(decoded.value().interleaved_samples[0] == -1.0F);
+    REQUIRE(decoded.value().interleaved_samples[1] > 0.999999F);
+}
+
+TEST_CASE("WAV decoder rejects truncated, malformed and unsupported input") {
+    using namespace vmsound::audio;
+
+    const std::array<std::byte, 4> truncated{
+        static_cast<std::byte>('R'), static_cast<std::byte>('I'),
+        static_cast<std::byte>('F'), static_cast<std::byte>('F')
+    };
+    const auto short_result = decode_wav(truncated);
+    REQUIRE_FALSE(short_result);
+    REQUIRE(short_result.error().code == vmsound::core::ErrorCode::Parse);
+
+    const std::vector<std::byte> one_sample{std::byte{0x00}, std::byte{0x00}};
+    auto bad_boundary = make_wav(1U, 1U, 48000U, 16U, one_sample);
+    bad_boundary[4] = std::byte{0xFF};
+    bad_boundary[5] = std::byte{0xFF};
+    bad_boundary[6] = std::byte{0xFF};
+    bad_boundary[7] = std::byte{0x7F};
+    const auto boundary_result = decode_wav(bad_boundary);
+    REQUIRE_FALSE(boundary_result);
+    REQUIRE(boundary_result.error().code == vmsound::core::ErrorCode::Parse);
+
+    const std::vector<std::byte> misaligned_data{
+        std::byte{0x00}, std::byte{0x00}, std::byte{0x01}
+    };
+    const auto misaligned = decode_wav(make_wav(1U, 1U, 48000U, 16U, misaligned_data));
+    REQUIRE_FALSE(misaligned);
+    REQUIRE(misaligned.error().code == vmsound::core::ErrorCode::Parse);
+
+    const auto unsupported = decode_wav(make_wav(6U, 1U, 48000U, 16U, one_sample));
+    REQUIRE_FALSE(unsupported);
+    REQUIRE(unsupported.error().code == vmsound::core::ErrorCode::Validation);
+
+    const auto bad_alignment = decode_wav(make_wav(1U, 2U, 48000U, 16U, one_sample, false, false, 0U, 2U));
+    REQUIRE_FALSE(bad_alignment);
+    REQUIRE(bad_alignment.error().code == vmsound::core::ErrorCode::Validation);
+}
+
+TEST_CASE("WAV decoder enforces file and decoded-memory limits") {
+    using namespace vmsound::audio;
+
+    std::vector<std::byte> samples;
+    append_u16(samples, 0x0000U);
+    append_u16(samples, 0x7FFFU);
+    const auto file = make_wav(1U, 1U, 48000U, 16U, samples);
+
+    WavDecodeOptions input_limit;
+    input_limit.max_file_bytes = file.size() - 1U;
+    const auto input_result = decode_wav(file, input_limit);
+    REQUIRE_FALSE(input_result);
+    REQUIRE(input_result.error().code == vmsound::core::ErrorCode::Validation);
+
+    WavDecodeOptions output_limit;
+    output_limit.max_decoded_bytes = sizeof(float);
+    const auto output_result = decode_wav(file, output_limit);
+    REQUIRE_FALSE(output_result);
+    REQUIRE(output_result.error().code == vmsound::core::ErrorCode::Validation);
+}
+
+TEST_CASE("WAV file loader reads a file outside the audio callback path") {
+    using namespace vmsound::audio;
+
+    std::vector<std::byte> samples;
+    append_u16(samples, 0x8000U);
+    append_u16(samples, 0x7FFFU);
+    const auto file_bytes = make_wav(1U, 1U, 48000U, 16U, samples);
+
+    ScopedTemporaryFile temporary;
+    temporary.path = create_secure_temporary_file();
+    {
+        std::ofstream stream(temporary.path, std::ios::binary | std::ios::trunc);
+        REQUIRE(stream.good());
+        stream.write(
+            reinterpret_cast<const char*>(file_bytes.data()),
+            static_cast<std::streamsize>(file_bytes.size()));
+        REQUIRE(stream.good());
+    }
+
+    const auto decoded = decode_wav_file(temporary.path);
+    REQUIRE(decoded);
+    REQUIRE(decoded.value().frame_count == 2U);
+    REQUIRE(decoded.value().interleaved_samples[0] == -1.0F);
+    REQUIRE(decoded.value().interleaved_samples[1] > 0.999F);
+
+    const auto missing = decode_wav_file(temporary.path.string() + ".missing");
+    REQUIRE_FALSE(missing);
+    REQUIRE(missing.error().code == vmsound::core::ErrorCode::Io);
 }
 
 TEST_CASE("AudioApplication composes the audio runtime and supports lifecycle restart") {

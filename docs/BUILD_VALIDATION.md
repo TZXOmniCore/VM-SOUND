@@ -42,6 +42,6 @@ This tool is a diagnostic harness, not a product UI, media player, or benchmark.
 
 ## Current automated scope
 
-The tests exercise application service lifecycle and rollback, AudioRuntimeService integration and restart, event delivery and exception containment, project document validation/JSON round-trip, file save/replace/load behavior, audio-engine lifecycle using an injected fake backend, planar-to-interleaved PCM16/PCM24/PCM32 conversion, Float32 headroom preservation and non-finite sample sanitization, capacity validation, and WASAPI initialization failure/worker cleanup on Windows.
+The tests exercise application service lifecycle and rollback, AudioRuntimeService integration and restart, event delivery and exception containment, project document validation/JSON round-trip, file save/replace/load behavior, audio-engine lifecycle using an injected fake backend, planar-to-interleaved PCM16/PCM24/PCM32 conversion, Float32 headroom preservation and non-finite sample sanitization, RIFF/WAVE PCM 8/16/24/32 and IEEE Float32 decoding, extensible valid-bit handling, malformed-chunk rejection, and WASAPI initialization failure/worker cleanup on Windows.
 
 Passing CI proves Windows compilation and hardware-independent tests. It does not prove playback through a physical endpoint; that requires running the manual smoke executable on a development machine with a real output device.

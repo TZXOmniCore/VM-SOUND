@@ -3,10 +3,12 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <exception>
 #include <fstream>
 #include <limits>
 #include <new>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <utility>
 
@@ -373,6 +375,9 @@ Result<DecodedAudioClip> decode_wav(
 Result<DecodedAudioClip> decode_wav_file(
     const std::filesystem::path& path,
     WavDecodeOptions options) {
+    if (options.max_channels == 0U || options.max_channels > absolute_max_channels) {
+        return validation_error("WAV max_channels must be between 1 and 64.");
+    }
     std::error_code file_size_error;
     const auto file_size = std::filesystem::file_size(path, file_size_error);
     if (file_size_error) {

@@ -50,7 +50,17 @@ private:
     explicit AudioClipPlaybackProcessor(std::shared_ptr<const DecodedAudioClip> clip) noexcept;
 
     void request_seek(std::size_t frame) noexcept;
+    [[nodiscard]] std::uint64_t apply_pending_seek() noexcept;
+    void publish_position(std::uint64_t request_sequence) noexcept;
     void clear_output(const AudioProcessContext& context) const noexcept;
+    void render_frames(
+        const AudioProcessContext& context, double source_frames_per_output_frame) noexcept;
+    void render_frame(const AudioProcessContext& context, std::uint32_t output_frame) noexcept;
+    [[nodiscard]] float interpolated_source_sample(
+        std::size_t first_frame,
+        std::size_t second_frame,
+        float fraction,
+        std::uint32_t source_channel) const noexcept;
     [[nodiscard]] float interpolated_sample(
         std::size_t first_frame,
         std::size_t second_frame,

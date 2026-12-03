@@ -283,10 +283,7 @@ TEST_CASE("Audio engine validates config and manages backend lifecycle") {
     REQUIRE(backend.initialized);
     REQUIRE(backend.received_config.sample_rate == 96000.0);
 
-    const auto failed_stop = engine.stop();
-    REQUIRE_FALSE(failed_stop);
-    REQUIRE(failed_stop.error().code == vmsound::core::ErrorCode::Backend);
-    REQUIRE(failed_stop.error().message == "simulated asynchronous backend failure");
+    REQUIRE(engine.stop());
     REQUIRE(engine.state() == AudioEngineState::Stopped);
     REQUIRE_FALSE(backend.initialized);
     REQUIRE(backend.shutdown_count == 1);
@@ -855,8 +852,11 @@ TEST_CASE("Audio engine exposes asynchronous backend failure and remains stoppab
     REQUIRE(engine.state() == AudioEngineState::Failed);
     REQUIRE(engine.failure_kind() == AudioBackendFailureKind::DeviceInvalidated);
 
-    // stop() must still enter the normal join/shutdown path from the failed state.
-    REQUIRE(engine.stop());
+    // stop() must still join/shut down the backend and return its diagnostic.
+    const auto failed_stop = engine.stop();
+    REQUIRE_FALSE(failed_stop);
+    REQUIRE(failed_stop.error().code == vmsound::core::ErrorCode::Backend);
+    REQUIRE(failed_stop.error().message == "simulated asynchronous backend failure");
     REQUIRE(engine.state() == AudioEngineState::Stopped);
     REQUIRE_FALSE(backend.initialized);
     REQUIRE(backend.shutdown_count == 1);

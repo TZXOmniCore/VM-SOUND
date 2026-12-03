@@ -36,9 +36,13 @@ public:
     [[nodiscard]] virtual core::Result<void> stop() = 0;
     // Must also be safe after partial initialization.
     virtual void shutdown() noexcept = 0;
+
+    // Lock-free health flag for failures that occur after start() returns.
+    // Detailed diagnostics remain available from stop() on the control thread.
+    [[nodiscard]] virtual bool has_runtime_error() const noexcept { return false; }
 };
 
-enum class AudioEngineState { Stopped, Starting, Running, Stopping };
+enum class AudioEngineState { Stopped, Starting, Running, Failed, Stopping };
 
 class AudioEngine final {
 public:
@@ -52,7 +56,10 @@ public:
     [[nodiscard]] core::Result<void> stop();
 
     [[nodiscard]] AudioEngineState state() const noexcept {
-        return state_.load(std::memory_order::seq_cst);
+        const auto current = state_.load(std::memory_order::seq_cst);
+        return current == AudioEngineState::Running && backend_.has_runtime_error()
+            ? AudioEngineState::Failed
+            : current;
     }
 
     // Control-thread query. The negotiated configuration is immutable while running.

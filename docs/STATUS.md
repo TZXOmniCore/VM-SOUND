@@ -32,6 +32,7 @@ Progress percentages represent the implementation and validation of the scoped m
 
 ## Validated Windows CI runs
 
+- Clip playback processor, WAV playback smoke tool, EOF hand-off and Float32 interpolation regressions: https://github.com/TZXOmniCore/VM-SOUND/actions/runs/47134110847
 - Foundation baseline: https://github.com/TZXOmniCore/VM-SOUND/actions/runs/46971126332
 - WASAPI backend compile, PCM tests and shared-mode integration contracts: https://github.com/TZXOmniCore/VM-SOUND/actions/runs/46974258097
 - Float32 headroom, PCM32 and worker exception-handling regression tests: https://github.com/TZXOmniCore/VM-SOUND/actions/runs/46975299796

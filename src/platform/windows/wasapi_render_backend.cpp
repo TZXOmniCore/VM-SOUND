@@ -401,10 +401,12 @@ struct WasapiRenderBackend::Impl final {
     }
 
     void close_worker_events(HANDLE local_render_event, HANDLE local_stop_event) noexcept {
-        {
+        try {
             std::scoped_lock lock(mutex);
             if (render_event == local_render_event) render_event = nullptr;
             if (stop_event == local_stop_event) stop_event = nullptr;
+        } catch (...) {
+            // Handle closure must still proceed if mutex acquisition reports an error.
         }
         if (local_render_event != nullptr) CloseHandle(local_render_event);
         if (local_stop_event != nullptr) CloseHandle(local_stop_event);

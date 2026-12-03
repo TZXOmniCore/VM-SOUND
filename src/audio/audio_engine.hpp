@@ -52,7 +52,7 @@ public:
     [[nodiscard]] core::Result<void> stop();
 
     [[nodiscard]] AudioEngineState state() const noexcept {
-        return state_.load(std::memory_order_acquire);
+        return state_.load(std::memory_order::seq_cst);
     }
 
     // Control-thread query. The negotiated configuration is immutable while running.

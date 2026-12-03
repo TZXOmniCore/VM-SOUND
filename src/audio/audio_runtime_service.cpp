@@ -65,4 +65,8 @@ AudioEngineState AudioRuntimeService::state() const noexcept {
     return engine_ ? engine_->state() : AudioEngineState::Stopped;
 }
 
+AudioDeviceConfig AudioRuntimeService::active_config() const noexcept {
+    return engine_ ? engine_->active_config() : config_;
+}
+
 } // namespace vmsound::audio

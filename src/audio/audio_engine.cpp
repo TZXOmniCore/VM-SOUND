@@ -77,7 +77,7 @@ Result<void> AudioEngine::start(const AudioDeviceConfig& config) {
 
     // Published before the backend may invoke the callback and immutable until
     // stop() has joined the backend's audio thread.
-    active_sample_rate_ = actual_config.sample_rate;
+    active_config_ = actual_config;
 
     const auto started = invoke_backend([this] { return backend_.start(); }, "start");
     if (!started) {
@@ -134,7 +134,7 @@ void AudioEngine::audio_callback(void* user_data, const AudioCallbackData& data)
         data.input_channel_count,
         data.output_channel_count,
         data.frame_count,
-        engine->active_sample_rate_
+        engine->active_config_.sample_rate
     };
     engine->processor_.process(context);
 }

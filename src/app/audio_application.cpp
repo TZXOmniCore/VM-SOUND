@@ -92,4 +92,8 @@ audio::AudioEngineState AudioApplication::audio_state() const noexcept {
     return audio_service_ ? audio_service_->state() : audio::AudioEngineState::Stopped;
 }
 
+audio::AudioDeviceConfig AudioApplication::audio_config() const noexcept {
+    return audio_service_ ? audio_service_->active_config() : audio::AudioDeviceConfig{};
+}
+
 } // namespace vmsound::app

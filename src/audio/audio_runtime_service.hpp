@@ -27,6 +27,7 @@ public:
     [[nodiscard]] core::Result<void> stop() override;
 
     [[nodiscard]] AudioEngineState state() const noexcept;
+    [[nodiscard]] AudioDeviceConfig active_config() const noexcept;
 
 private:
     // Members are destroyed in reverse order: engine_ first, then processor_

@@ -55,6 +55,11 @@ public:
         return state_.load(std::memory_order_acquire);
     }
 
+    // Control-thread query. The negotiated configuration is immutable while running.
+    [[nodiscard]] AudioDeviceConfig active_config() const noexcept {
+        return active_config_;
+    }
+
 private:
     static void audio_callback(void* user_data, const AudioCallbackData& data) noexcept;
 
@@ -62,9 +67,8 @@ private:
     IAudioProcessor& processor_; // Must outlive this engine.
     std::atomic<AudioEngineState> state_{AudioEngineState::Stopped};
 
-    // Written by the control thread before backend.start(), then immutable until
-    // backend.stop() has joined the callback thread.
-    double active_sample_rate_{48000.0};
+    // Written before backend.start(), then immutable until the callback thread is joined.
+    AudioDeviceConfig active_config_{};
 
     bool backend_initialized_{false}; // Control-thread-only.
 };

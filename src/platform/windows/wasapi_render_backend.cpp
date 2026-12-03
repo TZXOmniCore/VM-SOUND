@@ -266,16 +266,22 @@ struct WasapiRenderBackend::Impl final {
     [[nodiscard]] Result<void> stop_backend() {
         {
             std::scoped_lock lock(mutex);
-            if (!worker.joinable()) return Result<void>::success();
-            stop_requested = true;
-            // The worker clears/closes this handle under this same mutex.
-            if (stop_event != nullptr) SetEvent(stop_event);
-            condition.notify_all();
+            if (worker.joinable()) {
+                stop_requested = true;
+                // The worker clears/closes this handle under this same mutex.
+                if (stop_event != nullptr) SetEvent(stop_event);
+                condition.notify_all();
+            }
         }
         if (worker.joinable() && worker.get_id() != std::this_thread::get_id()) worker.join();
 
         std::scoped_lock lock(mutex);
         if (!runtime_error.empty()) return Result<void>::failure(ErrorCode::Backend, runtime_error);
+        if (runtime_failed.load(std::memory_order_acquire)) {
+            return Result<void>::failure(
+                ErrorCode::Backend,
+                "WASAPI worker failed, but its diagnostic could not be preserved.");
+        }
         return Result<void>::success();
     }
 

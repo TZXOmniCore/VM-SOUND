@@ -54,6 +54,20 @@ struct TaskMemDeleter {
     void operator()(WAVEFORMATEX* value) const noexcept { CoTaskMemFree(value); }
 };
 
+struct TaskMemStringDeleter {
+    void operator()(wchar_t* value) const noexcept { CoTaskMemFree(value); }
+};
+
+struct ScopedPropVariant final {
+    ScopedPropVariant() noexcept { PropVariantInit(&value); }
+    ~ScopedPropVariant() { PropVariantClear(&value); }
+
+    ScopedPropVariant(const ScopedPropVariant&) = delete;
+    ScopedPropVariant& operator=(const ScopedPropVariant&) = delete;
+
+    PROPVARIANT value{};
+};
+
 [[nodiscard]] std::size_t wave_format_size(const WAVEFORMATEX* format) noexcept {
     return format == nullptr ? 0U : sizeof(WAVEFORMATEX) + static_cast<std::size_t>(format->cbSize);
 }
@@ -99,14 +113,12 @@ struct TaskMemDeleter {
     ComPtr<IPropertyStore> properties;
     if (FAILED(device->OpenPropertyStore(STGM_READ, &properties))) return fallback;
 
-    PROPVARIANT value;
-    PropVariantInit(&value);
+    ScopedPropVariant value;
     std::wstring name = fallback;
-    if (SUCCEEDED(properties->GetValue(PKEY_Device_FriendlyName, &value)) &&
-        value.vt == VT_LPWSTR && value.pwszVal != nullptr) {
-        name = value.pwszVal;
+    if (SUCCEEDED(properties->GetValue(PKEY_Device_FriendlyName, &value.value)) &&
+        value.value.vt == VT_LPWSTR && value.value.pwszVal != nullptr) {
+        name = value.value.pwszVal;
     }
-    PropVariantClear(&value);
     return name;
 }
 
@@ -114,10 +126,10 @@ struct TaskMemDeleter {
     ComPtr<IMMDevice> device;
     if (FAILED(enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device))) return {};
     LPWSTR raw_id = nullptr;
-    if (FAILED(device->GetId(&raw_id)) || raw_id == nullptr) return {};
-    std::wstring id(raw_id);
-    CoTaskMemFree(raw_id);
-    return id;
+    const HRESULT id_result = device->GetId(&raw_id);
+    std::unique_ptr<wchar_t, TaskMemStringDeleter> owned_id(raw_id);
+    if (FAILED(id_result) || !owned_id) return {};
+    return std::wstring(owned_id.get());
 }
 } // namespace
 
@@ -691,10 +703,11 @@ Result<std::vector<WasapiDeviceInfo>> WasapiRenderBackend::enumerate_output_devi
         if (FAILED(collection->Item(index, &device))) continue;
 
         LPWSTR raw_id = nullptr;
-        if (FAILED(device->GetId(&raw_id)) || raw_id == nullptr) continue;
+        const HRESULT id_result = device->GetId(&raw_id);
+        std::unique_ptr<wchar_t, TaskMemStringDeleter> owned_id(raw_id);
+        if (FAILED(id_result) || !owned_id) continue;
 
-        std::wstring id(raw_id);
-        CoTaskMemFree(raw_id);
+        std::wstring id(owned_id.get());
         devices.push_back(WasapiDeviceInfo{id, device_friendly_name(device.Get(), id), id == default_id});
     }
 

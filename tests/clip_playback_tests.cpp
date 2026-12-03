@@ -203,3 +203,69 @@ TEST_CASE("Clip playback processor rejects invalid clips, seek ranges and sample
     REQUIRE(processor->state() == ClipPlaybackState::Playing);
     REQUIRE(processor->position_frames() == 0U);
 }
+
+
+TEST_CASE("Clip playback seek exactly to EOF finishes cleanly and replay restarts at frame zero") {
+    using namespace vmsound::audio;
+
+    auto processor = make_playback_processor(
+        make_audio_clip(48000U, 1U, {0.125F, 0.25F, 0.5F}));
+    REQUIRE(processor != nullptr);
+    REQUIRE(processor->play());
+
+    std::array<float, 1> first_output{};
+    float* first_channels[] = {first_output.data()};
+    const AudioProcessContext first_context{
+        nullptr, first_channels, 0U, 1U, 1U, 48000.0};
+    processor->process(first_context);
+    REQUIRE(first_output[0] == 0.125F);
+    REQUIRE(processor->position_frames() == 1U);
+
+    REQUIRE(processor->seek_to_frame(processor->duration_frames()));
+    std::array<float, 1> eof_output{1.0F};
+    float* eof_channels[] = {eof_output.data()};
+    const AudioProcessContext eof_context{
+        nullptr, eof_channels, 0U, 1U, 1U, 48000.0};
+    processor->process(eof_context);
+
+    REQUIRE(eof_output[0] == 0.0F);
+    REQUIRE(processor->state() == ClipPlaybackState::Finished);
+    REQUIRE(processor->position_frames() == processor->duration_frames());
+
+    REQUIRE(processor->play());
+    std::array<float, 1> replay_output{};
+    float* replay_channels[] = {replay_output.data()};
+    const AudioProcessContext replay_context{
+        nullptr, replay_channels, 0U, 1U, 1U, 48000.0};
+    processor->process(replay_context);
+
+    REQUIRE(replay_output[0] == 0.125F);
+    REQUIRE(processor->state() == ClipPlaybackState::Playing);
+    REQUIRE(processor->position_frames() == 1U);
+}
+
+TEST_CASE("Clip playback rejects non-finite output sample rates without advancing transport") {
+    using namespace vmsound::audio;
+
+    auto processor = make_playback_processor(
+        make_audio_clip(48000U, 1U, {0.25F, 0.5F}));
+    REQUIRE(processor != nullptr);
+    REQUIRE(processor->play());
+
+    const std::array<double, 2> invalid_sample_rates{
+        std::numeric_limits<double>::quiet_NaN(),
+        std::numeric_limits<double>::infinity()
+    };
+    for (const double sample_rate : invalid_sample_rates) {
+        std::array<float, 2> output{9.0F, 9.0F};
+        float* channels[] = {output.data()};
+        const AudioProcessContext context{
+            nullptr, channels, 0U, 1U, 2U, sample_rate};
+        processor->process(context);
+
+        REQUIRE(output[0] == 0.0F);
+        REQUIRE(output[1] == 0.0F);
+        REQUIRE(processor->state() == ClipPlaybackState::Playing);
+        REQUIRE(processor->position_frames() == 0U);
+    }
+}

@@ -356,6 +356,50 @@ struct WasapiRenderBackend::Impl final {
         condition.notify_all();
     }
 
+    // Emergency path used when constructing or storing a diagnostic itself throws.
+    // It deliberately publishes state without attempting another allocation.
+    void publish_worker_failure_fallback() noexcept {
+        try {
+            {
+                std::scoped_lock lock(mutex);
+                if (!initialization_completed) {
+                    initialization_completed = true;
+                    initialization_succeeded = false;
+                } else {
+                    auto expected = AudioBackendFailureKind::None;
+                    (void)runtime_failure.compare_exchange_strong(
+                        expected,
+                        AudioBackendFailureKind::Other,
+                        std::memory_order_acq_rel,
+                        std::memory_order_acquire);
+                    runtime_failed.store(true, std::memory_order_release);
+                    if (start_requested && !start_completed) {
+                        start_completed = true;
+                        start_succeeded = false;
+                    }
+                }
+            }
+        } catch (...) {
+            // The atomic health signal is still useful if mutex acquisition fails.
+            auto expected = AudioBackendFailureKind::None;
+            (void)runtime_failure.compare_exchange_strong(
+                expected,
+                AudioBackendFailureKind::Other,
+                std::memory_order_acq_rel,
+                std::memory_order_acquire);
+            runtime_failed.store(true, std::memory_order_release);
+        }
+        condition.notify_all();
+    }
+
+    void report_worker_exception_noexcept(const char* message) noexcept {
+        try {
+            report_worker_exception(std::string(message));
+        } catch (...) {
+            publish_worker_failure_fallback();
+        }
+    }
+
     void close_worker_events(HANDLE local_render_event, HANDLE local_stop_event) noexcept {
         {
             std::scoped_lock lock(mutex);
@@ -657,11 +701,22 @@ struct WasapiRenderBackend::Impl final {
         return true;
     }
 
-    void cleanup_worker_resources(WorkerResources& resources) {
+    void cleanup_worker_resources(WorkerResources& resources) noexcept {
         if (resources.client_started && resources.audio_client) {
             const HRESULT result = resources.audio_client->Stop();
             if (FAILED(result)) {
-                report_runtime_failure(describe_hresult("IAudioClient::Stop", result), result);
+                try {
+                    report_runtime_failure(describe_hresult("IAudioClient::Stop", result), result);
+                } catch (...) {
+                    auto expected = AudioBackendFailureKind::None;
+                    (void)runtime_failure.compare_exchange_strong(
+                        expected,
+                        classify_wasapi_failure(result),
+                        std::memory_order_acq_rel,
+                        std::memory_order_acquire);
+                    runtime_failed.store(true, std::memory_order_release);
+                    condition.notify_all();
+                }
             }
             resources.client_started = false;
         }
@@ -675,14 +730,14 @@ struct WasapiRenderBackend::Impl final {
     }
 
     void run_worker() noexcept {
-        ComApartment apartment;
-        if (!apartment.usable()) {
-            report_initialization_failure(describe_hresult("CoInitializeEx", apartment.result));
-            return;
-        }
-
         WorkerResources resources;
         try {
+            ComApartment apartment;
+            if (!apartment.usable()) {
+                report_initialization_failure(describe_hresult("CoInitializeEx", apartment.result));
+                return;
+            }
+
             if (!initialize_worker(resources)) {
                 cleanup_worker_resources(resources);
                 return;
@@ -698,11 +753,11 @@ struct WasapiRenderBackend::Impl final {
 
             render_loop(resources);
             cleanup_worker_resources(resources);
-        } catch (const std::exception& exception) {
-            report_worker_exception(std::string("WASAPI worker exception: ") + exception.what());
+        } catch (const std::exception&) {
+            report_worker_exception_noexcept("WASAPI worker exception.");
             cleanup_worker_resources(resources);
         } catch (...) {
-            report_worker_exception("WASAPI worker raised a non-standard exception.");
+            report_worker_exception_noexcept("WASAPI worker raised a non-standard exception.");
             cleanup_worker_resources(resources);
         }
     }

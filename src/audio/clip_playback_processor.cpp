@@ -60,6 +60,13 @@ core::Result<void> AudioClipPlaybackProcessor::play() {
         return core::Result<void>::failure(
             core::ErrorCode::InvalidState, "Audio clip is already playing.");
     }
+    if (current == ClipPlaybackState::Finishing) {
+        // EOF owns a short lock-free hand-off with the audio callback. Do not
+        // report a successful restart until that transition reaches Finished;
+        // otherwise the cursor may still be at frame_count and render silence.
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState, "Audio clip is completing playback; retry after EOF.");
+    }
 
     const bool restart_from_beginning =
         current == ClipPlaybackState::Stopped || current == ClipPlaybackState::Finished;

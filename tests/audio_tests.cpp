@@ -61,6 +61,7 @@ public:
         received_config = config;
         callback_ = callback;
         user_data_ = user_data;
+        runtime_failed = false;
         initialized = true;
         if (throw_on_initialize) {
             throw std::runtime_error("simulated initialize failure");
@@ -751,10 +752,18 @@ TEST_CASE("Audio runtime service participates in Application lifecycle and suppo
     REQUIRE_FALSE(backend_view->initialized);
     REQUIRE(backend_view->shutdown_count == 1);
 
+    // A runtime worker failure must be visible through the service and recover
+    // through the ordinary application stop/start lifecycle.
+    backend_view->runtime_failed = true;
+    REQUIRE(service->state() == AudioEngineState::Failed);
+    REQUIRE(application.stop());
+    REQUIRE(service->state() == AudioEngineState::Stopped);
+    REQUIRE(backend_view->shutdown_count == 2);
+
     REQUIRE(application.start());
     REQUIRE(service->state() == AudioEngineState::Running);
     REQUIRE(application.stop());
-    REQUIRE(backend_view->shutdown_count == 2);
+    REQUIRE(backend_view->shutdown_count == 3);
 }
 
 TEST_CASE("Audio runtime service rejects missing dependencies and invalid configuration") {

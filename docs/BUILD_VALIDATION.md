@@ -30,15 +30,24 @@ The tool lists active render endpoints, selects the default endpoint (or first a
 
 This tool is a diagnostic harness, not a product UI, media player, or benchmark. Reduce system volume before running. The test does not validate capture, full-duplex clock synchronization, ultra-low latency, device hot-plug recovery, or sustained production workloads.
 
+## Manual WAV playback smoke test
+
+On a Windows machine with an active speaker/headphone endpoint, run:
+
+    .\\build\\Release\\vmsound_wav_playback_smoke.exe "C:\\path\\to\\audio.wav"
+
+The tool reads and validates the WAV file on the main thread, builds an immutable clip playback processor, opens the default shared-mode WASAPI output device, plays the decoded clip, waits for end-of-file, and stops the stream. Reduce system volume before running. It supports the current PCM/Float32 WAV decoder only and uses linear interpolation when the device sample rate differs from the clip sample rate.
+
 ## Automated acceptance criteria
 
 1. CMake configure and generate complete without errors.
 2. All foundation and WASAPI source files compile with the configured warning level.
 3. AudioRuntimeService builds as part of the core and is exercised through core::Application start/stop/restart tests.
-4. The developer WASAPI smoke executable compiles and links successfully.
-5. The Catch2 test executable links, runs under CTest and returns exit code zero.
-6. The WASAPI invalid-endpoint test fails initialization cleanly and permits a retry without a stale worker thread.
-7. Failed tests are fixed at their source; tests are never disabled or weakened to obtain a green run.
+4. The developer WASAPI tone smoke executable compiles and links successfully.
+5. The opt-in WAV playback smoke executable compiles and links successfully.
+6. The Catch2 test executable links, runs under CTest and returns exit code zero.
+7. The WASAPI invalid-endpoint test fails initialization cleanly and permits a retry without a stale worker thread.
+8. Failed tests are fixed at their source; tests are never disabled or weakened to obtain a green run.
 
 ## Current automated scope
 

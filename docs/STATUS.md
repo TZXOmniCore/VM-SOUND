@@ -19,7 +19,7 @@ Progress percentages represent the implementation and validation of the scoped m
 | Audio engine | 40% | Em desenvolvimento | Backend/processor contracts, negotiated format, callback lifecycle and WASAPI output adapter; no capture/duplex graph or device-loss recovery |
 | Audio runtime service | 60% | Em desenvolvimento | AudioRuntimeService implements core::IService and passes lifecycle/restart tests; platform factory now creates the default backend without opening hardware; no executable application host yet |
 | Test infrastructure | 100% | Concluído e validado (foundation + Windows audio paths) | Catch2 + CTest passed on Windows Server 2022; see runs below |
-| Audio import / playback | 35% | Em desenvolvimento | Bounded RIFF/WAVE decode plus preallocated callback playback processor with play/pause/stop/seek, linear rate conversion and mono downmix; compressed codecs, anti-alias resampling and project media management remain |
+| Audio import / playback | 40% | Em desenvolvimento | Bounded RIFF/WAVE decoder, immutable clip playback processor, transport controls and an opt-in WAV-to-WASAPI playback smoke app; hardware playback and high-quality anti-alias resampling remain to be validated |
 | Waveform / editor / timeline | 0% | Não iniciado | No implementation |
 | Mixer / effects / routing | 0% | Não iniciado | No implementation |
 | VST3 plugins | 0% | Não iniciado | No host, scanning or plugin sandbox |
@@ -51,7 +51,7 @@ The latest completed run compiled with MSVC x64, linked the developer smoke exec
 - AudioRuntimeService is the application lifecycle adapter. It owns its injected backend and processor and controls AudioEngine start/stop/restart from the application control thread. The platform factory creates the native backend separately; factory construction does not open the device. The service does not contain media playback logic.
 - A developer-only WASAPI smoke tool enumerates real endpoints and emits a low-level 440 Hz tone for three seconds. Its build and link are validated in CI; audible playback still requires running it on a Windows machine with a physical output device.
 - Capture, duplex clock synchronization, device hot-plug recovery and low-latency IAudioClient3 periods are not implemented.
-- WAV import decodes PCM 8/16/24/32-bit and IEEE Float32 into bounded frame-major Float32 clip storage. AudioClipPlaybackProcessor consumes an immutable clip without callback allocations or locks, supports play/pause/stop/seek and linearly interpolates when device and clip rates differ. High-quality anti-alias resampling, compressed codecs, project media management, editor, mixer and GUI remain absent.
+- WAV import decodes PCM 8/16/24/32-bit and IEEE Float32 into bounded frame-major Float32 clip storage. AudioClipPlaybackProcessor consumes an immutable clip without callback allocations or locks, supports play/pause/stop/seek and linearly interpolates when device and clip rates differ. An opt-in Windows playback smoke app connects WAV import, the processor, AudioApplication and WASAPI. Audible hardware validation, high-quality anti-alias resampling, compressed codecs, project media management, editor, mixer and GUI remain outstanding.
 
 ## Next gate
 

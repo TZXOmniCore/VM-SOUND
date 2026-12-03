@@ -28,5 +28,7 @@ jobs:
         run: cmake --build build --config Release --parallel
       - name: Build WASAPI smoke tool
         run: cmake --build build --config Release --target vmsound_wasapi_smoke --parallel
+      - name: Build WAV playback smoke tool
+        run: cmake --build build --config Release --target vmsound_wav_playback_smoke --parallel
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure

@@ -50,6 +50,13 @@ if(WIN32)
     if(MSVC)
         target_compile_options(vmsound_wasapi_smoke PRIVATE /W4 /permissive- /Zc:preprocessor /EHsc)
     endif()
+
+    # Developer-only WAV playback validation; not part of the default product build.
+    add_executable(vmsound_wav_playback_smoke EXCLUDE_FROM_ALL tools/wav_playback_smoke.cpp)
+    target_link_libraries(vmsound_wav_playback_smoke PRIVATE VMSound::Core)
+    if(MSVC)
+        target_compile_options(vmsound_wav_playback_smoke PRIVATE /W4 /permissive- /Zc:preprocessor /EHsc)
+    endif()
 endif()
 
 if(MSVC)

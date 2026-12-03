@@ -15,7 +15,7 @@ template <typename Value>
     const vmsound::core::Result<Value>& result,
     const char* operation) {
     if (result) return true;
-    std::cerr << operation << ": " << result.error().message << '\\n';
+    std::cerr << operation << ": " << result.error().message << '\n';
     return false;
 }
 
@@ -52,11 +52,11 @@ template <typename Value>
     if (!succeeded(application_result, "Audio application composition failed")) return 1;
     auto application = std::move(application_result).value();
 
-    std::wcout << L"File: " << input_path.filename().wstring() << L"\\n"
-               << L"Sample rate: " << sample_rate << L" Hz\\n"
-               << L"Channels: " << channels << L"\\n"
-               << L"Frames: " << frame_count << L"\\n"
-               << L"Duration: " << playback_view->duration_seconds() << L" s\\n";
+    std::wcout << L"File: " << input_path.filename().wstring() << L"\n"
+               << L"Sample rate: " << sample_rate << L" Hz\n"
+               << L"Channels: " << channels << L"\n"
+               << L"Frames: " << frame_count << L"\n"
+               << L"Duration: " << playback_view->duration_seconds() << L" s\n";
 
     const auto started = application->start();
     if (!succeeded(started, "Audio device start failed")) return 1;
@@ -67,16 +67,16 @@ template <typename Value>
         return 1;
     }
 
-    std::wcout << L"Playing through the default Windows output device...\\n";
+    std::wcout << L"Playing through the default Windows output device...\n";
     const bool finished = wait_for_playback(*playback_view);
     const auto stopped = application->stop();
     if (!succeeded(stopped, "Audio device stop failed")) return 1;
     if (!finished) {
-        std::cerr << "Playback did not reach end-of-file before the timeout.\\n";
+        std::cerr << "Playback did not reach end-of-file before the timeout.\n";
         return 1;
     }
 
-    std::wcout << L"Playback completed successfully.\\n";
+    std::wcout << L"Playback completed successfully.\n";
     return 0;
 }
 
@@ -84,7 +84,7 @@ template <typename Value>
 
 int wmain(int argc, wchar_t* argv[]) {
     if (argc != 2) {
-        std::wcerr << L"Usage: vmsound_wav_playback_smoke <file.wav>\\n";
+        std::wcerr << L"Usage: vmsound_wav_playback_smoke <file.wav>\n";
         return 2;
     }
     return play_wav_file(std::filesystem::path(argv[1]));

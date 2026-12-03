@@ -36,6 +36,7 @@ public:
     [[nodiscard]] core::Result<void> stop() override;
     void shutdown() noexcept override;
     [[nodiscard]] bool has_runtime_error() const noexcept override;
+    [[nodiscard]] AudioBackendFailureKind runtime_failure_kind() const noexcept override;
 
 private:
     struct Impl;

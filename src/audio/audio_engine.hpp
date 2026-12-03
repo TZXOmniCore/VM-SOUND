@@ -17,6 +17,14 @@ public:
 
 using AudioCallback = void (*)(void* user_data, const AudioCallbackData& data) noexcept;
 
+enum class AudioBackendFailureKind {
+    None,
+    DeviceInvalidated,
+    ResourcesInvalidated,
+    ServiceNotRunning,
+    Other
+};
+
 class IAudioDeviceBackend {
 public:
     virtual ~IAudioDeviceBackend() = default;
@@ -40,6 +48,10 @@ public:
     // Lock-free health flag for failures that occur after start() returns.
     // Detailed diagnostics remain available from stop() on the control thread.
     [[nodiscard]] virtual bool has_runtime_error() const noexcept { return false; }
+    // Describes the most recent asynchronous backend failure, if any.
+    [[nodiscard]] virtual AudioBackendFailureKind runtime_failure_kind() const noexcept {
+        return AudioBackendFailureKind::None;
+    }
 };
 
 enum class AudioEngineState { Stopped, Starting, Running, Failed, Stopping };
@@ -65,6 +77,10 @@ public:
     // Control-thread query. The negotiated configuration is immutable while running.
     [[nodiscard]] AudioDeviceConfig active_config() const noexcept {
         return active_config_;
+    }
+
+    [[nodiscard]] AudioBackendFailureKind failure_kind() const noexcept {
+        return backend_.runtime_failure_kind();
     }
 
 private:

@@ -65,6 +65,10 @@ AudioEngineState AudioRuntimeService::state() const noexcept {
     return engine_ ? engine_->state() : AudioEngineState::Stopped;
 }
 
+AudioBackendFailureKind AudioRuntimeService::failure_kind() const noexcept {
+    return engine_ ? engine_->failure_kind() : AudioBackendFailureKind::None;
+}
+
 AudioDeviceConfig AudioRuntimeService::active_config() const noexcept {
     return engine_ ? engine_->active_config() : config_;
 }

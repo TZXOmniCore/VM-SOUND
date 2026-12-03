@@ -62,6 +62,7 @@ public:
         callback_ = callback;
         user_data_ = user_data;
         runtime_failed = false;
+        runtime_failure = vmsound::audio::AudioBackendFailureKind::None;
         initialized = true;
         if (throw_on_initialize) {
             throw std::runtime_error("simulated initialize failure");
@@ -100,6 +101,10 @@ public:
         return runtime_failed;
     }
 
+    [[nodiscard]] vmsound::audio::AudioBackendFailureKind runtime_failure_kind() const noexcept override {
+        return runtime_failure;
+    }
+
     void trigger(const vmsound::audio::AudioCallbackData& data) noexcept {
         if (callback_ != nullptr && running) {
             callback_(user_data_, data);
@@ -114,6 +119,8 @@ public:
     bool throw_on_start{false};
     bool throw_on_stop{false};
     bool runtime_failed{false};
+    vmsound::audio::AudioBackendFailureKind runtime_failure{
+        vmsound::audio::AudioBackendFailureKind::None};
     bool override_negotiated_config{false};
     vmsound::audio::AudioDeviceConfig negotiated_config_value{};
 
@@ -802,10 +809,13 @@ TEST_CASE("Audio engine exposes asynchronous backend failure and remains stoppab
 
     REQUIRE(engine.start(config));
     REQUIRE(engine.state() == AudioEngineState::Running);
+    REQUIRE(engine.failure_kind() == AudioBackendFailureKind::None);
 
     // Simulate a WASAPI worker failure after start() has already returned.
+    backend.runtime_failure = AudioBackendFailureKind::DeviceInvalidated;
     backend.runtime_failed = true;
     REQUIRE(engine.state() == AudioEngineState::Failed);
+    REQUIRE(engine.failure_kind() == AudioBackendFailureKind::DeviceInvalidated);
 
     // stop() must still enter the normal join/shutdown path from the failed state.
     REQUIRE(engine.stop());

@@ -27,6 +27,7 @@ public:
     [[nodiscard]] core::Result<void> stop() override;
 
     [[nodiscard]] AudioEngineState state() const noexcept;
+    [[nodiscard]] AudioBackendFailureKind failure_kind() const noexcept;
     [[nodiscard]] AudioDeviceConfig active_config() const noexcept;
 
 private:

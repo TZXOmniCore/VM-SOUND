@@ -33,6 +33,19 @@ using Microsoft::WRL::ComPtr;
 using core::ErrorCode;
 using core::Result;
 
+[[nodiscard]] AudioBackendFailureKind classify_wasapi_failure(HRESULT result) noexcept {
+    switch (result) {
+    case AUDCLNT_E_DEVICE_INVALIDATED:
+        return AudioBackendFailureKind::DeviceInvalidated;
+    case AUDCLNT_E_RESOURCES_INVALIDATED:
+        return AudioBackendFailureKind::ResourcesInvalidated;
+    case AUDCLNT_E_SERVICE_NOT_RUNNING:
+        return AudioBackendFailureKind::ServiceNotRunning;
+    default:
+        return AudioBackendFailureKind::Other;
+    }
+}
+
 [[nodiscard]] std::string describe_hresult(const char* operation, HRESULT result) {
     std::ostringstream stream;
     stream << operation << " failed (HRESULT=0x" << std::hex << std::uppercase
@@ -143,6 +156,7 @@ struct WasapiRenderBackend::Impl final {
     bool stop_requested{false};
     std::string runtime_error;
     std::atomic_bool runtime_failed{false};
+    std::atomic<AudioBackendFailureKind> runtime_failure{AudioBackendFailureKind::None};
 
     HANDLE render_event{nullptr};
     HANDLE stop_event{nullptr};
@@ -179,6 +193,7 @@ struct WasapiRenderBackend::Impl final {
             start_error.clear();
             stop_requested = false;
             runtime_error.clear();
+            runtime_failure.store(AudioBackendFailureKind::None, std::memory_order_release);
             runtime_failed.store(false, std::memory_order_release);
             render_event = nullptr;
             stop_event = nullptr;
@@ -273,13 +288,20 @@ struct WasapiRenderBackend::Impl final {
         condition.notify_all();
     }
 
-    void report_runtime_failure(const std::string& message) {
+    void report_runtime_failure(
+        const std::string& message,
+        AudioBackendFailureKind kind = AudioBackendFailureKind::Other) {
         {
             std::scoped_lock lock(mutex);
             if (runtime_error.empty()) runtime_error = message;
+            runtime_failure.store(kind, std::memory_order_release);
             runtime_failed.store(true, std::memory_order_release);
         }
         condition.notify_all();
+    }
+
+    void report_runtime_failure(const std::string& message, HRESULT result) {
+        report_runtime_failure(message, classify_wasapi_failure(result));
     }
 
     void report_worker_exception(const std::string& message) {
@@ -293,6 +315,7 @@ struct WasapiRenderBackend::Impl final {
                 if (runtime_error.empty()) runtime_error = message;
                 // Publish the same lock-free health signal used by HRESULT failures.
                 // AudioEngine::state() must expose exceptions from the worker too.
+                runtime_failure.store(AudioBackendFailureKind::Other, std::memory_order_release);
                 runtime_failed.store(true, std::memory_order_release);
                 // Wake start_backend() if the worker fails after initialization
                 // but before it reports the result of IAudioClient::Start().
@@ -340,7 +363,9 @@ struct WasapiRenderBackend::Impl final {
         auto cleanup = [&] {
             if (client_started && audio_client) {
                 const HRESULT stop_result = audio_client->Stop();
-                if (FAILED(stop_result)) report_runtime_failure(describe_hresult("IAudioClient::Stop", stop_result));
+                if (FAILED(stop_result)) {
+                    report_runtime_failure(describe_hresult("IAudioClient::Stop", stop_result), stop_result);
+                }
                 client_started = false;
             }
             if (mmcss_handle != nullptr) {
@@ -568,7 +593,7 @@ struct WasapiRenderBackend::Impl final {
                 UINT32 padding = 0U;
                 result = audio_client->GetCurrentPadding(&padding);
                 if (FAILED(result)) {
-                    report_runtime_failure(describe_hresult("IAudioClient::GetCurrentPadding", result));
+                    report_runtime_failure(describe_hresult("IAudioClient::GetCurrentPadding", result), result);
                     break;
                 }
                 if (padding > buffer_frames) {
@@ -581,8 +606,12 @@ struct WasapiRenderBackend::Impl final {
 
                 BYTE* render_data = nullptr;
                 result = render_client->GetBuffer(frames_available, &render_data);
-                if (FAILED(result) || render_data == nullptr) {
-                    report_runtime_failure(describe_hresult("IAudioRenderClient::GetBuffer", result));
+                if (FAILED(result)) {
+                    report_runtime_failure(describe_hresult("IAudioRenderClient::GetBuffer", result), result);
+                    break;
+                }
+                if (render_data == nullptr) {
+                    report_runtime_failure("IAudioRenderClient::GetBuffer returned a null buffer.");
                     break;
                 }
 
@@ -605,7 +634,7 @@ struct WasapiRenderBackend::Impl final {
                 const DWORD release_flags = converted ? 0U : AUDCLNT_BUFFERFLAGS_SILENT;
                 const HRESULT release_result = render_client->ReleaseBuffer(frames_available, release_flags);
                 if (FAILED(release_result)) {
-                    report_runtime_failure(describe_hresult("IAudioRenderClient::ReleaseBuffer", release_result));
+                    report_runtime_failure(describe_hresult("IAudioRenderClient::ReleaseBuffer", release_result), release_result);
                     break;
                 }
                 if (!converted) {
@@ -698,6 +727,10 @@ void WasapiRenderBackend::shutdown() noexcept { impl_->shutdown_backend(); }
 
 bool WasapiRenderBackend::has_runtime_error() const noexcept {
     return impl_->runtime_failed.load(std::memory_order_acquire);
+}
+
+AudioBackendFailureKind WasapiRenderBackend::runtime_failure_kind() const noexcept {
+    return impl_->runtime_failure.load(std::memory_order_acquire);
 }
 
 } // namespace vmsound::audio

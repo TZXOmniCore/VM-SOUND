@@ -6,6 +6,7 @@
 #include "platform/audio_backend_factory.hpp"
 #ifdef _WIN32
 #include "platform/windows/wasapi_render_backend.hpp"
+#include "platform/windows/wasapi_failure_classification.hpp"
 #endif
 
 #include <catch2/catch_test_macros.hpp>
@@ -759,6 +760,18 @@ TEST_CASE("WASAPI backend releases its worker after an invalid endpoint") {
     REQUIRE_FALSE(second_attempt);
     REQUIRE(second_attempt.error().code == vmsound::core::ErrorCode::Backend);
     backend.shutdown();
+}
+TEST_CASE("WASAPI HRESULT failure classification preserves distinct failure categories") {
+    using vmsound::audio::AudioBackendFailureKind;
+    using vmsound::audio::detail::classify_wasapi_failure;
+
+    REQUIRE(classify_wasapi_failure(AUDCLNT_E_DEVICE_INVALIDATED) ==
+        AudioBackendFailureKind::DeviceInvalidated);
+    REQUIRE(classify_wasapi_failure(AUDCLNT_E_RESOURCES_INVALIDATED) ==
+        AudioBackendFailureKind::ResourcesInvalidated);
+    REQUIRE(classify_wasapi_failure(AUDCLNT_E_SERVICE_NOT_RUNNING) ==
+        AudioBackendFailureKind::ServiceNotRunning);
+    REQUIRE(classify_wasapi_failure(E_FAIL) == AudioBackendFailureKind::Other);
 }
 #endif
 

@@ -1,6 +1,7 @@
 #ifdef _WIN32
 
 #include "platform/windows/wasapi_render_backend.hpp"
+#include "platform/windows/wasapi_failure_classification.hpp"
 #include "audio/pcm_conversion.hpp"
 
 #include <Windows.h>
@@ -32,19 +33,6 @@ namespace {
 using Microsoft::WRL::ComPtr;
 using core::ErrorCode;
 using core::Result;
-
-[[nodiscard]] AudioBackendFailureKind classify_wasapi_failure(HRESULT result) noexcept {
-    switch (result) {
-    case AUDCLNT_E_DEVICE_INVALIDATED:
-        return AudioBackendFailureKind::DeviceInvalidated;
-    case AUDCLNT_E_RESOURCES_INVALIDATED:
-        return AudioBackendFailureKind::ResourcesInvalidated;
-    case AUDCLNT_E_SERVICE_NOT_RUNNING:
-        return AudioBackendFailureKind::ServiceNotRunning;
-    default:
-        return AudioBackendFailureKind::Other;
-    }
-}
 
 [[nodiscard]] std::string describe_hresult(const char* operation, HRESULT result) {
     std::ostringstream stream;

@@ -3,7 +3,19 @@
 #include <catch2/catch_test_macros.hpp>
 #include <chrono>
 #include <filesystem>
+#include <random>
+#include <stdexcept>
 #include <string>
+#include <vector>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <Windows.h>
+#else
+#include <cstdlib>
+#endif
 
 namespace {
 vmsound::projects::ProjectDocument make_project() {
@@ -17,10 +29,64 @@ vmsound::projects::ProjectDocument make_project() {
     document.assets.push_back({"asset-1", "Media/audio/lead.wav", 48000, 2, 12.5});
     return document;
 }
-std::filesystem::path make_test_directory() {
-    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-    return std::filesystem::temp_directory_path() / ("vmsound-foundation-" + std::to_string(stamp));
-}
+
+class ScopedTestDirectory final {
+public:
+    ScopedTestDirectory() : path_(create_private_directory()) {}
+
+    ~ScopedTestDirectory() {
+        std::error_code ignored;
+        std::filesystem::remove_all(path_, ignored);
+    }
+
+    ScopedTestDirectory(const ScopedTestDirectory&) = delete;
+    ScopedTestDirectory& operator=(const ScopedTestDirectory&) = delete;
+
+    [[nodiscard]] const std::filesystem::path& path() const noexcept {
+        return path_;
+    }
+
+private:
+    [[nodiscard]] static std::filesystem::path create_private_directory() {
+#ifdef _WIN32
+        // CreateDirectoryW is exclusive: a pre-existing file, directory or
+        // reparse-point collision is never followed or reused. The child
+        // inherits the access-control list of the current user's temp folder.
+        std::wstring temporary_root(MAX_PATH + 1U, L'\\0');
+        const DWORD root_length = GetTempPathW(
+            static_cast<DWORD>(temporary_root.size()), temporary_root.data());
+        if (root_length == 0U || root_length >= temporary_root.size()) {
+            throw std::runtime_error("Unable to resolve the Windows temporary directory.");
+        }
+        temporary_root.resize(root_length);
+
+        std::random_device random;
+        for (unsigned int attempt = 0U; attempt < 16U; ++attempt) {
+            const auto suffix = std::to_wstring(random()) + L"-" +
+                std::to_wstring(random()) + L"-" + std::to_wstring(random()) +
+                L"-" + std::to_wstring(random());
+            const auto candidate =
+                std::filesystem::path(temporary_root) / (L"vmsound-foundation-" + suffix);
+            if (CreateDirectoryW(candidate.c_str(), nullptr) != 0) return candidate;
+            if (GetLastError() != ERROR_ALREADY_EXISTS) {
+                throw std::runtime_error("Unable to create a private Windows test directory.");
+            }
+        }
+        throw std::runtime_error("Unable to allocate a unique Windows test directory.");
+#else
+        auto pattern = (std::filesystem::temp_directory_path() /
+            "vmsound-foundation-XXXXXX").string();
+        std::vector<char> writable_pattern(pattern.begin(), pattern.end());
+        writable_pattern.push_back('\\0');
+        if (mkdtemp(writable_pattern.data()) == nullptr) {
+            throw std::runtime_error("Unable to create a private test directory.");
+        }
+        return std::filesystem::path(writable_pattern.data());
+#endif
+    }
+
+    std::filesystem::path path_;
+};
 } // namespace
 
 TEST_CASE("Project codec round-trips a versioned document") {
@@ -59,8 +125,8 @@ TEST_CASE("Project codec reports malformed JSON without throwing") {
 
 TEST_CASE("ProjectStore saves, atomically replaces and loads project data") {
     using namespace vmsound::projects;
-    const auto directory = make_test_directory();
-    const auto path = directory / "Session.vmsproj";
+    const ScopedTestDirectory directory;
+    const auto path = directory.path() / "Session.vmsproj";
     const auto original = make_project();
     REQUIRE(ProjectStore::save(path, original));
     REQUIRE(std::filesystem::exists(path));
@@ -71,13 +137,12 @@ TEST_CASE("ProjectStore saves, atomically replaces and loads project data") {
     REQUIRE(loaded);
     REQUIRE(loaded.value().name == "Updated Session");
     REQUIRE(loaded.value().tracks.size() == 1);
-    std::error_code ignored;
-    std::filesystem::remove_all(directory, ignored);
 }
 
 TEST_CASE("ProjectStore rejects missing files") {
-    const auto missing = vmsound::projects::ProjectStore::load(
-        std::filesystem::temp_directory_path() / "vmsound-no-such-project.vmsproj");
+    const ScopedTestDirectory directory;
+    const auto missing_path = directory.path() / "vmsound-no-such-project.vmsproj";
+    const auto missing = vmsound::projects::ProjectStore::load(missing_path);
     REQUIRE_FALSE(missing);
     REQUIRE(missing.error().code == vmsound::core::ErrorCode::Io);
 }

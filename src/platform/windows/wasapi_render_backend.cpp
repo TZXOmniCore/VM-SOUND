@@ -22,6 +22,7 @@
 #include <cstring>
 #include <exception>
 #include <iomanip>
+#include <memory>
 #include <mutex>
 #include <sstream>
 #include <thread>

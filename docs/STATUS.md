@@ -2,6 +2,8 @@
 
 Last updated: 2026-12-03
 
+Current PR #3 HEAD: `b6de65163d916a9c054e764957986b4a4e90da3d`. Codex code review completed with no findings and no unresolved review threads. The latest successful Windows CI run on this branch validated the earlier commit `af4860cbf11a68754780742e2db8b1bfdb6452df`; subsequent jobs for the current HEAD failed before checkout with `runner_id: 0` and no executed steps. SonarCloud currently reports Maintainability Rating B on New Code (A required). Physical endpoint playback has not been confirmed.
+
 Progress percentages represent the implementation and validation of the scoped module slice, not the percentage of the full commercial DAW. A module with only an interface or test double is not considered a production audio feature.
 
 ## Current state
@@ -15,10 +17,10 @@ Progress percentages represent the implementation and validation of the scoped m
 | Event infrastructure | 65% | Em desenvolvimento | Typed synchronous control-plane EventBus, subscription and handler exception isolation implemented and tested |
 | Project management | 30% | Em desenvolvimento | Schema-v1 document, validation, JSON codec and file save/load/replace tested; migrations, recovery journal and autosave remain |
 | PCM conversion | 95% | Em desenvolvimento | Allocation-free planar/interleaved Float32, PCM16, PCM24 and PCM32 conversion tested; fuzz/performance tests remain |
-| WASAPI renderer | 50% | Em desenvolvimento | Shared-mode output adapter, endpoint enumeration, format negotiation, initial silent buffer, MMCSS worker, stop/join and invalid-endpoint cleanup compiled/tested; physical endpoint smoke test remains |
-| Audio engine | 40% | Em desenvolvimento | Backend/processor contracts, negotiated format, callback lifecycle and WASAPI output adapter; no capture/duplex graph or device-loss recovery |
-| Audio runtime service | 60% | Em desenvolvimento | AudioRuntimeService implements core::IService and passes lifecycle/restart tests; platform factory now creates the default backend without opening hardware; no executable application host yet |
-| Test infrastructure | 100% | Concluído e validado (foundation + Windows audio paths) | Catch2 + CTest passed on Windows Server 2022; see runs below |
+| WASAPI renderer | 50% | Em desenvolvimento | Shared-mode output adapter, endpoint enumeration, format negotiation, initial silent buffer, MMCSS worker, stop/join, typed asynchronous failure classification and exception-safe COM resource ownership implemented; latest refactor awaits a valid current-HEAD Windows CI run and physical endpoint testing |
+| Audio engine | 40% | Em desenvolvimento | Backend/processor contracts, negotiated format, callback lifecycle and typed backend failure diagnostics propagated through AudioEngine, AudioRuntimeService and AudioApplication; no capture/duplex graph or automatic device-loss recovery |
+| Audio runtime service | 60% | Em desenvolvimento | AudioRuntimeService implements core::IService, propagates asynchronous failure categories and supports explicit stop/start retry; AudioApplication exposes state, negotiated configuration and failure kind; platform factory composes the default backend without opening hardware; no executable desktop host yet |
+| Test infrastructure | 100% | Implementado; latest PR HEAD validation pending | Catch2 + CTest passed on prior Windows commits; current HEAD requires a successful runner allocation and a fresh full run |
 | Audio import / playback | 40% | Em desenvolvimento | Bounded RIFF/WAVE decoder, immutable clip playback processor, transport controls and an opt-in WAV-to-WASAPI playback smoke app; hardware playback and high-quality anti-alias resampling remain to be validated |
 | Waveform / editor / timeline | 0% | Não iniciado | No implementation |
 | Mixer / effects / routing | 0% | Não iniciado | No implementation |
@@ -40,7 +42,7 @@ Progress percentages represent the implementation and validation of the scoped m
 - Developer WASAPI smoke tool build and tests: https://github.com/TZXOmniCore/VM-SOUND/actions/runs/46977099986
 - AudioRuntimeService compile, smoke-tool build and unit tests: https://github.com/TZXOmniCore/VM-SOUND/actions/runs/46978052180
 
-The latest completed run compiled with MSVC x64, linked the developer smoke executable, and passed CTest with zero failed tests. CI uses an injected fake backend for the application audio-service lifecycle and a deliberately nonexistent WASAPI endpoint for the device-failure path. CI does not require or prove playback through physical hardware.
+The last successful run for PR #3 was run `47195661118` on commit `af4860cbf11a68754780742e2db8b1bfdb6452df`; it compiled with MSVC x64 and passed CTest. It does not validate later commits. Runs on `b6de65163d916a9c054e764957986b4a4e90da3d` have failed before runner allocation (`runner_id: 0`, no steps), so their outcome is infrastructure failure rather than a source build result. CI uses an injected fake backend for application audio-service lifecycle and a deliberately nonexistent WASAPI endpoint for the device-failure path. CI does not require or prove playback through physical hardware.
 
 ## Current implementation scope
 
@@ -48,7 +50,8 @@ The latest completed run compiled with MSVC x64, linked the developer smoke exec
 - ProjectStore persists the current schema, but does not yet implement migrations, autosave, crash recovery, backup rotation or full timeline/plugin state.
 - The WASAPI renderer is shared-mode and output-only. It enumerates active render endpoints, selects a default or caller-supplied endpoint, negotiates a supported shared format, primes the initial buffer with silence, and renders callback output through preallocated scratch memory.
 - PCM conversion is allocation-free for Float32 and integer PCM16/24/32. Float32 preserves headroom; integer formats saturate to their representable ranges.
-- The backend worker owns COM interfaces and event handles. Stop signals the worker and joins it before the engine's immutable callback configuration can be changed.
+- The backend worker owns COM interfaces, event handles and preallocated render buffers through a single WorkerResources lifetime. Endpoint activation, format selection, stream initialization, buffer allocation and event rendering are separate operations. Stop signals the worker and joins it before the engine's immutable callback configuration can be changed.
+- Asynchronous WASAPI failures are categorized as DeviceInvalidated, ResourcesInvalidated, ServiceNotRunning or Other. The first HRESULT/message is retained. AudioApplication exposes the category; recovery is an explicit control-thread stop/start sequence, not automatic hot-plug recovery.
 - AudioRuntimeService is the application lifecycle adapter. It owns its injected backend and processor and controls AudioEngine start/stop/restart from the application control thread. The platform factory creates the native backend separately; factory construction does not open the device. The service does not contain media playback logic.
 - A developer-only WASAPI smoke tool enumerates real endpoints and emits a low-level 440 Hz tone for three seconds. Its build and link are validated in CI; audible playback still requires running it on a Windows machine with a physical output device.
 - Capture, duplex clock synchronization, device hot-plug recovery and low-latency IAudioClient3 periods are not implemented.

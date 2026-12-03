@@ -14,8 +14,10 @@ Phase 1 — Foundation and architecture
 - [x] Windows shared-mode WASAPI render backend implemented
 - [x] PCM Float32/PCM16/PCM24/PCM32 conversion and tests
 - [x] AudioRuntimeService integrated with core::Application lifecycle
-- [x] Windows CI compiles backend and developer smoke tool and passes CTest
-- [ ] Physical endpoint smoke test and default application composition
+- [x] Windows CI previously compiled the backend and smoke tools and passed hardware-independent CTest
+- [x] Default backend factory and AudioApplication composition/lifecycle adapter implemented
+- [ ] Re-run Windows CI on the current PR HEAD
+- [ ] Physical endpoint and WAV playback smoke tests
 
 See docs/STATUS.md for evidence-based progress, validation evidence and pending work.
 
@@ -63,7 +65,8 @@ It lists render endpoints, opens the default output and emits a low-level 440 Hz
 
 - src/core: lifecycle, errors/results, and typed control-plane events.
 - src/projects: schema-v1 document, JSON codec, validation and persistence.
-- src/audio: AudioRuntimeService, callback data, backend/processor contracts, PCM conversion and engine lifecycle.
+- src/app: AudioApplication composition, lifecycle and audio diagnostics.
+- src/audio: AudioRuntimeService, callback data, backend/processor contracts, PCM conversion, WAV decoder, clip playback processor and engine lifecycle.
 - src/platform/windows: shared-mode WASAPI render adapter.
 - tools: developer-only Windows audio smoke test.
 - tests: automated tests for implemented foundation behavior.
@@ -83,7 +86,7 @@ Editor, media library, mixer, effects, plugins, AI, voice, spatial audio, master
 
 ## Current limitations
 
-The WASAPI backend is shared-mode output-only and has passed Windows CI compilation and hardware-independent tests. AudioRuntimeService now integrates engine start/stop/restart with core::Application, but there is no default application host or selected platform backend factory yet. Physical playback, device hot-plug recovery, capture and duplex clock synchronization still require validation or implementation. There is no decoder, waveform, timeline editor, mixer, effects, plugin host, AI module, mastering, export renderer, GUI or installer.
+The WASAPI backend is shared-mode output-only. A default backend factory, AudioApplication composition facade, WAV decoder and single-clip playback processor are implemented. The backend publishes typed asynchronous failure categories and supports explicit control-thread stop/start retry; automatic hot-plug recovery and device fallback are not implemented. Windows CI passed on an earlier PR commit, but the current PR HEAD is not yet validated because recent jobs fail before runner allocation. Audible playback on a physical endpoint remains unverified. Capture, duplex clock synchronization, waveform/timeline editor, mixer, effects, plugin host, AI module, mastering, export renderer, GUI and installer are not implemented.
 
 ## License
 

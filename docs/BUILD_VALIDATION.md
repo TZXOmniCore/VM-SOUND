@@ -18,6 +18,7 @@ Run from a Visual Studio Developer PowerShell at the repository root:
     cmake -S . -B build -A x64 -DVMSOUND_BUILD_TESTS=ON
     cmake --build build --config Release --parallel
     cmake --build build --config Release --target vmsound_wasapi_smoke --parallel
+    cmake --build build --config Release --target vmsound_wav_playback_smoke --parallel
     ctest --test-dir build -C Release --output-on-failure
 
 ## Manual hardware smoke test
@@ -54,3 +55,10 @@ The tool reads and validates the WAV file on the main thread, builds an immutabl
 The tests exercise application service lifecycle and rollback, AudioRuntimeService integration and restart, event delivery and exception containment, project document validation/JSON round-trip, file save/replace/load behavior, audio-engine lifecycle using an injected fake backend, planar-to-interleaved PCM16/PCM24/PCM32 conversion, Float32 headroom preservation and non-finite sample sanitization, RIFF/WAVE PCM 8/16/24/32 and IEEE Float32 decoding, extensible valid-bit handling, malformed-chunk rejection, clip playback transport and sample-rate conversion, and WASAPI initialization failure/worker cleanup on Windows.
 
 Passing CI proves Windows compilation and hardware-independent tests. It does not prove playback through a physical endpoint; that requires running the manual smoke executable on a development machine with a real output device.
+
+
+## Current PR validation state
+
+For PR #3, the most recent successful Windows run before the current refactor was run 47195661118 on commit af4860cbf11a68754780742e2db8b1bfdb6452df. It does not validate later commits. Runs for the newer PR HEAD have failed before runner allocation (runner_id 0, no checkout/build/test steps); do not interpret those results as compilation or test failures. A fresh successful run on the exact HEAD is required before merge.
+
+SonarCloud's current PR Quality Gate is B for Maintainability Rating on New Code, while the merge criterion is A. The Quality Gate remains open until the new-code maintainability debt is below the A threshold. Physical endpoint and WAV playback remain manual validations.

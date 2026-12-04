@@ -21,7 +21,7 @@ using core::Result;
 [[nodiscard]] bool is_safe_relative_path(const std::string& value) {
     // Project files are portable: validate both separator styles regardless
     // of the host OS so a path accepted on POSIX cannot become traversal on Windows.
-    if (value.empty() || value.front() == '/' || value.front() == '\\\\') return false;
+    if (value.empty() || value.front() == '/' || value.front() == '\\') return false;
     if (value.find(':') != std::string::npos) return false; // drive roots and NTFS alternate streams
 
     std::size_t component_start = 0U;
@@ -29,7 +29,7 @@ using core::Result;
         if (index < value.size()) {
             const auto character = static_cast<unsigned char>(value[index]);
             if (character == 0U || character < 0x20U) return false;
-            if (value[index] != '/' && value[index] != '\\\\') continue;
+            if (value[index] != '/' && value[index] != '\\') continue;
         }
 
         const auto component = value.substr(component_start, index - component_start);

@@ -621,14 +621,7 @@ struct PosixProjectDestination final {
         return Result<void>::failure(
             temporary_result.error().code, temporary_result.error().message);
     }
-    auto temporary = std::move(temporary_result).value();
-
-    const auto remove_temporary_on_close = [&temporary]() noexcept {
-        FILE_DISPOSITION_INFO disposition{};
-        disposition.DeleteFile = TRUE;
-        (void)SetFileInformationByHandle(
-            temporary.get(), FileDispositionInfo, &disposition, sizeof(disposition));
-    };
+    ScopedTemporaryFileHandle temporary(std::move(temporary_result).value());
 
     std::size_t offset = 0U;
     while (offset < contents.size()) {
@@ -639,14 +632,12 @@ struct PosixProjectDestination final {
         if (WriteFile(
                 temporary.get(), contents.data() + offset, chunk_size, &written, nullptr) == 0) {
             const DWORD error = GetLastError();
-            remove_temporary_on_close();
             (void)temporary.close();
             return Result<void>::failure(
                 ErrorCode::Io, "Unable to write temporary project file. Win32 error: " +
                     std::to_string(error));
         }
         if (written == 0U) {
-            remove_temporary_on_close();
             (void)temporary.close();
             return Result<void>::failure(
                 ErrorCode::Io, "Unable to complete temporary project file write.");
@@ -656,7 +647,6 @@ struct PosixProjectDestination final {
 
     if (FlushFileBuffers(temporary.get()) == 0) {
         const DWORD error = GetLastError();
-        remove_temporary_on_close();
         (void)temporary.close();
         return Result<void>::failure(
             ErrorCode::Io, "Unable to synchronize temporary project file. Win32 error: " +
@@ -679,13 +669,13 @@ struct PosixProjectDestination final {
             rename_information,
             static_cast<DWORD>(rename_buffer.size())) == 0) {
         const DWORD error = GetLastError();
-        remove_temporary_on_close();
         (void)temporary.close();
         return Result<void>::failure(
             ErrorCode::Io, "Unable to atomically replace project file. Win32 error: " +
                 std::to_string(error));
     }
 
+    temporary.keep_file();
     if (temporary.close() == 0) {
         return Result<void>::failure(
             ErrorCode::Io, "Project was replaced but its file handle could not be closed. Win32 error: " +

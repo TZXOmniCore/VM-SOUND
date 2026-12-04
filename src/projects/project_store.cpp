@@ -565,150 +565,105 @@ struct PosixProjectDestination final {
 #endif
 
 #ifdef _WIN32
-[[nodiscard]] std::filesystem::path make_temp_path(
-    const std::filesystem::path& destination,
-    std::uint64_t sequence) {
+[[nodiscard]] Result<void> save_project_windows(
+    const std::filesystem::path& destination, const std::string& contents) {
+    auto parent_result = open_windows_project_parent_directory(destination, true);
+    if (!parent_result) {
+        return Result<void>::failure(parent_result.error().code, parent_result.error().message);
+    }
+    auto parent = std::move(parent_result).value();
+
+    const auto sequence = g_temp_sequence.fetch_add(1U, std::memory_order_relaxed);
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-    auto temporary = destination;
-    temporary += ".tmp." + std::to_string(stamp) + "." + std::to_string(sequence);
-    return temporary;
-}
+    const std::wstring temporary_name =
+        L".vmsound-project-" + std::to_wstring(stamp) + L"." +
+        std::to_wstring(sequence) + L".tmp";
 
-[[nodiscard]] Result<std::filesystem::path> write_temporary_file(
-    const std::filesystem::path& destination,
-    const std::string& contents) {
-    constexpr unsigned int maximum_attempts = 32U;
+    constexpr ULONG kFileCreate = 0x00000002U;
+    constexpr ULONG kNonDirectoryFile = 0x00000040U;
+    constexpr ULONG kSynchronousIoNonAlert = 0x00000020U;
+    auto temporary_result = open_nt_file(
+        parent.directory.get(),
+        temporary_name,
+        GENERIC_WRITE | DELETE | SYNCHRONIZE,
+        FILE_ATTRIBUTE_TEMPORARY,
+        FILE_SHARE_READ,
+        kFileCreate,
+        kNonDirectoryFile | kSynchronousIoNonAlert);
+    if (!temporary_result) {
+        return Result<void>::failure(
+            temporary_result.error().code, temporary_result.error().message);
+    }
+    auto temporary = std::move(temporary_result).value();
 
-    for (unsigned int attempt = 0U; attempt < maximum_attempts; ++attempt) {
-        const auto sequence = g_temp_sequence.fetch_add(1U, std::memory_order_relaxed);
-        const auto temporary = make_temp_path(destination, sequence);
+    const auto remove_temporary_on_close = [&temporary]() noexcept {
+        FILE_DISPOSITION_INFO disposition{};
+        disposition.DeleteFile = TRUE;
+        (void)SetFileInformationByHandle(
+            temporary.get(), FileDispositionInfo, &disposition, sizeof(disposition));
+    };
 
-#ifdef _WIN32
-        const HANDLE file = CreateFileW(
-            temporary.c_str(),
-            GENERIC_WRITE,
-            0,
-            nullptr,
-            CREATE_NEW,
-            FILE_ATTRIBUTE_TEMPORARY,
-            nullptr);
-        if (file == INVALID_HANDLE_VALUE) {
+    std::size_t offset = 0U;
+    while (offset < contents.size()) {
+        const auto chunk_size = static_cast<DWORD>(std::min<std::size_t>(
+            contents.size() - offset,
+            static_cast<std::size_t>(std::numeric_limits<DWORD>::max())));
+        DWORD written = 0U;
+        if (WriteFile(
+                temporary.get(), contents.data() + offset, chunk_size, &written, nullptr) == 0) {
             const DWORD error = GetLastError();
-            if (error == ERROR_FILE_EXISTS || error == ERROR_ALREADY_EXISTS) continue;
-            return Result<std::filesystem::path>::failure(
-                ErrorCode::Io,
-                "Unable to exclusively create temporary project file. Win32 error: " +
+            remove_temporary_on_close();
+            (void)temporary.close();
+            return Result<void>::failure(
+                ErrorCode::Io, "Unable to write temporary project file. Win32 error: " +
                     std::to_string(error));
         }
-
-        bool write_succeeded = true;
-        std::size_t offset = 0U;
-        while (offset < contents.size()) {
-            const auto remaining = contents.size() - offset;
-            const auto chunk_size = static_cast<DWORD>(std::min<std::size_t>(
-                remaining, static_cast<std::size_t>(std::numeric_limits<DWORD>::max())));
-            DWORD written = 0U;
-            if (WriteFile(file, contents.data() + offset, chunk_size, &written, nullptr) == 0) {
-                write_succeeded = false;
-                break;
-            }
-            if (written == 0U) {
-                write_succeeded = false;
-                SetLastError(ERROR_WRITE_FAULT);
-                break;
-            }
-            offset += written;
+        if (written == 0U) {
+            remove_temporary_on_close();
+            (void)temporary.close();
+            return Result<void>::failure(
+                ErrorCode::Io, "Unable to complete temporary project file write.");
         }
-
-        if (write_succeeded && FlushFileBuffers(file) == 0) write_succeeded = false;
-        const DWORD write_error = write_succeeded ? ERROR_SUCCESS : GetLastError();
-        const BOOL closed = CloseHandle(file);
-        const DWORD close_error = closed == 0 ? GetLastError() : ERROR_SUCCESS;
-        if (write_succeeded && closed != 0) {
-            return Result<std::filesystem::path>::success(temporary);
-        }
-
-        std::error_code ignored;
-        std::filesystem::remove(temporary, ignored);
-        return Result<std::filesystem::path>::failure(
-            ErrorCode::Io,
-            "Failed while writing temporary project file. Win32 error: " +
-                std::to_string(write_succeeded ? close_error : write_error));
-#else
-        int flags = O_WRONLY | O_CREAT | O_EXCL;
-#ifdef O_CLOEXEC
-        flags |= O_CLOEXEC;
-#endif
-        const int file = ::open(temporary.c_str(), flags, S_IRUSR | S_IWUSR);
-        if (file < 0) {
-            const int error = errno;
-            if (error == EEXIST) continue;
-            return Result<std::filesystem::path>::failure(
-                ErrorCode::Io,
-                "Unable to exclusively create temporary project file: " +
-                    std::error_code(error, std::generic_category()).message());
-        }
-
-        bool write_succeeded = true;
-        int write_error = 0;
-        std::size_t offset = 0U;
-        while (offset < contents.size()) {
-            const auto remaining = contents.size() - offset;
-            const auto chunk_size = std::min<std::size_t>(
-                remaining, static_cast<std::size_t>(std::numeric_limits<ssize_t>::max()));
-            const auto written = ::write(file, contents.data() + offset, chunk_size);
-            if (written < 0) {
-                if (errno == EINTR) continue;
-                write_succeeded = false;
-                write_error = errno;
-                break;
-            }
-            if (written == 0) {
-                write_succeeded = false;
-                write_error = EIO;
-                break;
-            }
-            offset += static_cast<std::size_t>(written);
-        }
-
-        if (write_succeeded && ::fsync(file) != 0) {
-            write_succeeded = false;
-            write_error = errno;
-        }
-        if (::close(file) != 0 && write_succeeded) {
-            write_succeeded = false;
-            write_error = errno;
-        }
-        if (write_succeeded) {
-            return Result<std::filesystem::path>::success(temporary);
-        }
-
-        std::error_code ignored;
-        std::filesystem::remove(temporary, ignored);
-        return Result<std::filesystem::path>::failure(
-            ErrorCode::Io,
-            "Failed while writing temporary project file: " +
-                std::error_code(write_error, std::generic_category()).message());
-#endif
+        offset += written;
     }
 
-    return Result<std::filesystem::path>::failure(
-        ErrorCode::Io, "Unable to allocate a unique temporary project file.");
-}
-
-[[nodiscard]] Result<void> replace_file(
-    const std::filesystem::path& temporary, const std::filesystem::path& destination) {
-#ifdef _WIN32
-    if (MoveFileExW(temporary.c_str(), destination.c_str(),
-                    MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) == 0) {
-        return Result<void>::failure(ErrorCode::Io,
-            "Unable to atomically replace project file. Win32 error: " + std::to_string(GetLastError()));
+    if (FlushFileBuffers(temporary.get()) == 0) {
+        const DWORD error = GetLastError();
+        remove_temporary_on_close();
+        (void)temporary.close();
+        return Result<void>::failure(
+            ErrorCode::Io, "Unable to synchronize temporary project file. Win32 error: " +
+                std::to_string(error));
     }
-#else
-    std::error_code error;
-    std::filesystem::rename(temporary, destination, error);
-    if (error) return Result<void>::failure(ErrorCode::Io, "Unable to replace project file: " + error.message());
-#endif
+
+    const auto filename_bytes = parent.filename.size() * sizeof(wchar_t);
+    const auto rename_buffer_size = offsetof(FILE_RENAME_INFO, FileName) + filename_bytes;
+    std::vector<std::byte> rename_buffer(rename_buffer_size);
+    auto* rename_information =
+        reinterpret_cast<FILE_RENAME_INFO*>(rename_buffer.data());
+    rename_information->ReplaceIfExists = TRUE;
+    rename_information->RootDirectory = parent.directory.get();
+    rename_information->FileNameLength = static_cast<DWORD>(filename_bytes);
+    std::memcpy(rename_information->FileName, parent.filename.data(), filename_bytes);
+
+    if (SetFileInformationByHandle(
+            temporary.get(),
+            FileRenameInfo,
+            rename_information,
+            static_cast<DWORD>(rename_buffer.size())) == 0) {
+        const DWORD error = GetLastError();
+        remove_temporary_on_close();
+        (void)temporary.close();
+        return Result<void>::failure(
+            ErrorCode::Io, "Unable to atomically replace project file. Win32 error: " +
+                std::to_string(error));
+    }
+
+    if (temporary.close() == 0) {
+        return Result<void>::failure(
+            ErrorCode::Io, "Project was replaced but its file handle could not be closed. Win32 error: " +
+                std::to_string(GetLastError()));
+    }
     return Result<void>::success();
 }
 #endif

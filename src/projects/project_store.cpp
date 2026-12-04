@@ -5,6 +5,8 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <fstream>
+#include <limits>
 #include <string>
 #include <system_error>
 
@@ -70,9 +72,13 @@ std::atomic<std::uint64_t> g_temp_sequence{0};
             const auto chunk_size = static_cast<DWORD>(std::min<std::size_t>(
                 remaining, static_cast<std::size_t>(std::numeric_limits<DWORD>::max())));
             DWORD written = 0U;
-            if (WriteFile(file, contents.data() + offset, chunk_size, &written, nullptr) == 0 ||
-                written == 0U) {
+            if (WriteFile(file, contents.data() + offset, chunk_size, &written, nullptr) == 0) {
                 write_succeeded = false;
+                break;
+            }
+            if (written == 0U) {
+                write_succeeded = false;
+                SetLastError(ERROR_WRITE_FAULT);
                 break;
             }
             offset += written;
@@ -81,6 +87,7 @@ std::atomic<std::uint64_t> g_temp_sequence{0};
         if (write_succeeded && FlushFileBuffers(file) == 0) write_succeeded = false;
         const DWORD write_error = write_succeeded ? ERROR_SUCCESS : GetLastError();
         const BOOL closed = CloseHandle(file);
+        const DWORD close_error = closed == 0 ? GetLastError() : ERROR_SUCCESS;
         if (write_succeeded && closed != 0) {
             return Result<std::filesystem::path>::success(temporary);
         }
@@ -90,7 +97,7 @@ std::atomic<std::uint64_t> g_temp_sequence{0};
         return Result<std::filesystem::path>::failure(
             ErrorCode::Io,
             "Failed while writing temporary project file. Win32 error: " +
-                std::to_string(write_succeeded ? GetLastError() : write_error));
+                std::to_string(write_succeeded ? close_error : write_error));
 #else
         int flags = O_WRONLY | O_CREAT | O_EXCL;
 #ifdef O_CLOEXEC

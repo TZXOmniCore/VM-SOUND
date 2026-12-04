@@ -137,7 +137,7 @@ TEST_CASE("Project codec rejects unsupported versions and unsafe paths") {
 
 TEST_CASE("Project codec rejects platform-independent unsafe media paths") {
     using namespace vmsound::projects;
-    const std::array<std::string, 19U> unsafe_paths{
+    const std::array<std::string, 21U> unsafe_paths{
         R"(..\outside.wav)",
         R"(C:\outside.wav)",
         R"(\\server\share\audio.wav)",
@@ -153,6 +153,8 @@ TEST_CASE("Project codec rejects platform-independent unsafe media paths") {
         R"(Media/LPT9.wav)",
         R"(Media/conin$)",
         R"(Media/conout$)",
+        "Media/COM\\xC2\\xB9.wav",
+        "Media/LPT\\xC2\\xB3.wav",
         R"(Media/trailing.)",
         R"(Media/trailing )",
         R"(Media/invalid?.wav)",
@@ -250,9 +252,13 @@ TEST_CASE("ProjectStore refuses a symbolic link in the destination parent chain"
 TEST_CASE("ProjectStore rejects reserved Windows project filenames") {
     using namespace vmsound::projects;
     const ScopedTestDirectory directory;
-    const auto reserved = directory.path() / L"CON.vmsproj";
-    const auto saved = ProjectStore::save(reserved, make_project());
-    REQUIRE_FALSE(saved);
+    const std::array<std::filesystem::path, 3U> reserved_names{
+        L"CON.vmsproj", L"NUL.wav.vmsproj", L"COM\\u00B9.vmsproj"
+    };
+    for (const auto& filename : reserved_names) {
+        const auto saved = ProjectStore::save(directory.path() / filename, make_project());
+        REQUIRE_FALSE(saved);
+    }
 }
 #endif
 

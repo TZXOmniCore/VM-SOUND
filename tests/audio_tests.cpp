@@ -30,6 +30,7 @@
 #include <Windows.h>
 #else
 #include <stdlib.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -565,6 +566,21 @@ TEST_CASE("WAV decoder enforces file and decoded-memory limits") {
     REQUIRE_FALSE(output_result);
     REQUIRE(output_result.error().code == vmsound::core::ErrorCode::Validation);
 }
+
+#ifndef _WIN32
+TEST_CASE("WAV file loader rejects FIFOs without blocking") {
+    using namespace vmsound::audio;
+
+    ScopedTemporaryFile temporary;
+    temporary.path = create_secure_temporary_file();
+    REQUIRE(std::filesystem::remove(temporary.path));
+    REQUIRE(::mkfifo(temporary.path.c_str(), S_IRUSR | S_IWUSR) == 0);
+
+    const auto decoded = decode_wav_file(temporary.path);
+    REQUIRE_FALSE(decoded);
+    REQUIRE(decoded.error().code == vmsound::core::ErrorCode::Validation);
+}
+#endif
 
 TEST_CASE("WAV file loader reads a file outside the audio callback path") {
     using namespace vmsound::audio;

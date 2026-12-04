@@ -327,15 +327,15 @@ TEST_CASE("Project codec accepts track and asset collections at their exact limi
     while (document.tracks.size() < ProjectCodec::kMaximumTracks) {
         const auto index = document.tracks.size();
         document.tracks.push_back({
-            "track-" + std::to_string(index), "Track", 0.0F, 0.0F, false, false});
+            "track-limit-" + std::to_string(index), "Track", 0.0F, 0.0F, false, false});
     }
 
     document.assets.reserve(ProjectCodec::kMaximumAssets);
     while (document.assets.size() < ProjectCodec::kMaximumAssets) {
         const auto index = document.assets.size();
         document.assets.push_back({
-            "asset-" + std::to_string(index),
-            "Media/audio/asset-" + std::to_string(index) + ".wav",
+            "asset-limit-" + std::to_string(index),
+            "Media/audio/asset-limit-" + std::to_string(index) + ".wav",
             48000U, 2U, 1.0});
     }
 

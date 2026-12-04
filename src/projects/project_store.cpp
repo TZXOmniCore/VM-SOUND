@@ -59,6 +59,308 @@ public:
 private:
     HANDLE handle_;
 };
+
+#ifndef OBJ_DONT_REPARSE
+#define OBJ_DONT_REPARSE 0x00001000L
+#endif
+
+struct WindowsProjectDestination final {
+    ScopedFileHandle directory;
+    std::wstring filename;
+
+    WindowsProjectDestination(ScopedFileHandle&& directory_handle, std::wstring name)
+        : directory(std::move(directory_handle)), filename(std::move(name)) {}
+};
+
+using NtCreateFileRoutine = NTSTATUS (NTAPI*)(
+    PHANDLE,
+    ACCESS_MASK,
+    POBJECT_ATTRIBUTES,
+    PIO_STATUS_BLOCK,
+    PLARGE_INTEGER,
+    ULONG,
+    ULONG,
+    ULONG,
+    ULONG,
+    PVOID,
+    ULONG);
+
+[[nodiscard]] NtCreateFileRoutine get_nt_create_file() noexcept {
+    static const auto routine = []() noexcept -> NtCreateFileRoutine {
+        const HMODULE module = GetModuleHandleW(L"ntdll.dll");
+        if (module == nullptr) return nullptr;
+        return reinterpret_cast<NtCreateFileRoutine>(
+            GetProcAddress(module, "NtCreateFile"));
+    }();
+    return routine;
+}
+
+[[nodiscard]] std::string nt_status_text(NTSTATUS status) {
+    return "NTSTATUS " + std::to_string(static_cast<unsigned long>(status));
+}
+
+[[nodiscard]] Result<ScopedFileHandle> open_nt_file(
+    HANDLE root_directory,
+    const std::wstring& name,
+    ACCESS_MASK desired_access,
+    ULONG file_attributes,
+    ULONG share_access,
+    ULONG disposition,
+    ULONG create_options) {
+    if (name.empty() ||
+        name.size() > (static_cast<std::size_t>(std::numeric_limits<USHORT>::max()) /
+                       sizeof(wchar_t)) - 1U) {
+        return Result<ScopedFileHandle>::failure(
+            ErrorCode::InvalidArgument, "Windows project path component is empty or too long.");
+    }
+
+    const auto routine = get_nt_create_file();
+    if (routine == nullptr) {
+        return Result<ScopedFileHandle>::failure(
+            ErrorCode::Internal, "NtCreateFile is unavailable in the Windows native API.");
+    }
+
+    UNICODE_STRING object_name{};
+    object_name.Buffer = const_cast<PWSTR>(name.c_str());
+    object_name.Length = static_cast<USHORT>(name.size() * sizeof(wchar_t));
+    object_name.MaximumLength = static_cast<USHORT>(
+        object_name.Length + sizeof(wchar_t));
+
+    OBJECT_ATTRIBUTES attributes{};
+    attributes.Length = sizeof(attributes);
+    attributes.RootDirectory = root_directory;
+    attributes.ObjectName = &object_name;
+    attributes.Attributes = OBJ_CASE_INSENSITIVE | OBJ_DONT_REPARSE;
+
+    IO_STATUS_BLOCK io_status{};
+    HANDLE raw_handle = INVALID_HANDLE_VALUE;
+    const NTSTATUS status = routine(
+        &raw_handle,
+        desired_access,
+        &attributes,
+        &io_status,
+        nullptr,
+        file_attributes,
+        share_access,
+        disposition,
+        create_options,
+        nullptr,
+        0U);
+    if (status < 0) {
+        return Result<ScopedFileHandle>::failure(
+            ErrorCode::Io, "Unable to open project path component: " + nt_status_text(status));
+    }
+    if (raw_handle == nullptr || raw_handle == INVALID_HANDLE_VALUE) {
+        return Result<ScopedFileHandle>::failure(
+            ErrorCode::Io, "Windows native file open returned an invalid handle.");
+    }
+    return Result<ScopedFileHandle>::success(ScopedFileHandle(raw_handle));
+}
+
+[[nodiscard]] bool is_safe_windows_project_filename(const std::wstring& filename) {
+    if (filename.empty() || filename == L"." || filename == L".." ||
+        filename.back() == L'.' || filename.back() == L' ') {
+        return false;
+    }
+
+    for (const wchar_t character : filename) {
+        if (character < 0x20 || character == L'<' || character == L'>' ||
+            character == L':' || character == L'"' || character == L'/' ||
+            character == L'\\' || character == L'|' || character == L'?' ||
+            character == L'*') {
+            return false;
+        }
+    }
+
+    const auto extension = filename.find(L'.');
+    auto stem = filename.substr(0U, extension);
+    while (!stem.empty() && (stem.back() == L'.' || stem.back() == L' ')) {
+        stem.pop_back();
+    }
+    std::wstring uppercase;
+    uppercase.reserve(stem.size());
+    for (const wchar_t character : stem) {
+        if (character >= L'a' && character <= L'z') {
+            uppercase.push_back(static_cast<wchar_t>(character - (L'a' - L'A')));
+        } else {
+            uppercase.push_back(character);
+        }
+    }
+
+    if (uppercase == L"CON" || uppercase == L"PRN" || uppercase == L"AUX" ||
+        uppercase == L"NUL" || uppercase == L"CONIN$" || uppercase == L"CONOUT$") {
+        return false;
+    }
+    if (uppercase.size() == 4U &&
+        (uppercase.compare(0U, 3U, L"COM") == 0 ||
+         uppercase.compare(0U, 3U, L"LPT") == 0) &&
+        uppercase[3] >= L'1' && uppercase[3] <= L'9') {
+        return false;
+    }
+    return true;
+}
+
+[[nodiscard]] Result<std::wstring> get_native_windows_root(
+    const std::filesystem::path& root_path) {
+    auto root = root_path.native();
+    if (root.empty()) {
+        return Result<std::wstring>::failure(
+            ErrorCode::InvalidArgument, "Windows project path has no filesystem root.");
+    }
+
+    std::wstring native_root;
+    if (root.rfind(L"\\\\?\\UNC\\", 0U) == 0U) {
+        native_root = L"\\??\\UNC\\" + root.substr(8U);
+    } else if (root.rfind(L"\\\\?\\", 0U) == 0U) {
+        native_root = L"\\??\\" + root.substr(4U);
+    } else if (root.rfind(L"\\\\", 0U) == 0U) {
+        native_root = L"\\??\\UNC\\" + root.substr(2U);
+    } else if (root.size() >= 3U && root[1] == L':' &&
+               (root[2] == L'\\' || root[2] == L'/')) {
+        native_root = L"\\??\\" + root;
+    } else {
+        return Result<std::wstring>::failure(
+            ErrorCode::InvalidArgument, "Unsupported Windows project path namespace.");
+    }
+
+    if (native_root.back() != L'\\') native_root.push_back(L'\\');
+    return Result<std::wstring>::success(std::move(native_root));
+}
+
+[[nodiscard]] Result<WindowsProjectDestination> open_windows_project_parent_directory(
+    const std::filesystem::path& destination,
+    bool create_missing_directories) {
+    const DWORD required = GetFullPathNameW(destination.c_str(), 0U, nullptr, nullptr);
+    if (required == 0U) {
+        return Result<WindowsProjectDestination>::failure(
+            ErrorCode::Io, "Unable to resolve Windows project destination. Win32 error: " +
+                std::to_string(GetLastError()));
+    }
+
+    std::vector<wchar_t> full_path_buffer(static_cast<std::size_t>(required) + 1U);
+    const DWORD path_length = GetFullPathNameW(
+        destination.c_str(),
+        static_cast<DWORD>(full_path_buffer.size()),
+        full_path_buffer.data(),
+        nullptr);
+    if (path_length == 0U || path_length >= full_path_buffer.size()) {
+        return Result<WindowsProjectDestination>::failure(
+            ErrorCode::Io, "Unable to normalize Windows project destination. Win32 error: " +
+                std::to_string(GetLastError()));
+    }
+
+    const std::filesystem::path absolute_path(
+        std::wstring(full_path_buffer.data(), path_length));
+    const auto filename = absolute_path.filename().native();
+    if (!is_safe_windows_project_filename(filename)) {
+        return Result<WindowsProjectDestination>::failure(
+            ErrorCode::InvalidArgument, "Windows project filename is not a safe ordinary file name.");
+    }
+
+    auto native_root_result = get_native_windows_root(absolute_path.root_path());
+    if (!native_root_result) {
+        return Result<WindowsProjectDestination>::failure(
+            native_root_result.error().code, native_root_result.error().message);
+    }
+
+    constexpr ACCESS_MASK kDirectoryReadAccess =
+        0x0001U /* FILE_LIST_DIRECTORY */ |
+        0x0020U /* FILE_TRAVERSE */ |
+        0x0080U /* FILE_READ_ATTRIBUTES */ |
+        SYNCHRONIZE;
+    constexpr ACCESS_MASK kDirectoryCreateAccess =
+        0x0002U /* FILE_ADD_FILE */ |
+        0x0004U /* FILE_ADD_SUBDIRECTORY */;
+    constexpr ULONG kFileOpen = 0x00000001U;
+    constexpr ULONG kFileOpenIf = 0x00000003U;
+    constexpr ULONG kDirectoryFile = 0x00000001U;
+    constexpr ULONG kSynchronousIoNonAlert = 0x00000020U;
+    constexpr ULONG kOpenReparsePoint = 0x00200000U;
+
+    const ACCESS_MASK directory_access = kDirectoryReadAccess |
+        (create_missing_directories ? kDirectoryCreateAccess : 0U);
+    auto root_result = open_nt_file(
+        nullptr,
+        native_root_result.value(),
+        directory_access,
+        FILE_ATTRIBUTE_DIRECTORY,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        kFileOpen,
+        kDirectoryFile | kSynchronousIoNonAlert | kOpenReparsePoint);
+    if (!root_result) {
+        return Result<WindowsProjectDestination>::failure(
+            root_result.error().code, root_result.error().message);
+    }
+    auto current = std::move(root_result).value();
+
+    FILE_ATTRIBUTE_TAG_INFO root_attributes{};
+    FILE_STANDARD_INFO root_information{};
+    if (GetFileInformationByHandleEx(
+            current.get(), FileAttributeTagInfo, &root_attributes, sizeof(root_attributes)) == 0 ||
+        GetFileInformationByHandleEx(
+            current.get(), FileStandardInfo, &root_information, sizeof(root_information)) == 0) {
+        const DWORD error = GetLastError();
+        return Result<WindowsProjectDestination>::failure(
+            ErrorCode::Io, "Unable to inspect Windows project root. Win32 error: " +
+                std::to_string(error));
+    }
+    if ((root_attributes.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0U ||
+        root_information.Directory == FALSE) {
+        return Result<WindowsProjectDestination>::failure(
+            ErrorCode::Validation, "Windows project root must be a real directory, not a reparse point.");
+    }
+
+    for (const auto& component_path : absolute_path.parent_path().relative_path()) {
+        const auto component = component_path.native();
+        if (component.empty() || component == L".") continue;
+        if (component == L"..") {
+            return Result<WindowsProjectDestination>::failure(
+                ErrorCode::InvalidArgument, "Windows project destination must not contain parent traversal.");
+        }
+
+        auto next_result = open_nt_file(
+            current.get(),
+            component,
+            directory_access,
+            FILE_ATTRIBUTE_DIRECTORY,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            create_missing_directories ? kFileOpenIf : kFileOpen,
+            kDirectoryFile | kSynchronousIoNonAlert);
+        if (!next_result) {
+            return Result<WindowsProjectDestination>::failure(
+                next_result.error().code, next_result.error().message);
+        }
+        auto next = std::move(next_result).value();
+
+        FILE_ATTRIBUTE_TAG_INFO attributes{};
+        FILE_STANDARD_INFO information{};
+        if (GetFileInformationByHandleEx(
+                next.get(), FileAttributeTagInfo, &attributes, sizeof(attributes)) == 0 ||
+            GetFileInformationByHandleEx(
+                next.get(), FileStandardInfo, &information, sizeof(information)) == 0) {
+            const DWORD error = GetLastError();
+            return Result<WindowsProjectDestination>::failure(
+                ErrorCode::Io, "Unable to inspect Windows project directory. Win32 error: " +
+                    std::to_string(error));
+        }
+        if ((attributes.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0U ||
+            information.Directory == FALSE) {
+            return Result<WindowsProjectDestination>::failure(
+                ErrorCode::Validation,
+                "Windows project path contains a non-directory or reparse-point component.");
+        }
+
+        if (current.close() == 0) {
+            return Result<WindowsProjectDestination>::failure(
+                ErrorCode::Io, "Unable to close previous Windows project directory handle. Win32 error: " +
+                    std::to_string(GetLastError()));
+        }
+        current = std::move(next);
+    }
+
+    return Result<WindowsProjectDestination>::success(
+        WindowsProjectDestination(std::move(current), filename));
+}
 #else
 class ScopedFileDescriptor final {
 public:

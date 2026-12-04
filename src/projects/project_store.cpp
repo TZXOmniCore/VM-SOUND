@@ -134,6 +134,9 @@ using NtCreateFileRoutine = NTSTATUS (NTAPI*)(
     attributes.Length = sizeof(attributes);
     attributes.RootDirectory = root_directory;
     attributes.ObjectName = &object_name;
+    // All descendants are opened one component at a time relative to a
+    // previously verified directory handle. Keep OBJ_DONT_REPARSE here:
+    // checking the path by name and reopening it would reintroduce TOCTOU.
     attributes.Attributes = OBJ_CASE_INSENSITIVE | OBJ_DONT_REPARSE;
 
     IO_STATUS_BLOCK io_status{};
@@ -768,6 +771,8 @@ struct PosixProjectDestination final {
     auto* rename_information =
         reinterpret_cast<FILE_RENAME_INFO*>(rename_buffer.data());
     rename_information->ReplaceIfExists = TRUE;
+    // Resolve the destination leaf against the same validated directory
+    // handle used to create the temporary file.
     rename_information->RootDirectory = parent.directory.get();
     rename_information->FileNameLength = static_cast<DWORD>(filename_bytes);
     std::memcpy(rename_information->FileName, parent.filename.data(), filename_bytes);
@@ -835,6 +840,8 @@ Result<ProjectDocument> ProjectStore::load(const std::filesystem::path& source) 
         parent.filename,
         GENERIC_READ | SYNCHRONIZE,
         FILE_ATTRIBUTE_NORMAL,
+        // Permit an atomic rename over this directory entry while an existing
+        // reader continues consuming the old file object through its handle.
         FILE_SHARE_READ | FILE_SHARE_DELETE,
         kFileOpen,
         kNonDirectoryFile | kSynchronousIoNonAlert | kOpenReparsePoint);

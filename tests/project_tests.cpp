@@ -214,6 +214,8 @@ TEST_CASE("ProjectStore refuses a symbolic link in the destination parent chain"
     const auto real_directory = directory.path() / "Real";
     const auto linked_directory = directory.path() / "Linked";
     REQUIRE(std::filesystem::create_directory(real_directory));
+    const auto existing_project = real_directory / "Existing.vmsproj";
+    REQUIRE(ProjectStore::save(existing_project, make_project()));
 
     std::error_code link_error;
     std::filesystem::create_directory_symlink(real_directory, linked_directory, link_error);
@@ -223,6 +225,10 @@ TEST_CASE("ProjectStore refuses a symbolic link in the destination parent chain"
     const auto saved = ProjectStore::save(destination, make_project());
     REQUIRE_FALSE(saved);
     REQUIRE_FALSE(std::filesystem::exists(real_directory / destination.filename()));
+
+    const auto loaded_through_link = ProjectStore::load(linked_directory / existing_project.filename());
+    REQUIRE_FALSE(loaded_through_link);
+    REQUIRE(loaded_through_link.error().code == vmsound::core::ErrorCode::Io);
 }
 #endif
 

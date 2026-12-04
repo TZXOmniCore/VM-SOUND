@@ -33,6 +33,11 @@ using core::Result;
 
 std::atomic<std::uint64_t> g_temp_sequence{0};
 
+[[nodiscard]] bool contains_embedded_nul(const std::filesystem::path& path) {
+    const auto native = path.native();
+    return native.find(std::filesystem::path::value_type{}) != native.npos;
+}
+
 #ifdef _WIN32
 class ScopedFileHandle final {
 public:
@@ -706,8 +711,11 @@ struct PosixProjectDestination final {
 } // namespace
 
 Result<void> ProjectStore::save(const std::filesystem::path& destination, const ProjectDocument& document) {
-    if (destination.empty() || destination.filename().empty())
-        return Result<void>::failure(ErrorCode::InvalidArgument, "A project destination file is required.");
+    if (destination.empty() || destination.filename().empty() ||
+        contains_embedded_nul(destination)) {
+        return Result<void>::failure(
+            ErrorCode::InvalidArgument, "A valid project destination file is required.");
+    }
 
     const auto encoded = ProjectCodec::encode(document);
     if (!encoded) return Result<void>::failure(encoded.error().code, encoded.error().message);
@@ -719,8 +727,10 @@ Result<void> ProjectStore::save(const std::filesystem::path& destination, const 
 }
 
 Result<ProjectDocument> ProjectStore::load(const std::filesystem::path& source) {
-    if (source.empty())
-        return Result<ProjectDocument>::failure(ErrorCode::InvalidArgument, "A project source file is required.");
+    if (source.empty() || contains_embedded_nul(source)) {
+        return Result<ProjectDocument>::failure(
+            ErrorCode::InvalidArgument, "A valid project source file is required.");
+    }
 
     std::string contents;
 #ifdef _WIN32

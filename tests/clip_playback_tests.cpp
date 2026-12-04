@@ -314,8 +314,9 @@ TEST_CASE("Clip playback low-pass filtering suppresses aliasing during downsampl
 
         auto processor = make_playback_processor(
             make_audio_clip(source_rate, 1U, std::move(samples)), output_rate);
-        REQUIRE(processor != nullptr);
-        REQUIRE(processor->play());
+        if (processor == nullptr || !processor->play()) {
+            return std::numeric_limits<double>::quiet_NaN();
+        }
 
         std::vector<float> output(output_frames, 0.0F);
         float* channels[] = {output.data()};
@@ -340,12 +341,14 @@ TEST_CASE("Clip playback low-pass filtering suppresses aliasing during downsampl
 
     // 1 kHz is in-band at the 16 kHz output rate and should retain its level.
     const double passband_rms = render_tone(1000.0);
+    REQUIRE(std::isfinite(passband_rms));
     REQUIRE(passband_rms > 0.69);
     REQUIRE(passband_rms < 0.72);
 
     // 12 kHz is above the 8 kHz output Nyquist limit and must be rejected
     // before decimation instead of folding into the audible output band.
     const double rejected_rms = render_tone(12000.0);
+    REQUIRE(std::isfinite(rejected_rms));
     REQUIRE(rejected_rms < 0.001);
 }
 

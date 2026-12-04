@@ -307,32 +307,63 @@ float AudioClipPlaybackProcessor::filtered_source_sample(
     std::size_t phase_index,
     std::uint32_t source_channel) const noexcept {
     const auto source_channels = static_cast<std::size_t>(clip_->channel_count);
-    const auto coefficient_offset = phase_index * resampler_tap_count_;
-    const auto* coefficients = resampler_coefficients_.data() + coefficient_offset;
+    const auto* coefficients =
+        resampler_coefficients_.data() + (phase_index * resampler_tap_count_);
     const auto final_frame = clip_->frame_count - 1U;
+
+    // Split the convolution into replicated-left-edge, contiguous interior,
+    // and replicated-right-edge spans. The previous per-tap clamping branch
+    // was needlessly repeated across the whole FIR kernel on every output frame.
+    const auto left_padding_end = first_frame < resampler_left_taps_
+        ? resampler_left_taps_ - first_frame + 1U
+        : 0U;
+    const auto remaining_frames = final_frame - first_frame;
+    const auto right_padding_begin = std::min(
+        resampler_tap_count_,
+        resampler_left_taps_ + remaining_frames + 1U);
+
     double sum = 0.0;
-
-    for (std::size_t tap = 0U; tap < resampler_tap_count_; ++tap) {
-        std::size_t sample_frame = 0U;
-        if (tap < resampler_left_taps_) {
-            const auto frames_before = resampler_left_taps_ - tap;
-            sample_frame = first_frame > frames_before
-                ? first_frame - frames_before
-                : 0U;
-        } else {
-            const auto frames_after = tap - resampler_left_taps_;
-            const auto remaining_frames = final_frame - first_frame;
-            sample_frame = frames_after > remaining_frames
-                ? final_frame
-                : first_frame + frames_after;
+    if (left_padding_end > 0U) {
+        double coefficient_sum = 0.0;
+        for (std::size_t tap = 0U; tap < left_padding_end; ++tap) {
+            coefficient_sum += static_cast<double>(coefficients[tap]);
         }
-
-        const auto sample_offset = sample_frame * source_channels + source_channel;
-        const float source_sample = clip_->interleaved_samples[sample_offset];
-        const double finite_sample = std::isfinite(source_sample)
-            ? static_cast<double>(source_sample)
+        const float first_sample = clip_->interleaved_samples[source_channel];
+        const double finite_sample = std::isfinite(first_sample)
+            ? static_cast<double>(first_sample)
             : 0.0;
-        sum += finite_sample * static_cast<double>(coefficients[tap]);
+        sum += finite_sample * coefficient_sum;
+    }
+
+    // All frames in this span are valid and contiguous; one pointer increment
+    // replaces the sample-index and boundary-selection arithmetic per tap.
+    const auto first_interior_frame =
+        first_frame + left_padding_end - resampler_left_taps_;
+    const auto first_sample_offset =
+        first_interior_frame * source_channels + source_channel;
+    const float* source_sample = clip_->interleaved_samples.data() + first_sample_offset;
+    for (std::size_t tap = left_padding_end; tap < right_padding_begin; ++tap) {
+        const double sample = std::isfinite(*source_sample)
+            ? static_cast<double>(*source_sample)
+            : 0.0;
+        sum += sample * static_cast<double>(coefficients[tap]);
+        source_sample += source_channels;
+    }
+
+    if (right_padding_begin < resampler_tap_count_) {
+        double coefficient_sum = 0.0;
+        for (std::size_t tap = right_padding_begin;
+             tap < resampler_tap_count_;
+             ++tap) {
+            coefficient_sum += static_cast<double>(coefficients[tap]);
+        }
+        const auto final_sample_offset =
+            final_frame * source_channels + source_channel;
+        const float final_sample = clip_->interleaved_samples[final_sample_offset];
+        const double finite_sample = std::isfinite(final_sample)
+            ? static_cast<double>(final_sample)
+            : 0.0;
+        sum += finite_sample * coefficient_sum;
     }
 
     if (!std::isfinite(sum)) return 0.0F;
@@ -346,32 +377,6 @@ float AudioClipPlaybackProcessor::filtered_source_sample(
     return static_cast<float>(bounded_sum);
 }
 
-float AudioClipPlaybackProcessor::filtered_sample(
-    std::size_t first_frame,
-    std::size_t phase_index,
-    std::uint32_t output_channel,
-    std::uint32_t output_channel_count) const noexcept {
-    const auto source_channels = clip_->channel_count;
-    if (output_channel_count == 1U && source_channels > 1U) {
-        double sum = 0.0;
-        for (std::uint32_t channel = 0U; channel < source_channels; ++channel) {
-            sum += static_cast<double>(
-                filtered_source_sample(first_frame, phase_index, channel));
-        }
-        const float downmixed = static_cast<float>(
-            sum / static_cast<double>(source_channels));
-        return std::isfinite(downmixed) ? downmixed : 0.0F;
-    }
-
-    if (source_channels == 1U) {
-        return filtered_source_sample(first_frame, phase_index, 0U);
-    }
-    if (output_channel < source_channels) {
-        return filtered_source_sample(first_frame, phase_index, output_channel);
-    }
-    return 0.0F;
-}
-
 void AudioClipPlaybackProcessor::render_frame(
     const AudioProcessContext& context,
     std::uint32_t output_frame) noexcept {
@@ -382,16 +387,36 @@ void AudioClipPlaybackProcessor::render_frame(
             fraction * static_cast<double>(resampler_phase_count)),
         resampler_phase_count - 1U);
 
+    // A mono source is duplicated to every output. Calculate its FIR result
+    // once per frame instead of repeating the full convolution for each output.
+    std::array<float, 2U> source_samples{};
+    for (std::uint32_t source_channel = 0U;
+         source_channel < clip_->channel_count;
+         ++source_channel) {
+        source_samples[source_channel] = filtered_source_sample(
+            first_frame, phase_index, source_channel);
+    }
+
     for (std::uint32_t output_channel = 0U;
          output_channel < context.output_channel_count;
          ++output_channel) {
         auto* output = context.output_channels[output_channel];
         if (output == nullptr) continue;
-        output[output_frame] = filtered_sample(
-            first_frame,
-            phase_index,
-            output_channel,
-            context.output_channel_count);
+
+        if (context.output_channel_count == 1U && clip_->channel_count == 2U) {
+            const double average =
+                (static_cast<double>(source_samples[0]) +
+                 static_cast<double>(source_samples[1])) * 0.5;
+            output[output_frame] = std::isfinite(average)
+                ? static_cast<float>(average)
+                : 0.0F;
+        } else if (clip_->channel_count == 1U) {
+            output[output_frame] = source_samples[0];
+        } else if (output_channel < clip_->channel_count) {
+            output[output_frame] = source_samples[output_channel];
+        } else {
+            output[output_frame] = 0.0F;
+        }
     }
 }
 

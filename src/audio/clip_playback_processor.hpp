@@ -71,11 +71,6 @@ private:
         std::size_t first_frame,
         std::size_t phase_index,
         std::uint32_t source_channel) const noexcept;
-    [[nodiscard]] float filtered_sample(
-        std::size_t first_frame,
-        std::size_t phase_index,
-        std::uint32_t output_channel,
-        std::uint32_t output_channel_count) const noexcept;
 
     std::shared_ptr<const DecodedAudioClip> clip_;
     std::vector<float> resampler_coefficients_;

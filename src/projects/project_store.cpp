@@ -705,21 +705,31 @@ Result<ProjectDocument> ProjectStore::load(const std::filesystem::path& source) 
 
     std::string contents;
 #ifdef _WIN32
-    const HANDLE raw_file = CreateFileW(
-        source.c_str(),
-        GENERIC_READ,
-        FILE_SHARE_READ,
-        nullptr,
-        OPEN_EXISTING,
-        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN,
-        nullptr);
-    if (raw_file == INVALID_HANDLE_VALUE) {
+    auto parent_result = open_windows_project_parent_directory(source, false);
+    if (!parent_result) {
         return Result<ProjectDocument>::failure(
-            ErrorCode::Io, "Unable to open project file. Win32 error: " +
-                std::to_string(GetLastError()));
+            parent_result.error().code, parent_result.error().message);
     }
+    auto parent = std::move(parent_result).value();
 
-    ScopedFileHandle file(raw_file);
+    constexpr ULONG kFileOpen = 0x00000001U;
+    constexpr ULONG kNonDirectoryFile = 0x00000040U;
+    constexpr ULONG kSynchronousIoNonAlert = 0x00000020U;
+    constexpr ULONG kOpenReparsePoint = 0x00200000U;
+    auto file_result = open_nt_file(
+        parent.directory.get(),
+        parent.filename,
+        GENERIC_READ | SYNCHRONIZE,
+        FILE_ATTRIBUTE_NORMAL,
+        FILE_SHARE_READ,
+        kFileOpen,
+        kNonDirectoryFile | kSynchronousIoNonAlert | kOpenReparsePoint);
+    if (!file_result) {
+        return Result<ProjectDocument>::failure(
+            file_result.error().code, file_result.error().message);
+    }
+    auto file = std::move(file_result).value();
+
     FILE_ATTRIBUTE_TAG_INFO attributes{};
     FILE_STANDARD_INFO information{};
     DWORD metadata_error = ERROR_SUCCESS;
@@ -752,7 +762,8 @@ Result<ProjectDocument> ProjectStore::load(const std::filesystem::path& source) 
     DWORD read_error = ERROR_SUCCESS;
     while (offset < expected_size) {
         const auto chunk_size = static_cast<DWORD>(std::min<std::size_t>(
-            expected_size - offset, static_cast<std::size_t>(std::numeric_limits<DWORD>::max())));
+            expected_size - offset,
+            static_cast<std::size_t>(std::numeric_limits<DWORD>::max())));
         DWORD bytes_read = 0U;
         if (ReadFile(file.get(), contents.data() + offset, chunk_size, &bytes_read, nullptr) == 0) {
             read_succeeded = false;

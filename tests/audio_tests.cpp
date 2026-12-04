@@ -13,6 +13,7 @@
 
 #include <array>
 #include <bit>
+#include <cerrno>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -31,6 +32,7 @@
 #else
 #include <stdlib.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #endif
 
@@ -576,9 +578,28 @@ TEST_CASE("WAV file loader rejects FIFOs without blocking") {
     REQUIRE(std::filesystem::remove(temporary.path));
     REQUIRE(::mkfifo(temporary.path.c_str(), S_IRUSR | S_IWUSR) == 0);
 
-    const auto decoded = decode_wav_file(temporary.path);
-    REQUIRE_FALSE(decoded);
-    REQUIRE(decoded.error().code == vmsound::core::ErrorCode::Validation);
+    // Run the potentially blocking operation in a child process. If a future
+    // regression removes O_NONBLOCK, SIGALRM bounds the failure instead of
+    // hanging the complete CTest process indefinitely.
+    const pid_t child = ::fork();
+    REQUIRE(child >= 0);
+    if (child == 0) {
+        (void)::alarm(3U);
+        const auto decoded = decode_wav_file(temporary.path);
+        const bool rejected_fifo = !decoded &&
+            decoded.error().code == vmsound::core::ErrorCode::Validation;
+        ::_exit(rejected_fifo ? 0 : 1);
+    }
+
+    int child_status = 0;
+    pid_t waited = -1;
+    do {
+        waited = ::waitpid(child, &child_status, 0);
+    } while (waited < 0 && errno == EINTR);
+
+    REQUIRE(waited == child);
+    REQUIRE(WIFEXITED(child_status));
+    REQUIRE(WEXITSTATUS(child_status) == 0);
 }
 #endif
 

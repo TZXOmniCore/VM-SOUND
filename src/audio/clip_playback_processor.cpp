@@ -31,6 +31,42 @@ AudioClipPlaybackProcessor::AudioClipPlaybackProcessor(
     std::shared_ptr<const DecodedAudioClip> clip) noexcept
     : clip_(std::move(clip)) {}
 
+core::Result<std::unique_ptr<AudioClipPlaybackProcessor>>
+AudioClipPlaybackProcessor::create(DecodedAudioClip clip) {
+    if (!clip.is_valid()) {
+        return core::Result<std::unique_ptr<AudioClipPlaybackProcessor>>::failure(
+            core::ErrorCode::Validation,
+            "Clip playback requires a valid decoded audio clip.");
+    }
+    if (clip.channel_count > 2U) {
+        return core::Result<std::unique_ptr<AudioClipPlaybackProcessor>>::failure(
+            core::ErrorCode::Validation,
+            "Clip playback currently supports mono and stereo clips only; "
+            "layout-aware multichannel downmix is not implemented.");
+    }
+
+    try {
+        auto immutable_clip =
+            std::make_shared<const DecodedAudioClip>(std::move(clip));
+        auto processor = std::unique_ptr<AudioClipPlaybackProcessor>(
+            new AudioClipPlaybackProcessor(std::move(immutable_clip)));
+        return core::Result<std::unique_ptr<AudioClipPlaybackProcessor>>::success(
+            std::move(processor));
+    } catch (const std::bad_alloc&) {
+        return core::Result<std::unique_ptr<AudioClipPlaybackProcessor>>::failure(
+            core::ErrorCode::Internal,
+            "Insufficient memory to create the clip playback processor.");
+    } catch (const std::exception& exception) {
+        return core::Result<std::unique_ptr<AudioClipPlaybackProcessor>>::failure(
+            core::ErrorCode::Internal,
+            std::string("Unable to create clip playback processor: ") + exception.what());
+    } catch (...) {
+        return core::Result<std::unique_ptr<AudioClipPlaybackProcessor>>::failure(
+            core::ErrorCode::Internal,
+            "Unable to create clip playback processor due to an unknown exception.");
+    }
+}
+
 
 core::Result<void> AudioClipPlaybackProcessor::prepare(const AudioDeviceConfig& config) {
     if (!config.is_valid()) {

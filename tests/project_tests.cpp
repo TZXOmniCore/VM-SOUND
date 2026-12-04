@@ -153,8 +153,8 @@ TEST_CASE("Project codec rejects platform-independent unsafe media paths") {
         R"(Media/LPT9.wav)",
         R"(Media/conin$)",
         R"(Media/conout$)",
-        "Media/COM\\xC2\\xB9.wav",
-        "Media/LPT\\xC2\\xB3.wav",
+        "Media/COM\xC2\xB9.wav",
+        "Media/LPT\xC2\xB3.wav",
         R"(Media/trailing.)",
         R"(Media/trailing )",
         R"(Media/invalid?.wav)",
@@ -253,7 +253,7 @@ TEST_CASE("ProjectStore rejects reserved Windows project filenames") {
     using namespace vmsound::projects;
     const ScopedTestDirectory directory;
     const std::array<std::filesystem::path, 3U> reserved_names{
-        L"CON.vmsproj", L"NUL.wav.vmsproj", L"COM\\u00B9.vmsproj"
+        L"CON.vmsproj", L"NUL.wav.vmsproj", L"COM\u00B9.vmsproj"
     };
     for (const auto& filename : reserved_names) {
         const auto saved = ProjectStore::save(directory.path() / filename, make_project());

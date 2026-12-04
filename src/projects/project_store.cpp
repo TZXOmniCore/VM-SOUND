@@ -40,7 +40,6 @@ namespace {
 using core::ErrorCode;
 using core::Result;
 
-
 [[nodiscard]] bool contains_embedded_nul(const std::filesystem::path& path) {
     const auto native = path.native();
     return native.find(std::filesystem::path::value_type{}) != native.npos;
@@ -756,7 +755,7 @@ struct PosixProjectDestination final {
         temporary_name,
         GENERIC_WRITE | DELETE | SYNCHRONIZE,
         FILE_ATTRIBUTE_TEMPORARY,
-        0U,
+        FILE_SHARE_READ,
         kFileCreate,
         kNonDirectoryFile | kSynchronousIoNonAlert | kFileWriteThrough);
     if (!temporary_result) {

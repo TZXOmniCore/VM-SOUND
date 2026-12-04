@@ -133,9 +133,9 @@ Result<void> ProjectCodec::validate(const ProjectDocument& document) {
         if (!std::isfinite(document.settings.tempo_bpm) ||
             document.settings.tempo_bpm < 20.0 || document.settings.tempo_bpm > 400.0)
             return Result<void>::failure(ErrorCode::Validation, "Project tempo must be between 20 and 400 BPM.");
-        if (document.tracks.size() > 512U)
+        if (document.tracks.size() > kMaximumTracks)
             return Result<void>::failure(ErrorCode::Validation, "A project cannot contain more than 512 tracks.");
-        if (document.assets.size() > 10000U)
+        if (document.assets.size() > kMaximumAssets)
             return Result<void>::failure(ErrorCode::Validation, "A project cannot contain more than 10000 media references.");
 
         std::unordered_set<std::string> track_ids;
@@ -233,18 +233,35 @@ Result<ProjectDocument> ProjectCodec::decode(std::string_view json_text) {
 
         const auto& project = root.at("project");
         const auto& settings = root.at("settings");
+        const auto& tracks = root.at("tracks");
+        const auto& assets = root.at("assets");
+        if (!project.is_object() || !settings.is_object() ||
+            !tracks.is_array() || !assets.is_array()) {
+            return Result<ProjectDocument>::failure(
+                ErrorCode::Parse,
+                "Project, settings, tracks and assets have invalid JSON container types.");
+        }
+        if (tracks.size() > kMaximumTracks) {
+            return Result<ProjectDocument>::failure(
+                ErrorCode::Validation, "A project cannot contain more than 512 tracks.");
+        }
+        if (assets.size() > kMaximumAssets) {
+            return Result<ProjectDocument>::failure(
+                ErrorCode::Validation, "A project cannot contain more than 10000 media references.");
+        }
+
         document.id = project.at("id").get<std::string>();
         document.name = project.at("name").get<std::string>();
         document.settings.sample_rate = settings.at("sample_rate").get<std::uint32_t>();
         document.settings.tempo_bpm = settings.at("tempo_bpm").get<double>();
-        for (const auto& item : root.at("tracks")) {
+        for (const auto& item : tracks) {
             document.tracks.push_back({
                 item.at("id").get<std::string>(), item.at("name").get<std::string>(),
                 item.at("gain_db").get<float>(), item.at("pan").get<float>(),
                 item.at("muted").get<bool>(), item.at("solo").get<bool>()
             });
         }
-        for (const auto& item : root.at("assets")) {
+        for (const auto& item : assets) {
             document.assets.push_back({
                 item.at("id").get<std::string>(), item.at("relative_path").get<std::string>(),
                 item.at("source_sample_rate").get<std::uint32_t>(), item.at("channels").get<std::uint32_t>(),

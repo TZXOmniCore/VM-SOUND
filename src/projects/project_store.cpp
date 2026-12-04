@@ -749,7 +749,7 @@ Result<ProjectDocument> ProjectStore::load(const std::filesystem::path& source) 
         parent.filename,
         GENERIC_READ | SYNCHRONIZE,
         FILE_ATTRIBUTE_NORMAL,
-        FILE_SHARE_READ,
+        FILE_SHARE_READ | FILE_SHARE_DELETE,
         kFileOpen,
         kNonDirectoryFile | kSynchronousIoNonAlert | kOpenReparsePoint);
     if (!file_result) {

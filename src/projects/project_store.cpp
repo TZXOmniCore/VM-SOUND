@@ -208,33 +208,51 @@ private:
 [[nodiscard]] Result<WindowsProjectDestination> open_windows_project_parent_directory(
     const std::filesystem::path& destination,
     bool create_missing_directories) {
-    const DWORD required = GetFullPathNameW(destination.c_str(), 0U, nullptr, nullptr);
-    if (required == 0U) {
-        return Result<WindowsProjectDestination>::failure(
-            ErrorCode::Io, "Unable to resolve Windows project destination. Win32 error: " +
-                std::to_string(GetLastError()));
-    }
-
-    std::vector<wchar_t> full_path_buffer(static_cast<std::size_t>(required) + 1U);
-    const DWORD path_length = GetFullPathNameW(
-        destination.c_str(),
-        static_cast<DWORD>(full_path_buffer.size()),
-        full_path_buffer.data(),
-        nullptr);
-    if (path_length == 0U) {
-        const DWORD error = GetLastError();
-        return Result<WindowsProjectDestination>::failure(
-            ErrorCode::Io, "Unable to normalize Windows project destination. Win32 error: " +
-                std::to_string(error));
-    }
-    if (path_length >= full_path_buffer.size()) {
-        return Result<WindowsProjectDestination>::failure(
-            ErrorCode::Io,
-            "Unable to normalize Windows project destination: path changed during resolution.");
-    }
-
-    std::wstring absolute_path(full_path_buffer.data(), path_length);
+    std::wstring absolute_path = destination.native();
     std::replace(absolute_path.begin(), absolute_path.end(), L'/', L'\\');
+
+    const bool has_unc_or_device_root =
+        absolute_path.size() >= 2U &&
+        absolute_path[0U] == L'\\' && absolute_path[1U] == L'\\';
+    const bool has_drive_root =
+        absolute_path.size() >= 3U &&
+        ((absolute_path[0U] >= L'A' && absolute_path[0U] <= L'Z') ||
+         (absolute_path[0U] >= L'a' && absolute_path[0U] <= L'z')) &&
+        absolute_path[1U] == L':' && absolute_path[2U] == L'\\';
+
+    // Do not let GetFullPathNameW normalize a fully-qualified UNC path before
+    // the share root is identified. The pure parser applies ".." only below
+    // the share/volume root. Resolve only relative and drive-relative inputs.
+    if (!has_unc_or_device_root && !has_drive_root) {
+        const DWORD required = GetFullPathNameW(destination.c_str(), 0U, nullptr, nullptr);
+        if (required == 0U) {
+            const DWORD error = GetLastError();
+            return Result<WindowsProjectDestination>::failure(
+                ErrorCode::Io, "Unable to resolve Windows project destination. Win32 error: " +
+                    std::to_string(error));
+        }
+
+        std::vector<wchar_t> full_path_buffer(static_cast<std::size_t>(required) + 1U);
+        const DWORD path_length = GetFullPathNameW(
+            destination.c_str(),
+            static_cast<DWORD>(full_path_buffer.size()),
+            full_path_buffer.data(),
+            nullptr);
+        if (path_length == 0U) {
+            const DWORD error = GetLastError();
+            return Result<WindowsProjectDestination>::failure(
+                ErrorCode::Io, "Unable to normalize Windows project destination. Win32 error: " +
+                    std::to_string(error));
+        }
+        if (path_length >= full_path_buffer.size()) {
+            return Result<WindowsProjectDestination>::failure(
+                ErrorCode::Io,
+                "Unable to normalize Windows project destination: path changed during resolution.");
+        }
+
+        absolute_path.assign(full_path_buffer.data(), path_length);
+        std::replace(absolute_path.begin(), absolute_path.end(), L'/', L'\\');
+    }
     const auto root_path_result = detail::parse_windows_absolute_path(absolute_path);
     if (!root_path_result) {
         return Result<WindowsProjectDestination>::failure(

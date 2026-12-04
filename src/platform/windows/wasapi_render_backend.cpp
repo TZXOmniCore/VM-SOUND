@@ -80,11 +80,13 @@ struct ScopedPropVariant final {
     channel_count = format->nChannels;
     WORD tag = format->wFormatTag;
     const WORD bits = format->wBitsPerSample;
+    WORD valid_bits = bits;
 
     if (tag == WAVE_FORMAT_EXTENSIBLE) {
         if (format->cbSize < sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX)) return false;
         const auto* extensible = reinterpret_cast<const WAVEFORMATEXTENSIBLE*>(format);
-        if (extensible->Samples.wValidBitsPerSample != bits) return false;
+        valid_bits = extensible->Samples.wValidBitsPerSample;
+        if (valid_bits == 0U || valid_bits > bits) return false;
         if (IsEqualGUID(extensible->SubFormat, KSDATAFORMAT_SUBTYPE_IEEE_FLOAT)) {
             tag = WAVE_FORMAT_IEEE_FLOAT;
         } else if (IsEqualGUID(extensible->SubFormat, KSDATAFORMAT_SUBTYPE_PCM)) {
@@ -94,14 +96,14 @@ struct ScopedPropVariant final {
         }
     }
 
-    if (tag == WAVE_FORMAT_IEEE_FLOAT && bits == 32U) {
-        pcm = {PcmEncoding::Float32, 4U};
+    if (tag == WAVE_FORMAT_IEEE_FLOAT && bits == 32U && valid_bits == 32U) {
+        pcm = {PcmEncoding::Float32, 4U, 32U};
     } else if (tag == WAVE_FORMAT_PCM && bits == 16U) {
-        pcm = {PcmEncoding::Signed16, 2U};
+        pcm = {PcmEncoding::Signed16, 2U, valid_bits};
     } else if (tag == WAVE_FORMAT_PCM && bits == 24U) {
-        pcm = {PcmEncoding::Signed24, 3U};
+        pcm = {PcmEncoding::Signed24, 3U, valid_bits};
     } else if (tag == WAVE_FORMAT_PCM && bits == 32U) {
-        pcm = {PcmEncoding::Signed32, 4U};
+        pcm = {PcmEncoding::Signed32, 4U, valid_bits};
     } else {
         return false;
     }

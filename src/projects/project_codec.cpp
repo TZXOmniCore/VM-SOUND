@@ -2,6 +2,8 @@
 #include <nlohmann/json.hpp>
 #include <cmath>
 #include <limits>
+#include <new>
+#include <stdexcept>
 #include <string>
 #include <unordered_set>
 
@@ -90,6 +92,7 @@ using core::Result;
 } // namespace
 
 Result<void> ProjectCodec::validate(const ProjectDocument& document) {
+    try {
     if (document.schema_version != kCurrentProjectSchemaVersion)
         return Result<void>::failure(ErrorCode::UnsupportedVersion, "Unsupported project schema version.");
     if (auto r = validate_text(document.id, 128, "Project id"); !r) return r;
@@ -131,6 +134,11 @@ Result<void> ProjectCodec::validate(const ProjectDocument& document) {
             return Result<void>::failure(ErrorCode::Validation, "Media asset duration is invalid.");
     }
     return Result<void>::success();
+    } catch (const std::bad_alloc&) {
+        return Result<void>::failure(ErrorCode::Io, "Insufficient memory to validate project data.");
+    } catch (const std::length_error&) {
+        return Result<void>::failure(ErrorCode::Io, "Project validation exceeded available container capacity.");
+    }
 }
 
 Result<std::string> ProjectCodec::encode(const ProjectDocument& document) {
@@ -158,6 +166,10 @@ Result<std::string> ProjectCodec::encode(const ProjectDocument& document) {
             });
         }
         return Result<std::string>::success(root.dump(2));
+    } catch (const std::bad_alloc&) {
+        return Result<std::string>::failure(ErrorCode::Io, "Insufficient memory to encode project data.");
+    } catch (const std::length_error&) {
+        return Result<std::string>::failure(ErrorCode::Io, "Project encoding exceeded available container capacity.");
     } catch (const Json::exception& e) {
         return Result<std::string>::failure(ErrorCode::Parse, e.what());
     }
@@ -199,6 +211,10 @@ Result<ProjectDocument> ProjectCodec::decode(std::string_view json_text) {
         if (!validation)
             return Result<ProjectDocument>::failure(validation.error().code, validation.error().message);
         return Result<ProjectDocument>::success(std::move(document));
+    } catch (const std::bad_alloc&) {
+        return Result<ProjectDocument>::failure(ErrorCode::Io, "Insufficient memory to decode project data.");
+    } catch (const std::length_error&) {
+        return Result<ProjectDocument>::failure(ErrorCode::Io, "Project decoding exceeded available container capacity.");
     } catch (const Json::exception& e) {
         return Result<ProjectDocument>::failure(ErrorCode::Parse, e.what());
     } catch (const std::exception& e) {

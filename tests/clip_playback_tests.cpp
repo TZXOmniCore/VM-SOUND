@@ -313,5 +313,16 @@ TEST_CASE("Clip playback publishes an accepted seek while an invalid callback ra
     REQUIRE(silent_output[1] == 0.0F);
     REQUIRE(processor->state() == ClipPlaybackState::Playing);
     REQUIRE(processor->position_frames() == 3U);
+
+    // The first valid callback after recovery must resume from the accepted seek.
+    std::array<float, 1> resumed_output{};
+    float* resumed_channels[] = {resumed_output.data()};
+    const AudioProcessContext resumed_context{
+        nullptr, resumed_channels, 0U, 1U, 1U, 48000.0};
+    processor->process(resumed_context);
+
+    REQUIRE(resumed_output[0] == 0.75F);
+    REQUIRE(processor->state() == ClipPlaybackState::Finished);
+    REQUIRE(processor->position_frames() == 4U);
 }
 

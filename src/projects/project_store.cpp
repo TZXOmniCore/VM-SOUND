@@ -76,8 +76,8 @@ struct PosixProjectDestination final {
     ScopedFileDescriptor directory;
     std::string filename;
 
-    PosixProjectDestination(int descriptor, std::string name)
-        : directory(descriptor), filename(std::move(name)) {}
+    PosixProjectDestination(ScopedFileDescriptor&& directory_handle, std::string name)
+        : directory(std::move(directory_handle)), filename(std::move(name)) {}
 };
 
 [[nodiscard]] Result<PosixProjectDestination> open_project_parent_directory(
@@ -146,16 +146,8 @@ struct PosixProjectDestination final {
         current = ScopedFileDescriptor(next);
     }
 
-    const int directory = current.get();
-    const int retained = ::dup(directory);
-    if (retained < 0) {
-        const int error = errno;
-        return Result<PosixProjectDestination>::failure(
-            ErrorCode::Io, "Unable to retain project directory handle: " +
-                std::error_code(error, std::generic_category()).message());
-    }
     return Result<PosixProjectDestination>::success(
-        PosixProjectDestination(retained, filename));
+        PosixProjectDestination(std::move(current), filename));
 }
 
 [[nodiscard]] Result<void> save_project_posix(
@@ -248,6 +240,7 @@ struct PosixProjectDestination final {
 }
 #endif
 
+#ifdef _WIN32
 [[nodiscard]] std::filesystem::path make_temp_path(
     const std::filesystem::path& destination,
     std::uint64_t sequence) {
@@ -394,6 +387,7 @@ struct PosixProjectDestination final {
 #endif
     return Result<void>::success();
 }
+#endif
 } // namespace
 
 Result<void> ProjectStore::save(const std::filesystem::path& destination, const ProjectDocument& document) {

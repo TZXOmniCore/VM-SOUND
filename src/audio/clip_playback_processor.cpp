@@ -337,17 +337,26 @@ float AudioClipPlaybackProcessor::filtered_source_sample(
 
     // All frames in this span are valid and contiguous; one pointer increment
     // replaces the sample-index and boundary-selection arithmetic per tap.
-    const auto first_interior_frame =
-        first_frame + left_padding_end - resampler_left_taps_;
-    const auto first_sample_offset =
-        first_interior_frame * source_channels + source_channel;
-    const float* source_sample = clip_->interleaved_samples.data() + first_sample_offset;
-    for (std::size_t tap = left_padding_end; tap < right_padding_begin; ++tap) {
-        const double sample = std::isfinite(*source_sample)
-            ? static_cast<double>(*source_sample)
-            : 0.0;
-        sum += sample * static_cast<double>(coefficients[tap]);
-        source_sample += source_channels;
+    if (left_padding_end < right_padding_begin) {
+        const auto first_interior_frame =
+            first_frame + left_padding_end - resampler_left_taps_;
+        const auto first_sample_offset =
+            first_interior_frame * source_channels + source_channel;
+        const float* source_sample =
+            clip_->interleaved_samples.data() + first_sample_offset;
+        for (std::size_t tap = left_padding_end; tap < right_padding_begin; ++tap) {
+            const double sample = std::isfinite(*source_sample)
+                ? static_cast<double>(*source_sample)
+                : 0.0;
+            sum += sample * static_cast<double>(coefficients[tap]);
+
+            // Do not form an out-of-range pointer after the final interior
+            // sample. This matters for a final tap that lands on the last
+            // interleaved channel and for a one-frame clip with no interior.
+            if (tap + 1U < right_padding_begin) {
+                source_sample += source_channels;
+            }
+        }
     }
 
     if (right_padding_begin < resampler_tap_count_) {

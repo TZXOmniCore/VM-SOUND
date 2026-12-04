@@ -15,6 +15,9 @@ enum class PcmEncoding {
 struct PcmSampleFormat {
     PcmEncoding encoding{PcmEncoding::Float32};
     std::uint32_t bytes_per_sample{4};
+    // Zero means all container bits are valid. Extensible PCM may carry fewer
+    // valid bits, left-aligned in the byte-sized container.
+    std::uint32_t valid_bits{0};
 };
 
 // Converts planar float channels to interleaved little-endian PCM without

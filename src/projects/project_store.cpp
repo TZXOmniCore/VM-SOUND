@@ -44,11 +44,7 @@ std::atomic<std::uint64_t> g_temp_sequence{0};
 [[nodiscard]] bool try_resize_project_contents(
     std::string& contents, std::size_t expected_size) noexcept {
     try {
-        if (!try_resize_project_contents(contents, expected_size)) {
-        (void)file.close();
-        return Result<ProjectDocument>::failure(
-            ErrorCode::Io, "Insufficient memory to load project contents.");
-    }
+        contents.resize(expected_size);
         return true;
     } catch (const std::bad_alloc&) {
         return false;

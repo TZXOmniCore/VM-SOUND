@@ -567,6 +567,49 @@ TEST_CASE("Audio engine gates callbacks until processor preparation is complete"
     REQUIRE(processor.calls == 2U);
 }
 
+TEST_CASE("Audio engine destructor closes callback gate before backend cleanup") {
+    using namespace vmsound::audio;
+
+    SECTION("running engine quiesces callbacks through stop") {
+        FakeAudioBackend backend;
+        backend.invoke_callback_during_stop = true;
+        DoublingProcessor processor;
+
+        {
+            AudioEngine engine(backend, processor);
+            REQUIRE(engine.start(AudioDeviceConfig{48000.0, 256U, 0U, 2U}));
+        }
+
+        REQUIRE(backend.stop_callback_calls == 1U);
+        REQUIRE(backend.stop_callback_output[0] == 0.0F);
+        REQUIRE(backend.stop_callback_output[1] == 0.0F);
+        REQUIRE(processor.calls == 0U);
+        REQUIRE(backend.shutdown_count == 1);
+        REQUIRE_FALSE(backend.initialized);
+    }
+
+    SECTION("failed engine closes the gate before direct shutdown") {
+        FakeAudioBackend backend;
+        backend.invoke_callback_during_shutdown = true;
+        DoublingProcessor processor;
+
+        {
+            AudioEngine engine(backend, processor);
+            REQUIRE(engine.start(AudioDeviceConfig{48000.0, 256U, 0U, 2U}));
+            backend.runtime_failed = true;
+            backend.runtime_failure = AudioBackendFailureKind::DeviceInvalidated;
+            REQUIRE(engine.state() == AudioEngineState::Failed);
+        }
+
+        REQUIRE(backend.shutdown_callback_calls == 1U);
+        REQUIRE(backend.shutdown_callback_output[0] == 0.0F);
+        REQUIRE(backend.shutdown_callback_output[1] == 0.0F);
+        REQUIRE(processor.calls == 0U);
+        REQUIRE(backend.shutdown_count == 1);
+        REQUIRE_FALSE(backend.initialized);
+    }
+}
+
 TEST_CASE("Audio callback forwards non-owning buffers to the processor") {
     using namespace vmsound::audio;
 

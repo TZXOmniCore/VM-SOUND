@@ -265,6 +265,11 @@ struct WasapiRenderBackend::Impl final {
         if (!runtime_error.empty()) {
             return Result<void>::failure(ErrorCode::Backend, runtime_error);
         }
+        if (runtime_failed.load(std::memory_order_acquire)) {
+            return Result<void>::failure(
+                ErrorCode::Backend,
+                "WASAPI worker failed during startup before preserving its diagnostic.");
+        }
         if (!start_succeeded) {
             const auto message = start_error.empty()
                 ? "WASAPI worker did not complete stream startup."

@@ -5,17 +5,21 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <cstddef>
+#include <cstring>
 #include <fstream>
 #include <limits>
 #include <string>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <Windows.h>
+#include <winternl.h>
 #else
 #include <cerrno>
 #include <fcntl.h>
@@ -37,6 +41,15 @@ public:
     ~ScopedFileHandle() { if (handle_ != INVALID_HANDLE_VALUE) (void)CloseHandle(handle_); }
     ScopedFileHandle(const ScopedFileHandle&) = delete;
     ScopedFileHandle& operator=(const ScopedFileHandle&) = delete;
+    ScopedFileHandle(ScopedFileHandle&& other) noexcept
+        : handle_(std::exchange(other.handle_, INVALID_HANDLE_VALUE)) {}
+    ScopedFileHandle& operator=(ScopedFileHandle&& other) noexcept {
+        if (this != &other) {
+            if (handle_ != INVALID_HANDLE_VALUE) (void)CloseHandle(handle_);
+            handle_ = std::exchange(other.handle_, INVALID_HANDLE_VALUE);
+        }
+        return *this;
+    }
     [[nodiscard]] HANDLE get() const noexcept { return handle_; }
     [[nodiscard]] BOOL close() noexcept {
         if (handle_ == INVALID_HANDLE_VALUE) return TRUE;

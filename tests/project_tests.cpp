@@ -158,13 +158,33 @@ TEST_CASE("Windows project path parser normalizes within but never above a share
     REQUIRE_FALSE(escape_share);
 }
 
+TEST_CASE("Windows project path parser supports volume GUID roots and case-insensitive UNC prefixes") {
+    using vmsound::projects::detail::parse_windows_absolute_path;
+
+    const auto volume = parse_windows_absolute_path(
+        LR"(\\?\Volume{01234567-89AB-CDEF-0123-456789ABCDEF}\Projects\Session.vmsproj)");
+    REQUIRE(volume);
+    REQUIRE(volume.value().native_root ==
+        LR"(\??\Volume{01234567-89AB-CDEF-0123-456789ABCDEF}\)");
+    REQUIRE((volume.value().components ==
+        std::vector<std::wstring>{L"Projects", L"Session.vmsproj"}));
+
+    const auto mixed_case_unc = parse_windows_absolute_path(
+        LR"(\\?\uNc\render-node\projects\Session.vmsproj)");
+    REQUIRE(mixed_case_unc);
+    REQUIRE(mixed_case_unc.value().native_root ==
+        LR"(\??\UNC\render-node\projects\)");
+}
+
 TEST_CASE("Windows project path parser rejects device namespaces and reserved file names") {
     using vmsound::projects::detail::parse_windows_absolute_path;
 
     REQUIRE_FALSE(parse_windows_absolute_path(LR"(\\.\PhysicalDrive0)"));
     REQUIRE_FALSE(parse_windows_absolute_path(LR"(\\?\GLOBALROOT\Device\HarddiskVolume1\x.vmsproj)"));
     REQUIRE_FALSE(parse_windows_absolute_path(LR"(C:\Projects\CON.vmsproj)"));
+    REQUIRE_FALSE(parse_windows_absolute_path(LR"(C:\Projects\COM¹.vmsproj)"));
     REQUIRE_FALSE(parse_windows_absolute_path(LR"(\\server\share)"));
+    REQUIRE_FALSE(parse_windows_absolute_path(LR"(\\server\..\share\Session.vmsproj)"));
 }
 
 TEST_CASE("Project codec round-trips a versioned document") {

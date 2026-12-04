@@ -14,7 +14,7 @@ using Json = nlohmann::json;
 using core::ErrorCode;
 using core::Result;
 
-class ProjectJsonPreflightSax final : public nlohmann::json_sax<Json> {
+class ProjectJsonPreflightSax final : public Json::json_sax_t {
 public:
     using string_t = Json::string_t;
     using binary_t = Json::binary_t;
@@ -323,6 +323,17 @@ Result<ProjectDocument> ProjectCodec::decode(std::string_view json_text) {
             ErrorCode::Validation, "Project JSON nesting exceeds the configured depth limit.");
     }
     try {
+        ProjectJsonPreflightSax preflight;
+        (void)Json::sax_parse(json_text, &preflight);
+        if (preflight.too_many_tracks()) {
+            return Result<ProjectDocument>::failure(
+                ErrorCode::Validation, "A project cannot contain more than 512 tracks.");
+        }
+        if (preflight.too_many_assets()) {
+            return Result<ProjectDocument>::failure(
+                ErrorCode::Validation, "A project cannot contain more than 10000 media references.");
+        }
+
         const auto root = Json::parse(json_text);
         if (!root.is_object() || !root.contains("schema_version"))
             return Result<ProjectDocument>::failure(ErrorCode::Parse, "Project root or schema_version is missing.");

@@ -22,8 +22,10 @@ enum class ClipPlaybackState : std::uint8_t {
 
 // Plays one fully decoded, immutable mono or stereo clip. Multichannel clips
 // are rejected until channel-layout-aware downmix is implemented. Construct/load
-// clips on a control or worker thread. Lifecycle and seek methods are control-thread operations and
-// must be serialized with each other. process() is the only audio-thread entry.
+// clips on a control or worker thread. prepare(), lifecycle and seek methods are control-thread
+// operations and must be serialized with each other. prepare() is only valid while the callback
+// is quiescent; AudioEngine enforces this by calling it before backend start. process() is the
+// only audio-thread entry.
 class AudioClipPlaybackProcessor final : public IAudioProcessor {
 public:
     [[nodiscard]] static core::Result<std::unique_ptr<AudioClipPlaybackProcessor>> create(

@@ -226,6 +226,33 @@ TEST_CASE("ProjectStore refuses a symbolic link in the destination parent chain"
 }
 #endif
 
+#ifndef _WIN32
+TEST_CASE("ProjectStore replaces a final symbolic link without modifying its target") {
+    using namespace vmsound::projects;
+    const ScopedTestDirectory directory;
+    const auto target = directory.path() / "Target.vmsproj";
+    const auto destination = directory.path() / "Linked.vmsproj";
+    REQUIRE(ProjectStore::save(target, make_project()));
+
+    std::error_code link_error;
+    std::filesystem::create_symlink(target.filename(), destination, link_error);
+    if (link_error) SKIP("The test environment does not permit symbolic-link creation.");
+
+    auto replacement = make_project();
+    replacement.name = "Replacement Project";
+    REQUIRE(ProjectStore::save(destination, replacement));
+    REQUIRE_FALSE(std::filesystem::is_symlink(destination));
+
+    const auto target_document = ProjectStore::load(target);
+    REQUIRE(target_document);
+    REQUIRE(target_document.value().name == "Foundation Test");
+
+    const auto destination_document = ProjectStore::load(destination);
+    REQUIRE(destination_document);
+    REQUIRE(destination_document.value().name == "Replacement Project");
+}
+#endif
+
 TEST_CASE("ProjectStore concurrent saves never expose a partial project") {
     using namespace vmsound::projects;
     constexpr std::size_t writer_count = 8U;

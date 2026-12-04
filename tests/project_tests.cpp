@@ -427,6 +427,26 @@ TEST_CASE("ProjectStore saves, atomically replaces and loads project data") {
     REQUIRE(loaded.value().tracks.size() == 1);
 }
 
+TEST_CASE("ProjectStore removes temporary files when destination replacement fails") {
+    using namespace vmsound::projects;
+    const ScopedTestDirectory directory;
+    const auto destination_directory = directory.path() / "ExistingDirectory.vmsproj";
+    REQUIRE(std::filesystem::create_directory(destination_directory));
+
+    const auto saved = ProjectStore::save(destination_directory, make_project());
+    REQUIRE_FALSE(saved);
+    REQUIRE(std::filesystem::is_directory(destination_directory));
+
+    std::size_t temporary_files = 0U;
+    for (const auto& entry : std::filesystem::directory_iterator(directory.path())) {
+        const auto filename = entry.path().filename().string();
+        if (filename.starts_with(".vmsound-project-") && filename.ends_with(".tmp")) {
+            ++temporary_files;
+        }
+    }
+    REQUIRE(temporary_files == 0U);
+}
+
 TEST_CASE("ProjectStore normalizes user-selected parent traversal before safe directory walking") {
     using namespace vmsound::projects;
     const ScopedTestDirectory directory;

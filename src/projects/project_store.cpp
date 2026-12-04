@@ -628,6 +628,7 @@ struct PosixProjectDestination final {
         std::to_wstring(sequence) + L".tmp";
 
     constexpr ULONG kFileCreate = 0x00000002U;
+    constexpr ULONG kFileWriteThrough = 0x00000002U;
     constexpr ULONG kNonDirectoryFile = 0x00000040U;
     constexpr ULONG kSynchronousIoNonAlert = 0x00000020U;
     auto temporary_result = open_nt_file(
@@ -637,7 +638,7 @@ struct PosixProjectDestination final {
         FILE_ATTRIBUTE_TEMPORARY,
         FILE_SHARE_READ,
         kFileCreate,
-        kNonDirectoryFile | kSynchronousIoNonAlert);
+        kNonDirectoryFile | kSynchronousIoNonAlert | kFileWriteThrough);
     if (!temporary_result) {
         return Result<void>::failure(
             temporary_result.error().code, temporary_result.error().message);
@@ -695,6 +696,19 @@ struct PosixProjectDestination final {
         (void)temporary.close();
         return Result<void>::failure(
             ErrorCode::Io, "Unable to atomically replace project file. Win32 error: " +
+                std::to_string(error));
+    }
+
+    // The handle was opened with FILE_WRITE_THROUGH. On NTFS this requests
+    // write-through for metadata changes (including this rename); flushing
+    // again after the rename makes the durability barrier explicit before
+    // reporting a successful save.
+    if (FlushFileBuffers(temporary.get()) == 0) {
+        const DWORD error = GetLastError();
+        temporary.keep_file();
+        (void)temporary.close();
+        return Result<void>::failure(
+            ErrorCode::Io, "Project was replaced but the write-through flush failed. Win32 error: " +
                 std::to_string(error));
     }
 

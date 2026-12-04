@@ -165,7 +165,12 @@ Result<std::string> ProjectCodec::encode(const ProjectDocument& document) {
                 {"channels", asset.channels}, {"duration_seconds", asset.duration_seconds}
             });
         }
-        return Result<std::string>::success(root.dump(2));
+        auto encoded = root.dump(2);
+        if (encoded.size() > kMaximumDocumentBytes) {
+            return Result<std::string>::failure(
+                ErrorCode::Validation, "Encoded project exceeds the 64 MiB document limit.");
+        }
+        return Result<std::string>::success(std::move(encoded));
     } catch (const std::bad_alloc&) {
         return Result<std::string>::failure(ErrorCode::Io, "Insufficient memory to encode project data.");
     } catch (const std::length_error&) {
@@ -176,6 +181,10 @@ Result<std::string> ProjectCodec::encode(const ProjectDocument& document) {
 }
 
 Result<ProjectDocument> ProjectCodec::decode(std::string_view json_text) {
+    if (json_text.size() > kMaximumDocumentBytes) {
+        return Result<ProjectDocument>::failure(
+            ErrorCode::Validation, "Project document exceeds the 64 MiB size limit.");
+    }
     try {
         const auto root = Json::parse(json_text);
         if (!root.is_object() || !root.contains("schema_version"))

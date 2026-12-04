@@ -165,7 +165,7 @@ TEST_CASE("ProjectStore concurrent saves never expose a partial project") {
     std::array<std::jthread, writer_count> writers{};
 
     for (std::size_t index = 0U; index < writer_count; ++index) {
-        writers[index] = std::thread([&, index] {
+        writers[index] = std::jthread([&, index] {
             auto document = make_project();
             document.name = "Concurrent Session " + std::to_string(index);
             saved[index] = static_cast<bool>(ProjectStore::save(path, document));

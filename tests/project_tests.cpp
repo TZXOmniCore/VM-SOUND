@@ -266,6 +266,14 @@ TEST_CASE("Project codec reports malformed JSON without throwing") {
     REQUIRE(decoded.error().code == vmsound::core::ErrorCode::Parse);
 }
 
+TEST_CASE("Project codec rejects oversized JSON before parsing") {
+    using namespace vmsound::projects;
+    std::string oversized(ProjectCodec::kMaximumDocumentBytes + 1U, ' ');
+    const auto decoded = ProjectCodec::decode(oversized);
+    REQUIRE_FALSE(decoded);
+    REQUIRE(decoded.error().code == vmsound::core::ErrorCode::Validation);
+}
+
 TEST_CASE("ProjectStore saves, atomically replaces and loads project data") {
     using namespace vmsound::projects;
     const ScopedTestDirectory directory;

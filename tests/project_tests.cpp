@@ -279,9 +279,11 @@ TEST_CASE("Project codec reports malformed JSON without throwing") {
 
 TEST_CASE("Project codec requires object and array container types") {
     using namespace vmsound::projects;
-    const std::array<std::string, 6U> malformed_documents{
+    const std::array<std::string, 8U> malformed_documents{
         R"({"schema_version":1,"project":[],"settings":{},"tracks":[],"assets":[]})",
+        R"({"schema_version":1,"project":"invalid","settings":{},"tracks":[],"assets":[]})",
         R"({"schema_version":1,"project":{},"settings":[],"tracks":[],"assets":[]})",
+        R"({"schema_version":1,"project":{},"settings":42,"tracks":[],"assets":[]})",
         R"({"schema_version":1,"project":{},"settings":{},"tracks":{},"assets":[]})",
         R"({"schema_version":1,"project":{},"settings":{},"tracks":[],"assets":{}})",
         R"({"schema_version":1,"project":{},"settings":{},"tracks":{"ignored":[{},{},{}]},"assets":[]})",

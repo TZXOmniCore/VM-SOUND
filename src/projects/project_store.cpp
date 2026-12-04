@@ -286,22 +286,7 @@ struct WindowsRootPath final {
         return invalid_root();
     } else if (full_path.rfind(L"\\\\?\\", 0U) == 0U) {
         constexpr std::size_t prefix_length = 4U;
-        if (starts_with_ascii_case_insensitive(full_path, prefix_length, L"UNC\\")) {
-            const auto server_start = prefix_length + 4U;
-            const auto server_end = full_path.find(L'\\', server_start);
-            if (server_end == std::wstring::npos || server_end == server_start) return invalid_root();
-            const auto share_start = server_end + 1U;
-            const auto share_end = full_path.find(L'\\', share_start);
-            if (share_end == std::wstring::npos || share_end == share_start) return invalid_root();
-
-            const auto server = full_path.substr(server_start, server_end - server_start);
-            const auto share = full_path.substr(share_start, share_end - share_start);
-            if (server == L"." || server == L".." || share == L"." || share == L"..") {
-                return invalid_root();
-            }
-            native_root = L"\\??\\UNC\\" + server + L"\\" + share + L"\\";
-            relative_start = share_end + 1U;
-        } else if (full_path.size() >= prefix_length + 3U &&
+        if (full_path.size() >= prefix_length + 3U &&
                    ((full_path[prefix_length] >= L'A' && full_path[prefix_length] <= L'Z') ||
                     (full_path[prefix_length] >= L'a' && full_path[prefix_length] <= L'z')) &&
                    full_path[prefix_length + 1U] == L':' &&
@@ -394,7 +379,8 @@ struct WindowsRootPath final {
                 std::to_string(GetLastError()));
     }
 
-    const std::wstring absolute_path(full_path_buffer.data(), path_length);
+    std::wstring absolute_path(full_path_buffer.data(), path_length);
+    std::replace(absolute_path.begin(), absolute_path.end(), L'/', L'\\');
     auto root_path_result = parse_windows_absolute_path(absolute_path);
     if (!root_path_result) {
         return Result<WindowsProjectDestination>::failure(

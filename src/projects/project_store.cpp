@@ -1,5 +1,6 @@
 #include "projects/project_store.hpp"
 #include "projects/project_codec.hpp"
+#include "projects/detail/windows_project_path.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -190,176 +191,6 @@ private:
     bool remove_on_close_{true};
 };
 
-[[nodiscard]] bool is_safe_windows_project_filename(const std::wstring& filename) {
-    if (filename.empty() || filename == L"." || filename == L".." ||
-        filename.back() == L'.' || filename.back() == L' ') {
-        return false;
-    }
-
-    for (const wchar_t character : filename) {
-        if (character < 0x20 || character == L'<' || character == L'>' ||
-            character == L':' || character == L'"' || character == L'/' ||
-            character == L'\\' || character == L'|' || character == L'?' ||
-            character == L'*') {
-            return false;
-        }
-    }
-
-    const auto extension = filename.find(L'.');
-    auto stem = filename.substr(0U, extension);
-    while (!stem.empty() && (stem.back() == L'.' || stem.back() == L' ')) {
-        stem.pop_back();
-    }
-    std::wstring uppercase;
-    uppercase.reserve(stem.size());
-    for (const wchar_t character : stem) {
-        if (character >= L'a' && character <= L'z') {
-            uppercase.push_back(static_cast<wchar_t>(character - (L'a' - L'A')));
-        } else {
-            uppercase.push_back(character);
-        }
-    }
-
-    if (uppercase == L"CON" || uppercase == L"PRN" || uppercase == L"AUX" ||
-        uppercase == L"NUL" || uppercase == L"CONIN$" || uppercase == L"CONOUT$") {
-        return false;
-    }
-    if (uppercase == L"COM\u00B9" || uppercase == L"COM\u00B2" ||
-        uppercase == L"COM\u00B3" || uppercase == L"LPT\u00B9" ||
-        uppercase == L"LPT\u00B2" || uppercase == L"LPT\u00B3") {
-        return false;
-    }
-    if (uppercase.size() == 4U &&
-        (uppercase.compare(0U, 3U, L"COM") == 0 ||
-         uppercase.compare(0U, 3U, L"LPT") == 0) &&
-        uppercase[3] >= L'1' && uppercase[3] <= L'9') {
-        return false;
-    }
-    return true;
-}
-
-struct WindowsRootPath final {
-    std::wstring native_root;
-    std::filesystem::path relative_path;
-};
-
-[[nodiscard]] bool starts_with_ascii_case_insensitive(
-    const std::wstring& value, std::size_t offset, const std::wstring& prefix) noexcept {
-    if (offset > value.size() || prefix.size() > value.size() - offset) return false;
-    for (std::size_t index = 0U; index < prefix.size(); ++index) {
-        wchar_t actual = value[offset + index];
-        wchar_t expected = prefix[index];
-        if (actual >= L'a' && actual <= L'z') actual -= (L'a' - L'A');
-        if (expected >= L'a' && expected <= L'z') expected -= (L'a' - L'A');
-        if (actual != expected) return false;
-    }
-    return true;
-}
-
-[[nodiscard]] Result<WindowsRootPath> parse_windows_absolute_path(
-    const std::wstring& full_path) {
-    std::wstring native_root;
-    std::size_t relative_start = 0U;
-
-    const auto invalid_root = [] {
-        return Result<WindowsRootPath>::failure(
-            ErrorCode::InvalidArgument, "Unsupported or incomplete Windows project path root.");
-    };
-
-    // UNC shares are filesystem roots. MSVC's path decomposition treats
-    // "\server" as root_name and leaves "share" in relative_path, so parse
-    // the server/share pair explicitly before normalizing the remaining path.
-    if (starts_with_ascii_case_insensitive(full_path, 0U, L"\\\\?\\UNC\\")) {
-        constexpr std::size_t prefix_length = 8U;
-        const auto server_end = full_path.find(L'\\', prefix_length);
-        if (server_end == std::wstring::npos || server_end == prefix_length) return invalid_root();
-        const auto share_start = server_end + 1U;
-        const auto share_end = full_path.find(L'\\', share_start);
-        if (share_end == std::wstring::npos || share_end == share_start) return invalid_root();
-
-        const auto server = full_path.substr(prefix_length, server_end - prefix_length);
-        const auto share = full_path.substr(share_start, share_end - share_start);
-        if (server == L"." || server == L".." || share == L"." || share == L"..") {
-            return invalid_root();
-        }
-        native_root = L"\\??\\UNC\\" + server + L"\\" + share + L"\\";
-        relative_start = share_end + 1U;
-    } else if (full_path.rfind(L"\\\\.\\", 0U) == 0U) {
-        // Win32 device namespace paths are not ordinary project paths.
-        return invalid_root();
-    } else if (full_path.rfind(L"\\\\?\\", 0U) == 0U) {
-        constexpr std::size_t prefix_length = 4U;
-        if (full_path.size() >= prefix_length + 3U &&
-                   ((full_path[prefix_length] >= L'A' && full_path[prefix_length] <= L'Z') ||
-                    (full_path[prefix_length] >= L'a' && full_path[prefix_length] <= L'z')) &&
-                   full_path[prefix_length + 1U] == L':' &&
-                   full_path[prefix_length + 2U] == L'\\') {
-            native_root = L"\\??\\" + full_path.substr(prefix_length, 3U);
-            relative_start = prefix_length + 3U;
-        } else if (starts_with_ascii_case_insensitive(
-                       full_path, prefix_length, L"Volume{")) {
-            const auto closing_brace = full_path.find(L'}', prefix_length);
-            if (closing_brace == std::wstring::npos ||
-                closing_brace + 1U >= full_path.size() ||
-                full_path[closing_brace + 1U] != L'\\') {
-                return invalid_root();
-            }
-            const auto root_end = closing_brace + 2U;
-            native_root = L"\\??\\" + full_path.substr(prefix_length, root_end - prefix_length);
-            relative_start = root_end;
-        } else {
-            // Reject GLOBALROOT and other device namespaces.
-            return invalid_root();
-        }
-    } else if (full_path.size() >= 2U &&
-               full_path[0U] == L'\\\\' && full_path[1U] == L'\\\\') {
-        constexpr std::size_t prefix_length = 2U;
-        const auto server_end = full_path.find(L'\\', prefix_length);
-        if (server_end == std::wstring::npos || server_end == prefix_length) return invalid_root();
-        const auto share_start = server_end + 1U;
-        const auto share_end = full_path.find(L'\\', share_start);
-        if (share_end == std::wstring::npos || share_end == share_start) return invalid_root();
-
-        const auto server = full_path.substr(prefix_length, server_end - prefix_length);
-        const auto share = full_path.substr(share_start, share_end - share_start);
-        if (server == L"." || server == L".." || share == L"." || share == L"..") {
-            return invalid_root();
-        }
-        native_root = L"\\??\\UNC\\" + server + L"\\" + share + L"\\";
-        relative_start = share_end + 1U;
-    } else if (full_path.size() >= 3U &&
-               ((full_path[0U] >= L'A' && full_path[0U] <= L'Z') ||
-                (full_path[0U] >= L'a' && full_path[0U] <= L'z')) &&
-               full_path[1U] == L':' && full_path[2U] == L'\\') {
-        native_root = L"\\??\\" + full_path.substr(0U, 3U);
-        relative_start = 3U;
-    } else {
-        return invalid_root();
-    }
-
-    while (relative_start < full_path.size() && full_path[relative_start] == L'\\') {
-        ++relative_start;
-    }
-    if (relative_start >= full_path.size()) return invalid_root();
-
-    // Normalize only below the drive/share root. This prevents ".." from
-    // being interpreted as moving above a UNC share into another share.
-    auto relative_path =
-        std::filesystem::path(full_path.substr(relative_start)).lexically_normal();
-    if (relative_path.empty() || relative_path.has_root_path() ||
-        relative_path.filename().empty()) {
-        return invalid_root();
-    }
-
-    const auto filename = relative_path.filename().native();
-    if (!is_safe_windows_project_filename(filename)) {
-        return Result<WindowsRootPath>::failure(
-            ErrorCode::InvalidArgument, "Windows project filename is not a safe ordinary file name.");
-    }
-
-    return Result<WindowsRootPath>::success(
-        WindowsRootPath{std::move(native_root), std::move(relative_path)});
-}
 [[nodiscard]] Result<WindowsProjectDestination> open_windows_project_parent_directory(
     const std::filesystem::path& destination,
     bool create_missing_directories) {
@@ -390,14 +221,13 @@ struct WindowsRootPath final {
 
     std::wstring absolute_path(full_path_buffer.data(), path_length);
     std::replace(absolute_path.begin(), absolute_path.end(), L'/', L'\\');
-    auto root_path_result = parse_windows_absolute_path(absolute_path);
+    const auto root_path_result = detail::parse_windows_absolute_path(absolute_path);
     if (!root_path_result) {
         return Result<WindowsProjectDestination>::failure(
             root_path_result.error().code, root_path_result.error().message);
     }
     const auto& root_path = root_path_result.value();
-    const auto filename = root_path.relative_path.filename().native();
-    const auto relative_parent = root_path.relative_path.parent_path();
+    const auto& filename = root_path.components.back();
 
     constexpr ACCESS_MASK kDirectoryReadAccess =
         0x0020U /* FILE_TRAVERSE */ |
@@ -447,10 +277,9 @@ struct WindowsRootPath final {
             ErrorCode::Validation, "Windows project root must be a real directory, not a reparse point.");
     }
 
-    for (const auto& component_path : relative_parent) {
-        const auto component = component_path.native();
-        if (component.empty() || component == L".") continue;
-        if (component == L".." || !is_safe_windows_project_filename(component)) {
+    for (std::size_t index = 0U; index + 1U < root_path.components.size(); ++index) {
+        const auto& component = root_path.components[index];
+        if (!detail::is_safe_windows_project_component(component)) {
             return Result<WindowsProjectDestination>::failure(
                 ErrorCode::InvalidArgument,
                 "Windows project destination contains an unsafe directory component.");

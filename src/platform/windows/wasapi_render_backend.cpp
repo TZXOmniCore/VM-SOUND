@@ -562,9 +562,25 @@ struct WasapiRenderBackend::Impl final {
         }
         std::unique_ptr<WAVEFORMATEX, TaskMemDeleter> closest_match(raw_closest_match);
 
+        // Only AUDCLNT_E_UNSUPPORTED_FORMAT means the requested format was
+        // rejected normally and the endpoint mix format should be used. Other
+        // HRESULTs indicate a real negotiation failure and must not be masked
+        // by silently falling back to GetMixFormat().
+        if (FAILED(support_result) &&
+            support_result != AUDCLNT_E_UNSUPPORTED_FORMAT) {
+            report_initialization_failure(
+                describe_hresult("IAudioClient::IsFormatSupported", support_result));
+            return false;
+        }
+        if (support_result == S_FALSE && !closest_match) {
+            report_initialization_failure(
+                "IAudioClient::IsFormatSupported returned S_FALSE without a closest-match format.");
+            return false;
+        }
+
         const WAVEFORMATEX* selected_format = mix_format.get();
         if (support_result == S_OK) selected_format = &desired.Format;
-        else if (support_result == S_FALSE && closest_match) selected_format = closest_match.get();
+        else if (support_result == S_FALSE) selected_format = closest_match.get();
 
         const auto selected_size = wave_format_size(selected_format);
         if (selected_size < sizeof(WAVEFORMATEX) || selected_size > 1024U) {

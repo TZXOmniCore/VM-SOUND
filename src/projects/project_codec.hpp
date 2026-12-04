@@ -9,6 +9,7 @@ namespace vmsound::projects {
 class ProjectCodec final {
 public:
     static constexpr std::size_t kMaximumDocumentBytes = 64U * 1024U * 1024U;
+    static constexpr std::size_t kMaximumJsonNestingDepth = 128U;
 
     [[nodiscard]] static core::Result<void> validate(const ProjectDocument& document);
     [[nodiscard]] static core::Result<std::string> encode(const ProjectDocument& document);

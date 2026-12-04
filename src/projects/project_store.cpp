@@ -6,8 +6,7 @@
 #include "projects/detail/windows_project_path.hpp"
 
 #include <algorithm>
-#include <atomic>
-#include <chrono>
+#include <array>
 #include <cstdint>
 #include <cstddef>
 #include <cstring>
@@ -24,12 +23,16 @@
 #define NOMINMAX
 #endif
 #include <Windows.h>
+#include <bcrypt.h>
 #include <winternl.h>
 #else
 #include <cerrno>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#if defined(__linux__)
+#include <sys/random.h>
+#endif
 #endif
 
 namespace vmsound::projects {
@@ -37,11 +40,91 @@ namespace {
 using core::ErrorCode;
 using core::Result;
 
-std::atomic<std::uint64_t> g_temp_sequence{0};
 
 [[nodiscard]] bool contains_embedded_nul(const std::filesystem::path& path) {
     const auto native = path.native();
     return native.find(std::filesystem::path::value_type{}) != native.npos;
+}
+
+[[nodiscard]] Result<std::string> make_temporary_project_name() {
+    std::array<unsigned char, 16U> random_bytes{};
+#ifdef _WIN32
+    const NTSTATUS status = BCryptGenRandom(
+        nullptr,
+        random_bytes.data(),
+        static_cast<ULONG>(random_bytes.size()),
+        BCRYPT_USE_SYSTEM_PREFERRED_RNG);
+    if (status < 0) {
+        return Result<std::string>::failure(
+            ErrorCode::Io,
+            "Unable to generate a secure temporary project name. NTSTATUS: " +
+                std::to_string(static_cast<unsigned long>(status)));
+    }
+#elif defined(__linux__)
+    std::size_t offset = 0U;
+    while (offset < random_bytes.size()) {
+        const auto received = ::getrandom(
+            random_bytes.data() + offset, random_bytes.size() - offset, 0U);
+        if (received < 0) {
+            if (errno == EINTR) continue;
+            const int error = errno;
+            return Result<std::string>::failure(
+                ErrorCode::Io, "Unable to generate a secure temporary project name: " +
+                    std::error_code(error, std::generic_category()).message());
+        }
+        if (received == 0) {
+            return Result<std::string>::failure(
+                ErrorCode::Io, "The system random source returned no data.");
+        }
+        offset += static_cast<std::size_t>(received);
+    }
+#else
+    const int random_descriptor = ::open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+    if (random_descriptor < 0) {
+        const int error = errno;
+        return Result<std::string>::failure(
+            ErrorCode::Io, "Unable to open the system random source: " +
+                std::error_code(error, std::generic_category()).message());
+    }
+
+    std::size_t offset = 0U;
+    while (offset < random_bytes.size()) {
+        const auto received = ::read(
+            random_descriptor, random_bytes.data() + offset, random_bytes.size() - offset);
+        if (received < 0) {
+            if (errno == EINTR) continue;
+            const int error = errno;
+            (void)::close(random_descriptor);
+            return Result<std::string>::failure(
+                ErrorCode::Io, "Unable to read the system random source: " +
+                    std::error_code(error, std::generic_category()).message());
+        }
+        if (received == 0) {
+            (void)::close(random_descriptor);
+            return Result<std::string>::failure(
+                ErrorCode::Io, "The system random source returned no data.");
+        }
+        offset += static_cast<std::size_t>(received);
+    }
+
+    if (::close(random_descriptor) != 0) {
+        const int error = errno;
+        return Result<std::string>::failure(
+            ErrorCode::Io, "Unable to close the system random source: " +
+                std::error_code(error, std::generic_category()).message());
+    }
+#endif
+
+    constexpr char kHexDigits[] = "0123456789abcdef";
+    std::string name;
+    name.reserve(16U + random_bytes.size() * 2U + 4U);
+    name.append(".vmsound-project-");
+    for (const unsigned char byte : random_bytes) {
+        name.push_back(kHexDigits[(byte >> 4U) & 0x0fU]);
+        name.push_back(kHexDigits[byte & 0x0fU]);
+    }
+    name.append(".tmp");
+    return Result<std::string>::success(std::move(name));
 }
 
 [[nodiscard]] bool try_resize_project_contents(
@@ -504,10 +587,11 @@ struct PosixProjectDestination final {
     std::string temporary_name;
     ScopedFileDescriptor temporary_file(-1);
     for (unsigned int attempt = 0U; attempt < maximum_attempts; ++attempt) {
-        const auto sequence = g_temp_sequence.fetch_add(1U, std::memory_order_relaxed);
-        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-        temporary_name = ".vmsound-project-" + std::to_string(stamp) + "." +
-            std::to_string(sequence) + ".tmp";
+        auto name_result = make_temporary_project_name();
+        if (!name_result) {
+            return Result<void>::failure(name_result.error().code, name_result.error().message);
+        }
+        temporary_name = std::move(name_result).value();
         const int descriptor = ::openat(
             parent.directory.get(), temporary_name.c_str(),
             O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
@@ -620,12 +704,11 @@ struct PosixProjectDestination final {
     }
     auto parent = std::move(parent_result).value();
 
-    const auto sequence = g_temp_sequence.fetch_add(1U, std::memory_order_relaxed);
-    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-    const std::wstring temporary_name =
-        L".vmsound-project-" + std::to_wstring(GetCurrentProcessId()) + L"." +
-        std::to_wstring(GetCurrentThreadId()) + L"." + std::to_wstring(stamp) + L"." +
-        std::to_wstring(sequence) + L".tmp";
+    auto name_result = make_temporary_project_name();
+    if (!name_result) {
+        return Result<void>::failure(name_result.error().code, name_result.error().message);
+    }
+    std::wstring temporary_name(name_result.value().begin(), name_result.value().end());
 
     constexpr ULONG kFileCreate = 0x00000002U;
     constexpr ULONG kFileWriteThrough = 0x00000002U;

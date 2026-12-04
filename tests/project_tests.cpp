@@ -134,6 +134,30 @@ TEST_CASE("Project codec rejects unsupported versions and unsafe paths") {
     REQUIRE(unsafe_path.error().code == vmsound::core::ErrorCode::Validation);
 }
 
+TEST_CASE("Project codec rejects platform-independent unsafe media paths") {
+    using namespace vmsound::projects;
+    const std::array<std::string, 5U> unsafe_paths{
+        R"(..\outside.wav)",
+        R"(C:\outside.wav)",
+        R"(\\server\share\audio.wav)",
+        R"(/absolute/audio.wav)",
+        R"(Media\..\..\outside.wav)"
+    };
+
+    for (const auto& path : unsafe_paths) {
+        auto document = make_project();
+        document.assets.front().relative_path = path;
+        const auto validation = ProjectCodec::validate(document);
+        INFO("Rejected unsafe path: " << path);
+        REQUIRE_FALSE(validation);
+        REQUIRE(validation.error().code == vmsound::core::ErrorCode::Validation);
+    }
+
+    auto document = make_project();
+    document.assets.front().relative_path = R"(Media\audio\lead.wav)";
+    REQUIRE(ProjectCodec::validate(document));
+}
+
 TEST_CASE("Project codec reports malformed JSON without throwing") {
     const auto decoded = vmsound::projects::ProjectCodec::decode("{not-json");
     REQUIRE_FALSE(decoded);

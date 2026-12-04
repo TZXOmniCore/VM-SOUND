@@ -1,5 +1,6 @@
 #include "audio/wav_decoder.hpp"
 
+#include <algorithm>
 #include <bit>
 #include <cerrno>
 #include <cmath>

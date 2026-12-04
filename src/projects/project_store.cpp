@@ -211,22 +211,143 @@ Result<ProjectDocument> ProjectStore::load(const std::filesystem::path& source) 
     if (source.empty())
         return Result<ProjectDocument>::failure(ErrorCode::InvalidArgument, "A project source file is required.");
 
-    std::error_code fs_error;
-    const auto size = std::filesystem::file_size(source, fs_error);
-    if (fs_error)
-        return Result<ProjectDocument>::failure(ErrorCode::Io, "Unable to inspect project file: " + fs_error.message());
-    if (size > kMaximumProjectFileBytes)
-        return Result<ProjectDocument>::failure(ErrorCode::Validation, "Project file exceeds the 64 MiB safety limit.");
-
-    std::ifstream stream(source, std::ios::binary | std::ios::in);
-    if (!stream) return Result<ProjectDocument>::failure(ErrorCode::Io, "Unable to open project file.");
-
-    std::string contents(static_cast<std::size_t>(size), '\0');
-    if (!contents.empty()) {
-        stream.read(contents.data(), static_cast<std::streamsize>(contents.size()));
-        if (!stream || static_cast<std::size_t>(stream.gcount()) != contents.size())
-            return Result<ProjectDocument>::failure(ErrorCode::Io, "Project file could not be read completely.");
+    std::string contents;
+#ifdef _WIN32
+    const HANDLE file = CreateFileW(
+        source.c_str(),
+        GENERIC_READ,
+        FILE_SHARE_READ,
+        nullptr,
+        OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN,
+        nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return Result<ProjectDocument>::failure(
+            ErrorCode::Io, "Unable to open project file. Win32 error: " +
+                std::to_string(GetLastError()));
     }
+
+    FILE_ATTRIBUTE_TAG_INFO attributes{};
+    FILE_STANDARD_INFO information{};
+    bool metadata_valid =
+        GetFileInformationByHandleEx(file, FileAttributeTagInfo, &attributes, sizeof(attributes)) != 0 &&
+        GetFileInformationByHandleEx(file, FileStandardInfo, &information, sizeof(information)) != 0 &&
+        (attributes.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0U &&
+        information.Directory == FALSE &&
+        information.EndOfFile.QuadPart >= 0 &&
+        static_cast<std::uint64_t>(information.EndOfFile.QuadPart) <= kMaximumProjectFileBytes;
+
+    if (!metadata_valid) {
+        const DWORD error = GetLastError();
+        CloseHandle(file);
+        return Result<ProjectDocument>::failure(
+            ErrorCode::Validation,
+            "Project source must be a regular non-reparse file no larger than 64 MiB. Win32 error: " +
+                std::to_string(error));
+    }
+
+    const auto expected_size = static_cast<std::size_t>(information.EndOfFile.QuadPart);
+    contents.resize(expected_size);
+    std::size_t offset = 0U;
+    bool read_succeeded = true;
+    while (offset < expected_size) {
+        const auto chunk_size = static_cast<DWORD>(std::min<std::size_t>(
+            expected_size - offset, static_cast<std::size_t>(std::numeric_limits<DWORD>::max())));
+        DWORD bytes_read = 0U;
+        if (ReadFile(file, contents.data() + offset, chunk_size, &bytes_read, nullptr) == 0 ||
+            bytes_read == 0U) {
+            read_succeeded = false;
+            break;
+        }
+        offset += bytes_read;
+    }
+
+    char extra_byte = 0;
+    DWORD extra_bytes_read = 0U;
+    if (read_succeeded &&
+        (ReadFile(file, &extra_byte, 1U, &extra_bytes_read, nullptr) == 0 || extra_bytes_read != 0U)) {
+        read_succeeded = false;
+    }
+    const DWORD read_error = read_succeeded ? ERROR_SUCCESS : GetLastError();
+    const BOOL closed = CloseHandle(file);
+    if (!read_succeeded || closed == 0) {
+        return Result<ProjectDocument>::failure(
+            ErrorCode::Io, "Project file changed or could not be read completely. Win32 error: " +
+                std::to_string(read_succeeded ? GetLastError() : read_error));
+    }
+#else
+    int flags = O_RDONLY;
+#ifdef O_CLOEXEC
+    flags |= O_CLOEXEC;
+#endif
+#ifdef O_NOFOLLOW
+    flags |= O_NOFOLLOW;
+#else
+    return Result<ProjectDocument>::failure(
+        ErrorCode::Io, "Safe project loading requires O_NOFOLLOW support on this platform.");
+#endif
+    const int file = ::open(source.c_str(), flags);
+    if (file < 0) {
+        const int error = errno;
+        return Result<ProjectDocument>::failure(
+            ErrorCode::Io, "Unable to safely open project file: " +
+                std::error_code(error, std::generic_category()).message());
+    }
+
+    struct stat information{};
+    if (::fstat(file, &information) != 0 || !S_ISREG(information.st_mode) ||
+        information.st_size < 0 ||
+        static_cast<std::uint64_t>(information.st_size) > kMaximumProjectFileBytes) {
+        const int error = errno;
+        (void)::close(file);
+        return Result<ProjectDocument>::failure(
+            ErrorCode::Validation,
+            "Project source must be a regular non-symlink file no larger than 64 MiB: " +
+                std::error_code(error, std::generic_category()).message());
+    }
+
+    const auto expected_size = static_cast<std::size_t>(information.st_size);
+    contents.resize(expected_size);
+    std::size_t offset = 0U;
+    bool read_succeeded = true;
+    int read_error = 0;
+    while (offset < expected_size) {
+        const auto bytes_read = ::read(file, contents.data() + offset, expected_size - offset);
+        if (bytes_read < 0) {
+            if (errno == EINTR) continue;
+            read_succeeded = false;
+            read_error = errno;
+            break;
+        }
+        if (bytes_read == 0) {
+            read_succeeded = false;
+            read_error = EIO;
+            break;
+        }
+        offset += static_cast<std::size_t>(bytes_read);
+    }
+
+    char extra_byte = 0;
+    ssize_t extra_bytes_read = 0;
+    if (read_succeeded) {
+        do {
+            extra_bytes_read = ::read(file, &extra_byte, 1U);
+        } while (extra_bytes_read < 0 && errno == EINTR);
+        if (extra_bytes_read != 0) {
+            read_succeeded = false;
+            read_error = extra_bytes_read < 0 ? errno : EFBIG;
+        }
+    }
+    if (::close(file) != 0 && read_succeeded) {
+        read_succeeded = false;
+        read_error = errno;
+    }
+    if (!read_succeeded) {
+        return Result<ProjectDocument>::failure(
+            ErrorCode::Io, "Project file changed or could not be read completely: " +
+                std::error_code(read_error, std::generic_category()).message());
+    }
+#endif
     return ProjectCodec::decode(contents);
 }
 } // namespace vmsound::projects

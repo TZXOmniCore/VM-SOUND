@@ -62,6 +62,181 @@ public:
 private:
     int descriptor_;
 };
+
+struct PosixProjectDestination final {
+    ScopedFileDescriptor directory;
+    std::string filename;
+
+    PosixProjectDestination(int descriptor, std::string name)
+        : directory(descriptor), filename(std::move(name)) {}
+};
+
+[[nodiscard]] Result<PosixProjectDestination> open_project_parent_directory(
+    const std::filesystem::path& destination) {
+    std::error_code path_error;
+    const auto absolute_path = destination.is_absolute()
+        ? destination
+        : std::filesystem::current_path(path_error) / destination;
+    if (path_error) {
+        return Result<PosixProjectDestination>::failure(
+            ErrorCode::Io, "Unable to resolve project destination: " + path_error.message());
+    }
+
+    const auto filename_path = absolute_path.filename();
+    const auto filename = filename_path.native();
+    if (filename.empty() || filename == "." || filename == "..") {
+        return Result<PosixProjectDestination>::failure(
+            ErrorCode::InvalidArgument, "A project destination file name is required.");
+    }
+
+    const int root = ::open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (root < 0) {
+        const int error = errno;
+        return Result<PosixProjectDestination>::failure(
+            ErrorCode::Io, "Unable to open filesystem root: " +
+                std::error_code(error, std::generic_category()).message());
+    }
+    ScopedFileDescriptor current(root);
+
+    for (const auto& component_path : absolute_path.parent_path().relative_path()) {
+        const auto component = component_path.native();
+        if (component.empty() || component == ".") continue;
+        if (component == "..") {
+            return Result<PosixProjectDestination>::failure(
+                ErrorCode::InvalidArgument,
+                "Project destination must not contain parent-directory traversal.");
+        }
+
+        const int flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+        int next = ::openat(current.get(), component.c_str(), flags);
+        if (next < 0 && errno == ENOENT) {
+            if (::mkdirat(current.get(), component.c_str(), S_IRWXU) != 0 && errno != EEXIST) {
+                const int error = errno;
+                return Result<PosixProjectDestination>::failure(
+                    ErrorCode::Io, "Unable to create project directory: " +
+                        std::error_code(error, std::generic_category()).message());
+            }
+            next = ::openat(current.get(), component.c_str(), flags);
+        }
+        if (next < 0) {
+            const int error = errno;
+            return Result<PosixProjectDestination>::failure(
+                ErrorCode::Io, "Project directory contains an inaccessible or linked component: " +
+                    std::error_code(error, std::generic_category()).message());
+        }
+
+        struct stat information{};
+        if (::fstat(next, &information) != 0 || !S_ISDIR(information.st_mode)) {
+            const int error = errno;
+            (void)::close(next);
+            return Result<PosixProjectDestination>::failure(
+                ErrorCode::Io, "Project destination component is not a directory: " +
+                    std::error_code(error, std::generic_category()).message());
+        }
+        current.close();
+        current = ScopedFileDescriptor(next);
+    }
+
+    const int directory = current.get();
+    const int retained = ::dup(directory);
+    if (retained < 0) {
+        const int error = errno;
+        return Result<PosixProjectDestination>::failure(
+            ErrorCode::Io, "Unable to retain project directory handle: " +
+                std::error_code(error, std::generic_category()).message());
+    }
+    return Result<PosixProjectDestination>::success(
+        PosixProjectDestination(retained, filename));
+}
+
+[[nodiscard]] Result<void> save_project_posix(
+    const std::filesystem::path& destination, const std::string& contents) {
+    auto parent_result = open_project_parent_directory(destination);
+    if (!parent_result) {
+        return Result<void>::failure(parent_result.error().code, parent_result.error().message);
+    }
+    auto parent = std::move(parent_result).value();
+
+    constexpr unsigned int maximum_attempts = 32U;
+    std::string temporary_name;
+    ScopedFileDescriptor temporary_file(-1);
+    for (unsigned int attempt = 0U; attempt < maximum_attempts; ++attempt) {
+        const auto sequence = g_temp_sequence.fetch_add(1U, std::memory_order_relaxed);
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        temporary_name = parent.filename + ".tmp." + std::to_string(stamp) + "." +
+            std::to_string(sequence);
+        const int descriptor = ::openat(
+            parent.directory.get(), temporary_name.c_str(),
+            O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+            S_IRUSR | S_IWUSR);
+        if (descriptor >= 0) {
+            temporary_file = ScopedFileDescriptor(descriptor);
+            break;
+        }
+        const int error = errno;
+        if (error != EEXIST) {
+            return Result<void>::failure(
+                ErrorCode::Io, "Unable to exclusively create temporary project file: " +
+                    std::error_code(error, std::generic_category()).message());
+        }
+    }
+    if (temporary_file.get() < 0) {
+        return Result<void>::failure(
+            ErrorCode::Io, "Unable to allocate a unique temporary project file.");
+    }
+
+    std::size_t offset = 0U;
+    while (offset < contents.size()) {
+        const auto written = ::write(
+            temporary_file.get(), contents.data() + offset, contents.size() - offset);
+        if (written < 0) {
+            if (errno == EINTR) continue;
+            const int error = errno;
+            (void)::unlinkat(parent.directory.get(), temporary_name.c_str(), 0);
+            return Result<void>::failure(
+                ErrorCode::Io, "Unable to write temporary project file: " +
+                    std::error_code(error, std::generic_category()).message());
+        }
+        if (written == 0) {
+            (void)::unlinkat(parent.directory.get(), temporary_name.c_str(), 0);
+            return Result<void>::failure(
+                ErrorCode::Io, "Unable to complete temporary project file write.");
+        }
+        offset += static_cast<std::size_t>(written);
+    }
+
+    if (::fsync(temporary_file.get()) != 0) {
+        const int error = errno;
+        (void)::unlinkat(parent.directory.get(), temporary_name.c_str(), 0);
+        return Result<void>::failure(
+            ErrorCode::Io, "Unable to synchronize temporary project file: " +
+                std::error_code(error, std::generic_category()).message());
+    }
+    if (temporary_file.close() != 0) {
+        const int error = errno;
+        (void)::unlinkat(parent.directory.get(), temporary_name.c_str(), 0);
+        return Result<void>::failure(
+            ErrorCode::Io, "Unable to close temporary project file: " +
+                std::error_code(error, std::generic_category()).message());
+    }
+
+    if (::renameat(
+            parent.directory.get(), temporary_name.c_str(),
+            parent.directory.get(), parent.filename.c_str()) != 0) {
+        const int error = errno;
+        (void)::unlinkat(parent.directory.get(), temporary_name.c_str(), 0);
+        return Result<void>::failure(
+            ErrorCode::Io, "Unable to atomically replace project file: " +
+                std::error_code(error, std::generic_category()).message());
+    }
+    if (::fsync(parent.directory.get()) != 0) {
+        const int error = errno;
+        return Result<void>::failure(
+            ErrorCode::Io, "Project was replaced but its directory could not be synchronized: " +
+                std::error_code(error, std::generic_category()).message());
+    }
+    return Result<void>::success();
+}
 #endif
 
 [[nodiscard]] std::filesystem::path make_temp_path(
@@ -218,6 +393,9 @@ Result<void> ProjectStore::save(const std::filesystem::path& destination, const 
 
     const auto encoded = ProjectCodec::encode(document);
     if (!encoded) return Result<void>::failure(encoded.error().code, encoded.error().message);
+#ifndef _WIN32
+    return save_project_posix(destination, encoded.value());
+#else
 
     std::error_code fs_error;
     const auto parent = destination.parent_path();
@@ -240,6 +418,7 @@ Result<void> ProjectStore::save(const std::filesystem::path& destination, const 
         return replaced;
     }
     return Result<void>::success();
+#endif
 }
 
 Result<ProjectDocument> ProjectStore::load(const std::filesystem::path& source) {

@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 namespace vmsound::audio {
 
@@ -50,7 +51,7 @@ public:
     [[nodiscard]] double duration_seconds() const noexcept;
 
     // Real-time safe: no allocations, locks, I/O, logging or exceptions.
-    // Uses a precomputed 64-tap Blackman-windowed sinc table for sample-rate conversion.
+    // Uses a precomputed 64-to-2048-tap Blackman-windowed sinc table for sample-rate conversion.
     void process(const AudioProcessContext& context) noexcept override;
 
 private:

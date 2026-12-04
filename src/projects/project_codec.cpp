@@ -17,9 +17,39 @@ using core::Result;
             std::string(field) + " must be non-empty and within its length limit.");
     return Result<void>::success();
 }
+
+[[nodiscard]] bool is_windows_reserved_component(const std::string& component) {
+    // Windows reserves device names even when an extension is present (for
+    // example, NUL.wav). Compare the stem case-insensitively and in ASCII.
+    const auto extension = component.find('.');
+    const auto stem = component.substr(0U, extension);
+    std::string uppercase;
+    uppercase.reserve(stem.size());
+    for (const unsigned char character : stem) {
+        if (character >= static_cast<unsigned char>('a') &&
+            character <= static_cast<unsigned char>('z')) {
+            uppercase.push_back(static_cast<char>(character - ('a' - 'A')));
+        } else {
+            uppercase.push_back(static_cast<char>(character));
+        }
+    }
+
+    if (uppercase == "CON" || uppercase == "PRN" || uppercase == "AUX" ||
+        uppercase == "NUL" || uppercase == "CONIN$" || uppercase == "CONOUT$") {
+        return true;
+    }
+    if (uppercase.size() == 4U &&
+        (uppercase.compare(0U, 3U, "COM") == 0 ||
+         uppercase.compare(0U, 3U, "LPT") == 0) &&
+        uppercase[3] >= '1' && uppercase[3] <= '9') {
+        return true;
+    }
+    return false;
+}
+
 [[nodiscard]] bool is_safe_relative_path(const std::string& value) {
-    // Project files are portable: validate both separator styles regardless
-    // of the host OS so a path accepted on POSIX cannot become traversal on Windows.
+    // Project paths are portable: validate both separator styles regardless
+    // of host OS, including Windows filename rules, before resolving them.
     if (value.empty() || value.front() == '/' || value.front() == '\\') return false;
     if (value.find(':') != std::string::npos) return false; // drive roots and NTFS alternate streams
 
@@ -28,11 +58,22 @@ using core::Result;
         if (index < value.size()) {
             const auto character = static_cast<unsigned char>(value[index]);
             if (character == 0U || character < 0x20U) return false;
-            if (value[index] != '/' && value[index] != '\\') continue;
+            if (value[index] != '/' && value[index] != '\\') {
+                // These characters are not legal in ordinary Win32 file names.
+                if (value[index] == '<' || value[index] == '>' || value[index] == '"' ||
+                    value[index] == '|' || value[index] == '?' || value[index] == '*') {
+                    return false;
+                }
+                continue;
+            }
         }
 
         const auto component = value.substr(component_start, index - component_start);
-        if (component.empty() || component == "." || component == "..") return false;
+        if (component.empty() || component == "." || component == ".." ||
+            component.back() == '.' || component.back() == ' ' ||
+            is_windows_reserved_component(component)) {
+            return false;
+        }
         component_start = index + 1U;
     }
     return true;
@@ -73,7 +114,7 @@ Result<void> ProjectCodec::validate(const ProjectDocument& document) {
             return Result<void>::failure(ErrorCode::Validation, "Media asset ids must be unique.");
         if (asset.relative_path.size() > 1024U || !is_safe_relative_path(asset.relative_path))
             return Result<void>::failure(ErrorCode::Validation,
-                "Media asset paths must be safe relative paths without parent traversal.");
+                "Media asset paths must be safe portable relative paths without traversal or reserved names.");
         if (asset.source_sample_rate > 384000U || asset.channels > 64U)
             return Result<void>::failure(ErrorCode::Validation, "Media asset audio metadata is out of range.");
         if (!std::isfinite(asset.duration_seconds) || asset.duration_seconds < 0.0 ||

@@ -1,6 +1,7 @@
 #include "audio/clip_playback_processor.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <exception>
 #include <new>

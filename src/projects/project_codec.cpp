@@ -93,47 +93,47 @@ using core::Result;
 
 Result<void> ProjectCodec::validate(const ProjectDocument& document) {
     try {
-    if (document.schema_version != kCurrentProjectSchemaVersion)
-        return Result<void>::failure(ErrorCode::UnsupportedVersion, "Unsupported project schema version.");
-    if (auto r = validate_text(document.id, 128, "Project id"); !r) return r;
-    if (auto r = validate_text(document.name, 256, "Project name"); !r) return r;
-    if (document.settings.sample_rate < 8000U || document.settings.sample_rate > 384000U)
-        return Result<void>::failure(ErrorCode::Validation, "Project sample rate is out of range.");
-    if (!std::isfinite(document.settings.tempo_bpm) ||
-        document.settings.tempo_bpm < 20.0 || document.settings.tempo_bpm > 400.0)
-        return Result<void>::failure(ErrorCode::Validation, "Project tempo must be between 20 and 400 BPM.");
-    if (document.tracks.size() > 512U)
-        return Result<void>::failure(ErrorCode::Validation, "A project cannot contain more than 512 tracks.");
-    if (document.assets.size() > 10000U)
-        return Result<void>::failure(ErrorCode::Validation, "A project cannot contain more than 10000 media references.");
+        if (document.schema_version != kCurrentProjectSchemaVersion)
+            return Result<void>::failure(ErrorCode::UnsupportedVersion, "Unsupported project schema version.");
+        if (auto r = validate_text(document.id, 128, "Project id"); !r) return r;
+        if (auto r = validate_text(document.name, 256, "Project name"); !r) return r;
+        if (document.settings.sample_rate < 8000U || document.settings.sample_rate > 384000U)
+            return Result<void>::failure(ErrorCode::Validation, "Project sample rate is out of range.");
+        if (!std::isfinite(document.settings.tempo_bpm) ||
+            document.settings.tempo_bpm < 20.0 || document.settings.tempo_bpm > 400.0)
+            return Result<void>::failure(ErrorCode::Validation, "Project tempo must be between 20 and 400 BPM.");
+        if (document.tracks.size() > 512U)
+            return Result<void>::failure(ErrorCode::Validation, "A project cannot contain more than 512 tracks.");
+        if (document.assets.size() > 10000U)
+            return Result<void>::failure(ErrorCode::Validation, "A project cannot contain more than 10000 media references.");
 
-    std::unordered_set<std::string> track_ids;
-    for (const auto& track : document.tracks) {
-        if (auto r = validate_text(track.id, 128, "Track id"); !r) return r;
-        if (auto r = validate_text(track.name, 128, "Track name"); !r) return r;
-        if (!track_ids.insert(track.id).second)
-            return Result<void>::failure(ErrorCode::Validation, "Track ids must be unique.");
-        if (!std::isfinite(track.gain_db) || track.gain_db < -120.0F || track.gain_db > 24.0F)
-            return Result<void>::failure(ErrorCode::Validation, "Track gain must be between -120 and +24 dB.");
-        if (!std::isfinite(track.pan) || track.pan < -1.0F || track.pan > 1.0F)
-            return Result<void>::failure(ErrorCode::Validation, "Track pan must be between -1 and +1.");
-    }
+        std::unordered_set<std::string> track_ids;
+        for (const auto& track : document.tracks) {
+            if (auto r = validate_text(track.id, 128, "Track id"); !r) return r;
+            if (auto r = validate_text(track.name, 128, "Track name"); !r) return r;
+            if (!track_ids.insert(track.id).second)
+                return Result<void>::failure(ErrorCode::Validation, "Track ids must be unique.");
+            if (!std::isfinite(track.gain_db) || track.gain_db < -120.0F || track.gain_db > 24.0F)
+                return Result<void>::failure(ErrorCode::Validation, "Track gain must be between -120 and +24 dB.");
+            if (!std::isfinite(track.pan) || track.pan < -1.0F || track.pan > 1.0F)
+                return Result<void>::failure(ErrorCode::Validation, "Track pan must be between -1 and +1.");
+        }
 
-    std::unordered_set<std::string> asset_ids;
-    for (const auto& asset : document.assets) {
-        if (auto r = validate_text(asset.id, 128, "Asset id"); !r) return r;
-        if (!asset_ids.insert(asset.id).second)
-            return Result<void>::failure(ErrorCode::Validation, "Media asset ids must be unique.");
-        if (asset.relative_path.size() > 1024U || !is_safe_relative_path(asset.relative_path))
-            return Result<void>::failure(ErrorCode::Validation,
-                "Media asset paths must be safe portable relative paths without traversal or reserved names.");
-        if (asset.source_sample_rate > 384000U || asset.channels > 64U)
-            return Result<void>::failure(ErrorCode::Validation, "Media asset audio metadata is out of range.");
-        if (!std::isfinite(asset.duration_seconds) || asset.duration_seconds < 0.0 ||
-            asset.duration_seconds > static_cast<double>(std::numeric_limits<std::uint32_t>::max()))
-            return Result<void>::failure(ErrorCode::Validation, "Media asset duration is invalid.");
-    }
-    return Result<void>::success();
+        std::unordered_set<std::string> asset_ids;
+        for (const auto& asset : document.assets) {
+            if (auto r = validate_text(asset.id, 128, "Asset id"); !r) return r;
+            if (!asset_ids.insert(asset.id).second)
+                return Result<void>::failure(ErrorCode::Validation, "Media asset ids must be unique.");
+            if (asset.relative_path.size() > 1024U || !is_safe_relative_path(asset.relative_path))
+                return Result<void>::failure(ErrorCode::Validation,
+                    "Media asset paths must be safe portable relative paths without traversal or reserved names.");
+            if (asset.source_sample_rate > 384000U || asset.channels > 64U)
+                return Result<void>::failure(ErrorCode::Validation, "Media asset audio metadata is out of range.");
+            if (!std::isfinite(asset.duration_seconds) || asset.duration_seconds < 0.0 ||
+                asset.duration_seconds > static_cast<double>(std::numeric_limits<std::uint32_t>::max()))
+                return Result<void>::failure(ErrorCode::Validation, "Media asset duration is invalid.");
+        }
+        return Result<void>::success();
     } catch (const std::bad_alloc&) {
         return Result<void>::failure(ErrorCode::Io, "Insufficient memory to validate project data.");
     } catch (const std::length_error&) {

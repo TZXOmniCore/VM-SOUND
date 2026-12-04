@@ -216,9 +216,9 @@ private:
         uppercase == L"NUL" || uppercase == L"CONIN$" || uppercase == L"CONOUT$") {
         return false;
     }
-    if (uppercase == L"COM\\u00B9" || uppercase == L"COM\\u00B2" ||
-        uppercase == L"COM\\u00B3" || uppercase == L"LPT\\u00B9" ||
-        uppercase == L"LPT\\u00B2" || uppercase == L"LPT\\u00B3") {
+    if (uppercase == L"COM\u00B9" || uppercase == L"COM\u00B2" ||
+        uppercase == L"COM\u00B3" || uppercase == L"LPT\u00B9" ||
+        uppercase == L"LPT\u00B2" || uppercase == L"LPT\u00B3") {
         return false;
     }
     if (uppercase.size() == 4U &&

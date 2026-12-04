@@ -319,6 +319,34 @@ TEST_CASE("Project codec enforces track and asset collection limits before copyi
     REQUIRE(too_many_assets.error().code == vmsound::core::ErrorCode::Validation);
 }
 
+TEST_CASE("Project codec accepts track and asset collections at their exact limits") {
+    using namespace vmsound::projects;
+    auto document = make_project();
+
+    document.tracks.reserve(ProjectCodec::kMaximumTracks);
+    while (document.tracks.size() < ProjectCodec::kMaximumTracks) {
+        const auto index = document.tracks.size();
+        document.tracks.push_back({
+            "track-" + std::to_string(index), "Track", 0.0F, 0.0F, false, false});
+    }
+
+    document.assets.reserve(ProjectCodec::kMaximumAssets);
+    while (document.assets.size() < ProjectCodec::kMaximumAssets) {
+        const auto index = document.assets.size();
+        document.assets.push_back({
+            "asset-" + std::to_string(index),
+            "Media/audio/asset-" + std::to_string(index) + ".wav",
+            48000U, 2U, 1.0});
+    }
+
+    const auto encoded = ProjectCodec::encode(document);
+    REQUIRE(encoded);
+    const auto decoded = ProjectCodec::decode(encoded.value());
+    REQUIRE(decoded);
+    REQUIRE(decoded.value().tracks.size() == ProjectCodec::kMaximumTracks);
+    REQUIRE(decoded.value().assets.size() == ProjectCodec::kMaximumAssets);
+}
+
 TEST_CASE("Project codec rejects oversized JSON before parsing") {
     using namespace vmsound::projects;
     std::string oversized(ProjectCodec::kMaximumDocumentBytes + 1U, ' ');

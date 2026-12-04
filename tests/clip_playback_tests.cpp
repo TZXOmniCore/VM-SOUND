@@ -284,3 +284,34 @@ TEST_CASE("Clip playback rejects non-finite output sample rates without advancin
         REQUIRE(processor->position_frames() == 0U);
     }
 }
+
+TEST_CASE("Clip playback publishes an accepted seek while an invalid callback rate emits silence") {
+    using namespace vmsound::audio;
+
+    auto processor = make_playback_processor(
+        make_audio_clip(48000U, 1U, {0.125F, 0.25F, 0.5F, 0.75F}));
+    REQUIRE(processor != nullptr);
+    REQUIRE(processor->play());
+
+    std::array<float, 1> initial_output{};
+    float* initial_channels[] = {initial_output.data()};
+    const AudioProcessContext initial_context{
+        nullptr, initial_channels, 0U, 1U, 1U, 48000.0};
+    processor->process(initial_context);
+    REQUIRE(initial_output[0] == 0.125F);
+    REQUIRE(processor->position_frames() == 1U);
+
+    REQUIRE(processor->seek_to_frame(3U));
+
+    std::array<float, 2> silent_output{9.0F, 9.0F};
+    float* silent_channels[] = {silent_output.data()};
+    const AudioProcessContext invalid_context{
+        nullptr, silent_channels, 0U, 1U, 2U, 0.0};
+    processor->process(invalid_context);
+
+    REQUIRE(silent_output[0] == 0.0F);
+    REQUIRE(silent_output[1] == 0.0F);
+    REQUIRE(processor->state() == ClipPlaybackState::Playing);
+    REQUIRE(processor->position_frames() == 3U);
+}
+

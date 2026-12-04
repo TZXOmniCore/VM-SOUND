@@ -239,6 +239,9 @@ private:
         native_root = L"\\??\\UNC\\" + root.substr(8U);
     } else if (root.rfind(L"\\\\?\\", 0U) == 0U) {
         native_root = L"\\??\\" + root.substr(4U);
+    } else if (root.rfind(L"\\\\.\\", 0U) == 0U) {
+        return Result<std::wstring>::failure(
+            ErrorCode::InvalidArgument, "Windows device namespace paths are not valid project destinations.");
     } else if (root.rfind(L"\\\\", 0U) == 0U) {
         native_root = L"\\??\\UNC\\" + root.substr(2U);
     } else if (root.size() >= 3U && root[1] == L':' &&
@@ -292,6 +295,7 @@ private:
     constexpr ACCESS_MASK kDirectoryReadAccess =
         0x0001U /* FILE_LIST_DIRECTORY */ |
         0x0020U /* FILE_TRAVERSE */ |
+        0x0040U /* FILE_DELETE_CHILD */ |
         0x0080U /* FILE_READ_ATTRIBUTES */ |
         SYNCHRONIZE;
     constexpr ACCESS_MASK kDirectoryCreateAccess =

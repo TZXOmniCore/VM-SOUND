@@ -182,6 +182,27 @@ TEST_CASE("Clip playback processor uses windowed-sinc resampling and downmixes t
     REQUIRE(processor->state() == ClipPlaybackState::Playing);
 }
 
+TEST_CASE("Clip playback handles a one-frame stereo clip without FIR edge pointer overflow") {
+    using namespace vmsound::audio;
+
+    auto processor = make_playback_processor(
+        make_audio_clip(48000U, 2U, {0.25F, -0.5F}), 8000.0);
+    REQUIRE(processor != nullptr);
+    REQUIRE(processor->play());
+
+    std::array<float, 1U> left{9.0F};
+    std::array<float, 1U> right{9.0F};
+    float* outputs[]{left.data(), right.data()};
+    const AudioProcessContext context{
+        nullptr, outputs, 0U, 2U, 1U, 8000.0};
+    processor->process(context);
+
+    REQUIRE(std::fabs(left[0] - 0.25F) < 2.0e-5F);
+    REQUIRE(std::fabs(right[0] + 0.5F) < 2.0e-5F);
+    REQUIRE(processor->position_frames() == 1U);
+    REQUIRE(processor->state() == ClipPlaybackState::Finished);
+}
+
 TEST_CASE("Clip playback preserves constant DC through short-clip FIR boundaries") {
     using namespace vmsound::audio;
 

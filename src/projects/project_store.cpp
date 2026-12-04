@@ -9,6 +9,7 @@
 #include <limits>
 #include <string>
 #include <system_error>
+#include <utility>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -28,6 +29,40 @@ using core::ErrorCode;
 using core::Result;
 
 std::atomic<std::uint64_t> g_temp_sequence{0};
+
+#ifdef _WIN32
+class ScopedFileHandle final {
+public:
+    explicit ScopedFileHandle(HANDLE handle) noexcept : handle_(handle) {}
+    ~ScopedFileHandle() { if (handle_ != INVALID_HANDLE_VALUE) (void)CloseHandle(handle_); }
+    ScopedFileHandle(const ScopedFileHandle&) = delete;
+    ScopedFileHandle& operator=(const ScopedFileHandle&) = delete;
+    [[nodiscard]] HANDLE get() const noexcept { return handle_; }
+    [[nodiscard]] BOOL close() noexcept {
+        if (handle_ == INVALID_HANDLE_VALUE) return TRUE;
+        const HANDLE handle = std::exchange(handle_, INVALID_HANDLE_VALUE);
+        return CloseHandle(handle);
+    }
+private:
+    HANDLE handle_;
+};
+#else
+class ScopedFileDescriptor final {
+public:
+    explicit ScopedFileDescriptor(int descriptor) noexcept : descriptor_(descriptor) {}
+    ~ScopedFileDescriptor() { if (descriptor_ >= 0) (void)::close(descriptor_); }
+    ScopedFileDescriptor(const ScopedFileDescriptor&) = delete;
+    ScopedFileDescriptor& operator=(const ScopedFileDescriptor&) = delete;
+    [[nodiscard]] int get() const noexcept { return descriptor_; }
+    [[nodiscard]] int close() noexcept {
+        if (descriptor_ < 0) return 0;
+        const int descriptor = std::exchange(descriptor_, -1);
+        return ::close(descriptor);
+    }
+private:
+    int descriptor_;
+};
+#endif
 
 [[nodiscard]] std::filesystem::path make_temp_path(
     const std::filesystem::path& destination,
@@ -213,7 +248,7 @@ Result<ProjectDocument> ProjectStore::load(const std::filesystem::path& source) 
 
     std::string contents;
 #ifdef _WIN32
-    const HANDLE file = CreateFileW(
+    const HANDLE raw_file = CreateFileW(
         source.c_str(),
         GENERIC_READ,
         FILE_SHARE_READ,
@@ -221,16 +256,17 @@ Result<ProjectDocument> ProjectStore::load(const std::filesystem::path& source) 
         OPEN_EXISTING,
         FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN,
         nullptr);
-    if (file == INVALID_HANDLE_VALUE) {
+    if (raw_file == INVALID_HANDLE_VALUE) {
         return Result<ProjectDocument>::failure(
             ErrorCode::Io, "Unable to open project file. Win32 error: " +
                 std::to_string(GetLastError()));
     }
 
+    ScopedFileHandle file(raw_file);
     FILE_ATTRIBUTE_TAG_INFO attributes{};
     FILE_STANDARD_INFO information{};
     bool metadata_valid =
-        GetFileInformationByHandleEx(file, FileAttributeTagInfo, &attributes, sizeof(attributes)) != 0 &&
+        GetFileInformationByHandleEx(file.get(), FileAttributeTagInfo, &attributes, sizeof(attributes)) != 0 &&
         GetFileInformationByHandleEx(file, FileStandardInfo, &information, sizeof(information)) != 0 &&
         (attributes.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0U &&
         information.Directory == FALSE &&
@@ -239,7 +275,7 @@ Result<ProjectDocument> ProjectStore::load(const std::filesystem::path& source) 
 
     if (!metadata_valid) {
         const DWORD error = GetLastError();
-        CloseHandle(file);
+        (void)file.close();
         return Result<ProjectDocument>::failure(
             ErrorCode::Validation,
             "Project source must be a regular non-reparse file no larger than 64 MiB. Win32 error: " +
@@ -254,7 +290,7 @@ Result<ProjectDocument> ProjectStore::load(const std::filesystem::path& source) 
         const auto chunk_size = static_cast<DWORD>(std::min<std::size_t>(
             expected_size - offset, static_cast<std::size_t>(std::numeric_limits<DWORD>::max())));
         DWORD bytes_read = 0U;
-        if (ReadFile(file, contents.data() + offset, chunk_size, &bytes_read, nullptr) == 0 ||
+        if (ReadFile(file.get(), contents.data() + offset, chunk_size, &bytes_read, nullptr) == 0 ||
             bytes_read == 0U) {
             read_succeeded = false;
             break;
@@ -269,7 +305,7 @@ Result<ProjectDocument> ProjectStore::load(const std::filesystem::path& source) 
         read_succeeded = false;
     }
     const DWORD read_error = read_succeeded ? ERROR_SUCCESS : GetLastError();
-    const BOOL closed = CloseHandle(file);
+    const BOOL closed = file.close();
     if (!read_succeeded || closed == 0) {
         return Result<ProjectDocument>::failure(
             ErrorCode::Io, "Project file changed or could not be read completely. Win32 error: " +
@@ -286,20 +322,21 @@ Result<ProjectDocument> ProjectStore::load(const std::filesystem::path& source) 
     return Result<ProjectDocument>::failure(
         ErrorCode::Io, "Safe project loading requires O_NOFOLLOW support on this platform.");
 #endif
-    const int file = ::open(source.c_str(), flags);
-    if (file < 0) {
+    const int raw_file = ::open(source.c_str(), flags);
+    if (raw_file < 0) {
         const int error = errno;
         return Result<ProjectDocument>::failure(
             ErrorCode::Io, "Unable to safely open project file: " +
                 std::error_code(error, std::generic_category()).message());
     }
 
+    ScopedFileDescriptor file(raw_file);
     struct stat information{};
-    if (::fstat(file, &information) != 0 || !S_ISREG(information.st_mode) ||
+    if (::fstat(file.get(), &information) != 0 || !S_ISREG(information.st_mode) ||
         information.st_size < 0 ||
         static_cast<std::uint64_t>(information.st_size) > kMaximumProjectFileBytes) {
         const int error = errno;
-        (void)::close(file);
+        (void)file.close();
         return Result<ProjectDocument>::failure(
             ErrorCode::Validation,
             "Project source must be a regular non-symlink file no larger than 64 MiB: " +
@@ -312,7 +349,7 @@ Result<ProjectDocument> ProjectStore::load(const std::filesystem::path& source) 
     bool read_succeeded = true;
     int read_error = 0;
     while (offset < expected_size) {
-        const auto bytes_read = ::read(file, contents.data() + offset, expected_size - offset);
+        const auto bytes_read = ::read(file.get(), contents.data() + offset, expected_size - offset);
         if (bytes_read < 0) {
             if (errno == EINTR) continue;
             read_succeeded = false;
@@ -338,7 +375,7 @@ Result<ProjectDocument> ProjectStore::load(const std::filesystem::path& source) 
             read_error = extra_bytes_read < 0 ? errno : EFBIG;
         }
     }
-    if (::close(file) != 0 && read_succeeded) {
+    if (file.close() != 0 && read_succeeded) {
         read_succeeded = false;
         read_error = errno;
     }

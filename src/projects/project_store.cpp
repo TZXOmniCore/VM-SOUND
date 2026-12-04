@@ -300,7 +300,6 @@ private:
     }
 
     constexpr ACCESS_MASK kDirectoryReadAccess =
-        0x0001U /* FILE_LIST_DIRECTORY */ |
         0x0020U /* FILE_TRAVERSE */ |
         0x0080U /* FILE_READ_ATTRIBUTES */ |
         SYNCHRONIZE;

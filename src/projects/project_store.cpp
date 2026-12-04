@@ -1,8 +1,10 @@
 #include "projects/project_store.hpp"
 #include "projects/project_codec.hpp"
+
+#include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <fstream>
+#include <cstdint>
 #include <string>
 #include <system_error>
 
@@ -11,20 +13,144 @@
 #define NOMINMAX
 #endif
 #include <Windows.h>
+#else
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 namespace vmsound::projects {
 namespace {
 using core::ErrorCode;
 using core::Result;
+
 std::atomic<std::uint64_t> g_temp_sequence{0};
 
-[[nodiscard]] std::filesystem::path make_temp_path(const std::filesystem::path& destination) {
+[[nodiscard]] std::filesystem::path make_temp_path(
+    const std::filesystem::path& destination,
+    std::uint64_t sequence) {
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-    const auto sequence = g_temp_sequence.fetch_add(1, std::memory_order_relaxed);
     auto temporary = destination;
     temporary += ".tmp." + std::to_string(stamp) + "." + std::to_string(sequence);
     return temporary;
+}
+
+[[nodiscard]] Result<std::filesystem::path> write_temporary_file(
+    const std::filesystem::path& destination,
+    const std::string& contents) {
+    constexpr unsigned int maximum_attempts = 32U;
+
+    for (unsigned int attempt = 0U; attempt < maximum_attempts; ++attempt) {
+        const auto sequence = g_temp_sequence.fetch_add(1U, std::memory_order_relaxed);
+        const auto temporary = make_temp_path(destination, sequence);
+
+#ifdef _WIN32
+        const HANDLE file = CreateFileW(
+            temporary.c_str(),
+            GENERIC_WRITE,
+            0,
+            nullptr,
+            CREATE_NEW,
+            FILE_ATTRIBUTE_TEMPORARY,
+            nullptr);
+        if (file == INVALID_HANDLE_VALUE) {
+            const DWORD error = GetLastError();
+            if (error == ERROR_FILE_EXISTS || error == ERROR_ALREADY_EXISTS) continue;
+            return Result<std::filesystem::path>::failure(
+                ErrorCode::Io,
+                "Unable to exclusively create temporary project file. Win32 error: " +
+                    std::to_string(error));
+        }
+
+        bool write_succeeded = true;
+        std::size_t offset = 0U;
+        while (offset < contents.size()) {
+            const auto remaining = contents.size() - offset;
+            const auto chunk_size = static_cast<DWORD>(std::min<std::size_t>(
+                remaining, static_cast<std::size_t>(std::numeric_limits<DWORD>::max())));
+            DWORD written = 0U;
+            if (WriteFile(file, contents.data() + offset, chunk_size, &written, nullptr) == 0 ||
+                written == 0U) {
+                write_succeeded = false;
+                break;
+            }
+            offset += written;
+        }
+
+        if (write_succeeded && FlushFileBuffers(file) == 0) write_succeeded = false;
+        const DWORD write_error = write_succeeded ? ERROR_SUCCESS : GetLastError();
+        const BOOL closed = CloseHandle(file);
+        if (write_succeeded && closed != 0) {
+            return Result<std::filesystem::path>::success(temporary);
+        }
+
+        std::error_code ignored;
+        std::filesystem::remove(temporary, ignored);
+        return Result<std::filesystem::path>::failure(
+            ErrorCode::Io,
+            "Failed while writing temporary project file. Win32 error: " +
+                std::to_string(write_succeeded ? GetLastError() : write_error));
+#else
+        int flags = O_WRONLY | O_CREAT | O_EXCL;
+#ifdef O_CLOEXEC
+        flags |= O_CLOEXEC;
+#endif
+        const int file = ::open(temporary.c_str(), flags, S_IRUSR | S_IWUSR);
+        if (file < 0) {
+            const int error = errno;
+            if (error == EEXIST) continue;
+            return Result<std::filesystem::path>::failure(
+                ErrorCode::Io,
+                "Unable to exclusively create temporary project file: " +
+                    std::error_code(error, std::generic_category()).message());
+        }
+
+        bool write_succeeded = true;
+        int write_error = 0;
+        std::size_t offset = 0U;
+        while (offset < contents.size()) {
+            const auto remaining = contents.size() - offset;
+            const auto chunk_size = std::min<std::size_t>(
+                remaining, static_cast<std::size_t>(std::numeric_limits<ssize_t>::max()));
+            const auto written = ::write(file, contents.data() + offset, chunk_size);
+            if (written < 0) {
+                if (errno == EINTR) continue;
+                write_succeeded = false;
+                write_error = errno;
+                break;
+            }
+            if (written == 0) {
+                write_succeeded = false;
+                write_error = EIO;
+                break;
+            }
+            offset += static_cast<std::size_t>(written);
+        }
+
+        if (write_succeeded && ::fsync(file) != 0) {
+            write_succeeded = false;
+            write_error = errno;
+        }
+        if (::close(file) != 0 && write_succeeded) {
+            write_succeeded = false;
+            write_error = errno;
+        }
+        if (write_succeeded) {
+            return Result<std::filesystem::path>::success(temporary);
+        }
+
+        std::error_code ignored;
+        std::filesystem::remove(temporary, ignored);
+        return Result<std::filesystem::path>::failure(
+            ErrorCode::Io,
+            "Failed while writing temporary project file: " +
+                std::error_code(write_error, std::generic_category()).message());
+#endif
+    }
+
+    return Result<std::filesystem::path>::failure(
+        ErrorCode::Io, "Unable to allocate a unique temporary project file.");
 }
 
 [[nodiscard]] Result<void> replace_file(
@@ -59,18 +185,12 @@ Result<void> ProjectStore::save(const std::filesystem::path& destination, const 
             return Result<void>::failure(ErrorCode::Io, "Unable to create project directory: " + fs_error.message());
     }
 
-    const auto temporary = make_temp_path(destination);
-    {
-        std::ofstream stream(temporary, std::ios::binary | std::ios::out | std::ios::trunc);
-        if (!stream) return Result<void>::failure(ErrorCode::Io, "Unable to create temporary project file.");
-        stream.write(encoded.value().data(), static_cast<std::streamsize>(encoded.value().size()));
-        stream.flush();
-        if (!stream) {
-            stream.close();
-            std::filesystem::remove(temporary, fs_error);
-            return Result<void>::failure(ErrorCode::Io, "Failed while writing temporary project file.");
-        }
+    const auto temporary_result = write_temporary_file(destination, encoded.value());
+    if (!temporary_result) {
+        return Result<void>::failure(
+            temporary_result.error().code, temporary_result.error().message);
     }
+    const auto& temporary = temporary_result.value();
 
     const auto replaced = replace_file(temporary, destination);
     if (!replaced) {

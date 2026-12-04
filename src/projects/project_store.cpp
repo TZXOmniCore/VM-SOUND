@@ -285,8 +285,9 @@ private:
                 std::to_string(GetLastError()));
     }
 
-    const std::filesystem::path absolute_path(
-        std::wstring(full_path_buffer.data(), path_length));
+    const std::filesystem::path absolute_path =
+        std::filesystem::path(
+            std::wstring(full_path_buffer.data(), path_length)).lexically_normal();
     const auto filename = absolute_path.filename().native();
     if (!is_safe_windows_project_filename(filename)) {
         return Result<WindowsProjectDestination>::failure(
@@ -437,9 +438,9 @@ struct PosixProjectDestination final {
 [[nodiscard]] Result<PosixProjectDestination> open_project_parent_directory(
     const std::filesystem::path& destination, bool create_missing_directories) {
     std::error_code path_error;
-    const auto absolute_path = destination.is_absolute()
+    const auto absolute_path = (destination.is_absolute()
         ? destination
-        : std::filesystem::current_path(path_error) / destination;
+        : std::filesystem::current_path(path_error) / destination).lexically_normal();
     if (path_error) {
         return Result<PosixProjectDestination>::failure(
             ErrorCode::Io, "Unable to resolve project destination: " + path_error.message());

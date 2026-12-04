@@ -692,31 +692,10 @@ Result<void> ProjectStore::save(const std::filesystem::path& destination, const 
 
     const auto encoded = ProjectCodec::encode(document);
     if (!encoded) return Result<void>::failure(encoded.error().code, encoded.error().message);
-#ifndef _WIN32
-    return save_project_posix(destination, encoded.value());
+#ifdef _WIN32
+    return save_project_windows(destination, encoded.value());
 #else
-
-    std::error_code fs_error;
-    const auto parent = destination.parent_path();
-    if (!parent.empty()) {
-        std::filesystem::create_directories(parent, fs_error);
-        if (fs_error)
-            return Result<void>::failure(ErrorCode::Io, "Unable to create project directory: " + fs_error.message());
-    }
-
-    const auto temporary_result = write_temporary_file(destination, encoded.value());
-    if (!temporary_result) {
-        return Result<void>::failure(
-            temporary_result.error().code, temporary_result.error().message);
-    }
-    const auto& temporary = temporary_result.value();
-
-    const auto replaced = replace_file(temporary, destination);
-    if (!replaced) {
-        std::filesystem::remove(temporary, fs_error);
-        return replaced;
-    }
-    return Result<void>::success();
+    return save_project_posix(destination, encoded.value());
 #endif
 }
 

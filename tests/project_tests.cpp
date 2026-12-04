@@ -317,6 +317,15 @@ TEST_CASE("Project codec enforces track and asset collection limits before copyi
         ProjectCodec::decode(make_collection_document(false, ProjectCodec::kMaximumAssets + 1U));
     REQUIRE_FALSE(too_many_assets);
     REQUIRE(too_many_assets.error().code == vmsound::core::ErrorCode::Validation);
+ 
+    auto escaped_track_key = make_collection_document(
+        true, ProjectCodec::kMaximumTracks + 1U);
+    const auto track_key_position = escaped_track_key.find(R"("tracks")");
+    REQUIRE(track_key_position != std::string::npos);
+    escaped_track_key.replace(track_key_position, 8U, R"("tr\\u0061cks")");
+    const auto too_many_escaped_tracks = ProjectCodec::decode(escaped_track_key);
+    REQUIRE_FALSE(too_many_escaped_tracks);
+    REQUIRE(too_many_escaped_tracks.error().code == vmsound::core::ErrorCode::Validation);
 }
 
 TEST_CASE("Project codec accepts track and asset collections at their exact limits") {

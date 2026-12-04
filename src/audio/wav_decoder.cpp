@@ -400,24 +400,39 @@ Result<DecodedAudioClip> decode_wav_file(
     }
 
 #ifdef _WIN32
-    std::error_code file_size_error;
-    const auto file_size = std::filesystem::file_size(path, file_size_error);
-    if (file_size_error) {
-        return Result<DecodedAudioClip>::failure(
-            ErrorCode::Io, "Unable to determine WAV file size: " + file_size_error.message());
-    }
-    if (file_size > options.max_file_bytes) {
-        return validation_error("WAV file exceeds the configured input-size limit.");
-    }
-    if (file_size > std::numeric_limits<std::size_t>::max() ||
-        file_size > static_cast<std::uintmax_t>(std::numeric_limits<std::streamsize>::max())) {
-        return validation_error("WAV file is too large for this platform to read.");
-    }
-
     try {
-        std::ifstream stream(path, std::ios::binary);
+        // Determine the size and read the contents through the same open
+        // stream. A separate filesystem::file_size(path) lookup could race
+        // with path replacement and describe a different file than the one read.
+        std::ifstream stream(path, std::ios::binary | std::ios::ate);
         if (!stream) {
             return Result<DecodedAudioClip>::failure(ErrorCode::Io, "Unable to open WAV file.");
+        }
+
+        const auto end_position = stream.tellg();
+        if (end_position == std::streampos(-1)) {
+            return Result<DecodedAudioClip>::failure(
+                ErrorCode::Io, "Unable to determine the opened WAV file size.");
+        }
+        const auto signed_file_size = static_cast<std::streamoff>(end_position);
+        if (signed_file_size < 0) {
+            return validation_error("WAV file reports an invalid size.");
+        }
+        const auto file_size = static_cast<std::uintmax_t>(signed_file_size);
+        if (file_size > static_cast<std::uintmax_t>(options.max_file_bytes)) {
+            return validation_error("WAV file exceeds the configured input-size limit.");
+        }
+        if (file_size > static_cast<std::uintmax_t>(
+                std::numeric_limits<std::size_t>::max()) ||
+            file_size > static_cast<std::uintmax_t>(
+                std::numeric_limits<std::streamsize>::max())) {
+            return validation_error("WAV file is too large for this platform to read.");
+        }
+
+        stream.seekg(0, std::ios::beg);
+        if (!stream) {
+            return Result<DecodedAudioClip>::failure(
+                ErrorCode::Io, "Unable to rewind the opened WAV file.");
         }
 
         std::vector<std::byte> bytes(static_cast<std::size_t>(file_size));
@@ -434,6 +449,8 @@ Result<DecodedAudioClip> decode_wav_file(
         return decode_wav(std::span<const std::byte>(bytes.data(), bytes.size()), options);
     } catch (const std::bad_alloc&) {
         return Result<DecodedAudioClip>::failure(ErrorCode::Internal, "Insufficient memory to read WAV file.");
+    } catch (const std::length_error&) {
+        return validation_error("WAV file exceeds the maximum vector size.");
     } catch (const std::exception& exception) {
         return Result<DecodedAudioClip>::failure(
             ErrorCode::Io, std::string("Unable to read WAV file: ") + exception.what());

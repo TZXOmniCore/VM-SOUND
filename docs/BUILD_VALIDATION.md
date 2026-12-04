@@ -1,4 +1,4 @@
-# Windows foundation and WASAPI validation
+# Windows foundation, WASAPI and POSIX persistence validation
 
 This document records the reproducible build gate and the manual hardware smoke test for the first Windows audio backend.
 
@@ -20,6 +20,18 @@ Run from a Visual Studio Developer PowerShell at the repository root:
     cmake --build build --config Release --target vmsound_wasapi_smoke --parallel
     cmake --build build --config Release --target vmsound_wav_playback_smoke --parallel
     ctest --test-dir build -C Release --output-on-failure
+
+## POSIX project-persistence validation
+
+The GitHub Actions workflow also runs the portable project, core and audio test suite on Ubuntu 24.04. This job specifically exercises POSIX-only ProjectStore protections, including directory-handle-relative save operations, symlinked parent rejection, final-symlink replacement, FIFO rejection without blocking and symlink-safe load behavior.
+
+To reproduce locally on Linux:
+
+    cmake -S . -B build -DVMSOUND_BUILD_TESTS=ON
+    cmake --build build --parallel
+    ctest --test-dir build --output-on-failure
+
+The POSIX save implementation resolves parent components with directory handles and uses `openat` / `renameat`. The Windows save implementation still needs equivalent handle-relative reparse-point protection; the Linux job does not validate that Windows-specific behavior.
 
 ## Manual hardware smoke test
 
@@ -52,7 +64,7 @@ The tool reads and validates the WAV file on the main thread, builds an immutabl
 
 ## Current automated scope
 
-The tests exercise application service lifecycle and rollback, AudioRuntimeService integration and restart, event delivery and exception containment, project document validation/JSON round-trip, file save/replace/load behavior, audio-engine lifecycle using an injected fake backend, planar-to-interleaved PCM16/PCM24/PCM32 conversion, Float32 headroom preservation and non-finite sample sanitization, RIFF/WAVE PCM 8/16/24/32 and IEEE Float32 decoding, extensible valid-bit handling, malformed-chunk rejection, clip playback transport and sample-rate conversion, and WASAPI initialization failure/worker cleanup on Windows.
+The tests exercise application service lifecycle and rollback, AudioRuntimeService integration and restart, event delivery and exception containment, project document validation/JSON round-trip, file save/replace/load behavior, POSIX directory-chain and symbolic-link protections, FIFO rejection, concurrent project saves, audio-engine lifecycle using an injected fake backend, planar-to-interleaved PCM16/PCM24/PCM32 conversion, Float32 headroom preservation and non-finite sample sanitization, RIFF/WAVE PCM 8/16/24/32 and IEEE Float32 decoding, extensible valid-bit handling, malformed-chunk rejection, clip playback transport and sample-rate conversion, and WASAPI initialization failure/worker cleanup on Windows.
 
 Passing CI proves Windows compilation and hardware-independent tests. It does not prove playback through a physical endpoint; that requires running the manual smoke executable on a development machine with a real output device.
 

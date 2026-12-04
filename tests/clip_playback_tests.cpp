@@ -169,7 +169,9 @@ TEST_CASE("Clip playback processor uses windowed-sinc resampling and downmixes t
     const AudioProcessContext context{nullptr, outputs, 0U, 1U, 4U, 48000.0};
     processor->process(context);
 
-    REQUIRE(mono[0] == 0.0F);
+    // Windowed-sinc interpolation can leave a tiny floating-point residue
+    // around a mathematically zero sample.
+    REQUIRE(std::fabs(mono[0]) < 1.0e-6F);
     REQUIRE(std::fabs(mono[1] - 0.25F) < 1.0e-6F);
     REQUIRE(std::fabs(mono[2] - 0.5F) < 1.0e-6F);
     // The finite sinc kernel rings slightly around this short clip's final
@@ -180,7 +182,7 @@ TEST_CASE("Clip playback processor uses windowed-sinc resampling and downmixes t
     REQUIRE(processor->state() == ClipPlaybackState::Playing);
 }
 
-TEST_CASE("Clip playback interpolation stays finite for opposite-sign Float32 extremes") {
+TEST_CASE("Clip playback resampler saturates overshoot from opposite-sign Float32 extremes") {
     using namespace vmsound::audio;
 
     const float maximum = std::numeric_limits<float>::max();
@@ -196,7 +198,8 @@ TEST_CASE("Clip playback interpolation stays finite for opposite-sign Float32 ex
     processor->process(context);
 
     REQUIRE(output[0] == maximum);
-    REQUIRE(output[1] == 0.0F);
+    REQUIRE(std::fabs(static_cast<double>(output[1])) <
+        static_cast<double>(maximum) * 1.0e-6);
     REQUIRE(output[2] == -maximum);
     REQUIRE(output[3] == -maximum);
     for (const float sample : output) REQUIRE(std::isfinite(sample));

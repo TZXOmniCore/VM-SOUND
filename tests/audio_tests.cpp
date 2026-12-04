@@ -1,5 +1,6 @@
 #include "app/audio_application.hpp"
 #include "audio/audio_engine.hpp"
+#include "audio/clip_playback_processor.hpp"
 #include "audio/audio_runtime_service.hpp"
 #include "audio/pcm_conversion.hpp"
 #include "audio/wav_decoder.hpp"
@@ -355,6 +356,38 @@ TEST_CASE("Audio engine shuts down backend when processor preparation fails") {
     REQUIRE_FALSE(backend.initialized);
     REQUIRE(backend.start_calls == 0U);
     REQUIRE(backend.shutdown_count == 1);
+}
+
+TEST_CASE("Audio engine prepares clip playback for the negotiated device sample rate") {
+    using namespace vmsound::audio;
+
+    FakeAudioBackend backend;
+    backend.override_negotiated_config = true;
+    backend.negotiated_config_value = AudioDeviceConfig{44100.0, 128U, 0U, 1U};
+
+    auto playback_result = AudioClipPlaybackProcessor::create(
+        DecodedAudioClip{48000U, 1U, 4U, {0.5F, 0.5F, 0.5F, 0.5F}});
+    REQUIRE(playback_result);
+    auto playback = std::move(playback_result).value();
+    auto* playback_view = playback.get();
+    AudioEngine engine(backend, *playback_view);
+
+    REQUIRE(engine.start(AudioDeviceConfig{48000.0, 256U, 0U, 1U}));
+    REQUIRE(engine.active_config().sample_rate == 44100.0);
+    REQUIRE(playback_view->play());
+
+    std::array<float, 2> output{};
+    float* output_channels[] = {output.data()};
+    const AudioCallbackData callback_data{
+        nullptr, output_channels, 0U, 1U, 2U};
+    backend.trigger(callback_data);
+
+    REQUIRE(output[0] > 0.49F);
+    REQUIRE(output[0] < 0.51F);
+    REQUIRE(output[1] > 0.49F);
+    REQUIRE(output[1] < 0.51F);
+    REQUIRE(playback_view->position_frames() == 2U);
+    REQUIRE(engine.stop());
 }
 
 TEST_CASE("Audio callback forwards non-owning buffers to the processor") {

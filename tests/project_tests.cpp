@@ -116,8 +116,8 @@ TEST_CASE("Windows project path parser resolves drive and extended-drive roots")
         LR"(C:\Users\Audio\Project.vmsproj)");
     REQUIRE(drive);
     REQUIRE(drive.value().native_root == LR"(\??\C:\)");
-    REQUIRE(drive.value().components ==
-        std::vector<std::wstring>{L"Users", L"Audio", L"Project.vmsproj"});
+    REQUIRE((drive.value().components ==
+        std::vector<std::wstring>{L"Users", L"Audio", L"Project.vmsproj"}));
 
     const auto extended = parse_windows_absolute_path(
         LR"(\\?\C:\Users\Audio\Project.vmsproj)");
@@ -133,8 +133,8 @@ TEST_CASE("Windows project path parser treats UNC share as the root") {
         LR"(\\render-node\projects\Studio\Session.vmsproj)");
     REQUIRE(unc);
     REQUIRE(unc.value().native_root == LR"(\??\UNC\render-node\projects\)");
-    REQUIRE(unc.value().components ==
-        std::vector<std::wstring>{L"Studio", L"Session.vmsproj"});
+    REQUIRE((unc.value().components ==
+        std::vector<std::wstring>{L"Studio", L"Session.vmsproj"}));
 
     const auto extended_unc = parse_windows_absolute_path(
         LR"(\\?\UNC\render-node\projects\Studio\Session.vmsproj)");
@@ -150,8 +150,8 @@ TEST_CASE("Windows project path parser normalizes within but never above a share
         LR"(\\server\share\Projects\Temp\..\Session.vmsproj)");
     REQUIRE(normalized);
     REQUIRE(normalized.value().native_root == LR"(\??\UNC\server\share\)");
-    REQUIRE(normalized.value().components ==
-        std::vector<std::wstring>{L"Projects", L"Session.vmsproj"});
+    REQUIRE((normalized.value().components ==
+        std::vector<std::wstring>{L"Projects", L"Session.vmsproj"}));
 
     const auto escape_share = parse_windows_absolute_path(
         LR"(\\server\share\..\other-share\Session.vmsproj)");

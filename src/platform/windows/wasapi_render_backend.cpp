@@ -562,8 +562,13 @@ struct WasapiRenderBackend::Impl final {
         WAVEFORMATEX* raw_mix_format = nullptr;
         HRESULT result = resources.audio_client->GetMixFormat(&raw_mix_format);
         std::unique_ptr<WAVEFORMATEX, TaskMemDeleter> mix_format(raw_mix_format);
-        if (FAILED(result) || mix_format == nullptr) {
+        if (FAILED(result)) {
             report_initialization_failure(describe_hresult("IAudioClient::GetMixFormat", result));
+            return false;
+        }
+        if (mix_format == nullptr) {
+            report_initialization_failure(
+                "IAudioClient::GetMixFormat succeeded but returned a null format descriptor.");
             return false;
         }
 
@@ -667,8 +672,13 @@ struct WasapiRenderBackend::Impl final {
         }
 
         result = resources.audio_client->GetBufferSize(&resources.buffer_frames);
-        if (FAILED(result) || resources.buffer_frames == 0U) {
+        if (FAILED(result)) {
             report_initialization_failure(describe_hresult("IAudioClient::GetBufferSize", result));
+            return false;
+        }
+        if (resources.buffer_frames == 0U) {
+            report_initialization_failure(
+                "IAudioClient::GetBufferSize succeeded but returned a zero-frame endpoint buffer.");
             return false;
         }
 

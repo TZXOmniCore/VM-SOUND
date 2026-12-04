@@ -1,8 +1,10 @@
 #include "audio/wav_decoder.hpp"
 
 #include <bit>
+#include <cerrno>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <exception>
 #include <fstream>
 #include <limits>
@@ -11,6 +13,12 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+
+#ifndef _WIN32
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 namespace vmsound::audio {
 namespace {
@@ -389,6 +397,8 @@ Result<DecodedAudioClip> decode_wav_file(
     if (options.max_channels == 0U || options.max_channels > absolute_max_channels) {
         return validation_error("WAV max_channels must be between 1 and 64.");
     }
+
+#ifdef _WIN32
     std::error_code file_size_error;
     const auto file_size = std::filesystem::file_size(path, file_size_error);
     if (file_size_error) {
@@ -427,6 +437,77 @@ Result<DecodedAudioClip> decode_wav_file(
         return Result<DecodedAudioClip>::failure(
             ErrorCode::Io, std::string("Unable to read WAV file: ") + exception.what());
     }
+#else
+    // Open first, then inspect the opened object. O_NONBLOCK prevents a FIFO
+    // supplied as a WAV path from hanging before fstat can reject it.
+    int open_flags = O_RDONLY | O_NONBLOCK;
+#ifdef O_CLOEXEC
+    open_flags |= O_CLOEXEC;
+#endif
+    const int descriptor = ::open(path.c_str(), open_flags);
+    if (descriptor < 0) {
+        return Result<DecodedAudioClip>::failure(
+            ErrorCode::Io, "Unable to open WAV file: " + std::string(std::strerror(errno)));
+    }
+
+    struct DescriptorGuard final {
+        int value;
+        ~DescriptorGuard() {
+            if (value >= 0) (void)::close(value);
+        }
+    } descriptor_guard{descriptor};
+
+    struct stat information {};
+    if (::fstat(descriptor, &information) != 0) {
+        return Result<DecodedAudioClip>::failure(
+            ErrorCode::Io, "Unable to inspect WAV file: " + std::string(std::strerror(errno)));
+    }
+    if (!S_ISREG(information.st_mode)) {
+        return validation_error("WAV input must be a regular file.");
+    }
+    if (information.st_size < 0) {
+        return validation_error("WAV file reports an invalid size.");
+    }
+
+    const auto file_size = static_cast<std::uintmax_t>(information.st_size);
+    if (file_size > options.max_file_bytes) {
+        return validation_error("WAV file exceeds the configured input-size limit.");
+    }
+    if (file_size > std::numeric_limits<std::size_t>::max()) {
+        return validation_error("WAV file is too large for this platform to read.");
+    }
+
+    try {
+        std::vector<std::byte> bytes(static_cast<std::size_t>(file_size));
+        std::size_t offset = 0U;
+        while (offset < bytes.size()) {
+            const auto remaining = bytes.size() - offset;
+            const auto maximum_read = static_cast<std::size_t>(
+                std::numeric_limits<ssize_t>::max());
+            const auto read_size = std::min(remaining, maximum_read);
+            const auto count = ::read(descriptor, bytes.data() + offset, read_size);
+            if (count < 0) {
+                if (errno == EINTR) continue;
+                return Result<DecodedAudioClip>::failure(
+                    ErrorCode::Io, "Unable to read WAV file: " + std::string(std::strerror(errno)));
+            }
+            if (count == 0) {
+                return Result<DecodedAudioClip>::failure(
+                    ErrorCode::Io, "WAV file changed or ended while it was being read.");
+            }
+            offset += static_cast<std::size_t>(count);
+        }
+
+        return decode_wav(std::span<const std::byte>(bytes.data(), bytes.size()), options);
+    } catch (const std::bad_alloc&) {
+        return Result<DecodedAudioClip>::failure(ErrorCode::Internal, "Insufficient memory to read WAV file.");
+    } catch (const std::length_error&) {
+        return validation_error("WAV file exceeds the maximum vector size.");
+    } catch (const std::exception& exception) {
+        return Result<DecodedAudioClip>::failure(
+            ErrorCode::Io, std::string("Unable to read WAV file: ") + exception.what());
+    }
+#endif
 }
 
 } // namespace vmsound::audio

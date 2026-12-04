@@ -135,9 +135,9 @@ Result<void> ProjectCodec::validate(const ProjectDocument& document) {
         }
         return Result<void>::success();
     } catch (const std::bad_alloc&) {
-        return Result<void>::failure(ErrorCode::Io, "Insufficient memory to validate project data.");
+        return Result<void>::failure(ErrorCode::Io, "No memory");
     } catch (const std::length_error&) {
-        return Result<void>::failure(ErrorCode::Io, "Project validation exceeded available container capacity.");
+        return Result<void>::failure(ErrorCode::Io, "Too large");
     }
 }
 
@@ -172,9 +172,9 @@ Result<std::string> ProjectCodec::encode(const ProjectDocument& document) {
         }
         return Result<std::string>::success(std::move(encoded));
     } catch (const std::bad_alloc&) {
-        return Result<std::string>::failure(ErrorCode::Io, "Insufficient memory to encode project data.");
+        return Result<std::string>::failure(ErrorCode::Io, "No memory");
     } catch (const std::length_error&) {
-        return Result<std::string>::failure(ErrorCode::Io, "Project encoding exceeded available container capacity.");
+        return Result<std::string>::failure(ErrorCode::Io, "Too large");
     } catch (const Json::exception& e) {
         return Result<std::string>::failure(ErrorCode::Parse, e.what());
     }
@@ -221,9 +221,9 @@ Result<ProjectDocument> ProjectCodec::decode(std::string_view json_text) {
             return Result<ProjectDocument>::failure(validation.error().code, validation.error().message);
         return Result<ProjectDocument>::success(std::move(document));
     } catch (const std::bad_alloc&) {
-        return Result<ProjectDocument>::failure(ErrorCode::Io, "Insufficient memory to decode project data.");
+        return Result<ProjectDocument>::failure(ErrorCode::Io, "No memory");
     } catch (const std::length_error&) {
-        return Result<ProjectDocument>::failure(ErrorCode::Io, "Project decoding exceeded available container capacity.");
+        return Result<ProjectDocument>::failure(ErrorCode::Io, "Too large");
     } catch (const Json::exception& e) {
         return Result<ProjectDocument>::failure(ErrorCode::Parse, e.what());
     } catch (const std::exception& e) {

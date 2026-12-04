@@ -81,7 +81,7 @@ struct PosixProjectDestination final {
 };
 
 [[nodiscard]] Result<PosixProjectDestination> open_project_parent_directory(
-    const std::filesystem::path& destination) {
+    const std::filesystem::path& destination, bool create_missing_directories) {
     std::error_code path_error;
     const auto absolute_path = destination.is_absolute()
         ? destination
@@ -120,7 +120,7 @@ struct PosixProjectDestination final {
         // directory handle. O_NOFOLLOW prevents symlink traversal at each step.
         const int flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
         int next = ::openat(current.get(), component.c_str(), flags);
-        if (next < 0 && errno == ENOENT) {
+        if (next < 0 && errno == ENOENT && create_missing_directories) {
             if (::mkdirat(current.get(), component.c_str(), S_IRWXU) != 0 && errno != EEXIST) {
                 const int error = errno;
                 return Result<PosixProjectDestination>::failure(
@@ -161,7 +161,7 @@ struct PosixProjectDestination final {
 
 [[nodiscard]] Result<void> save_project_posix(
     const std::filesystem::path& destination, const std::string& contents) {
-    auto parent_result = open_project_parent_directory(destination);
+    auto parent_result = open_project_parent_directory(destination, true);
     if (!parent_result) {
         return Result<void>::failure(parent_result.error().code, parent_result.error().message);
     }
@@ -515,20 +515,16 @@ Result<ProjectDocument> ProjectStore::load(const std::filesystem::path& source) 
                 std::to_string(error));
     }
 #else
-    int flags = O_RDONLY;
-#ifdef O_CLOEXEC
-    flags |= O_CLOEXEC;
-#endif
-#ifdef O_NONBLOCK
-    flags |= O_NONBLOCK;
-#endif
-#ifdef O_NOFOLLOW
-    flags |= O_NOFOLLOW;
-#else
-    return Result<ProjectDocument>::failure(
-        ErrorCode::Io, "Safe project loading requires O_NOFOLLOW support on this platform.");
-#endif
-    const int raw_file = ::open(source.c_str(), flags);
+    auto parent_result = open_project_parent_directory(source, false);
+    if (!parent_result) {
+        return Result<ProjectDocument>::failure(
+            parent_result.error().code, parent_result.error().message);
+    }
+    auto parent = std::move(parent_result).value();
+
+    const int raw_file = ::openat(
+        parent.directory.get(), parent.filename.c_str(),
+        O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
     if (raw_file < 0) {
         const int error = errno;
         return Result<ProjectDocument>::failure(
@@ -542,8 +538,7 @@ Result<ProjectDocument> ProjectStore::load(const std::filesystem::path& source) 
         const int error = errno;
         (void)file.close();
         return Result<ProjectDocument>::failure(
-            ErrorCode::Io,
-            "Unable to inspect project file: " +
+            ErrorCode::Io, "Unable to inspect project file: " +
                 std::error_code(error, std::generic_category()).message());
     }
     if (!S_ISREG(information.st_mode) || information.st_size < 0 ||

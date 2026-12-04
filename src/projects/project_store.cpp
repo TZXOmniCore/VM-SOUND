@@ -9,6 +9,8 @@
 #include <cstddef>
 #include <cstring>
 #include <limits>
+#include <new>
+#include <stdexcept>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -37,6 +39,22 @@ std::atomic<std::uint64_t> g_temp_sequence{0};
 [[nodiscard]] bool contains_embedded_nul(const std::filesystem::path& path) {
     const auto native = path.native();
     return native.find(std::filesystem::path::value_type{}) != native.npos;
+}
+
+[[nodiscard]] bool try_resize_project_contents(
+    std::string& contents, std::size_t expected_size) noexcept {
+    try {
+        if (!try_resize_project_contents(contents, expected_size)) {
+        (void)file.close();
+        return Result<ProjectDocument>::failure(
+            ErrorCode::Io, "Insufficient memory to load project contents.");
+    }
+        return true;
+    } catch (const std::bad_alloc&) {
+        return false;
+    } catch (const std::length_error&) {
+        return false;
+    }
 }
 
 #ifdef _WIN32
@@ -706,7 +724,11 @@ Result<ProjectDocument> ProjectStore::load(const std::filesystem::path& source) 
     }
 
     const auto expected_size = static_cast<std::size_t>(information.EndOfFile.QuadPart);
-    contents.resize(expected_size);
+    if (!try_resize_project_contents(contents, expected_size)) {
+        (void)file.close();
+        return Result<ProjectDocument>::failure(
+            ErrorCode::Io, "Insufficient memory to load project contents.");
+    }
     std::size_t offset = 0U;
     bool read_succeeded = true;
     DWORD read_error = ERROR_SUCCESS;
@@ -783,7 +805,11 @@ Result<ProjectDocument> ProjectStore::load(const std::filesystem::path& source) 
     }
 
     const auto expected_size = static_cast<std::size_t>(information.st_size);
-    contents.resize(expected_size);
+    if (!try_resize_project_contents(contents, expected_size)) {
+        (void)file.close();
+        return Result<ProjectDocument>::failure(
+            ErrorCode::Io, "Insufficient memory to load project contents.");
+    }
     std::size_t offset = 0U;
     bool read_succeeded = true;
     int read_error = 0;

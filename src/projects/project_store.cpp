@@ -286,13 +286,19 @@ Result<ProjectDocument> ProjectStore::load(const std::filesystem::path& source) 
     contents.resize(expected_size);
     std::size_t offset = 0U;
     bool read_succeeded = true;
+    DWORD read_error = ERROR_SUCCESS;
     while (offset < expected_size) {
         const auto chunk_size = static_cast<DWORD>(std::min<std::size_t>(
             expected_size - offset, static_cast<std::size_t>(std::numeric_limits<DWORD>::max())));
         DWORD bytes_read = 0U;
-        if (ReadFile(file.get(), contents.data() + offset, chunk_size, &bytes_read, nullptr) == 0 ||
-            bytes_read == 0U) {
+        if (ReadFile(file.get(), contents.data() + offset, chunk_size, &bytes_read, nullptr) == 0) {
             read_succeeded = false;
+            read_error = GetLastError();
+            break;
+        }
+        if (bytes_read == 0U) {
+            read_succeeded = false;
+            read_error = ERROR_HANDLE_EOF;
             break;
         }
         offset += bytes_read;
@@ -300,21 +306,30 @@ Result<ProjectDocument> ProjectStore::load(const std::filesystem::path& source) 
 
     char extra_byte = 0;
     DWORD extra_bytes_read = 0U;
-    if (read_succeeded &&
-        (ReadFile(file.get(), &extra_byte, 1U, &extra_bytes_read, nullptr) == 0 || extra_bytes_read != 0U)) {
-        read_succeeded = false;
+    if (read_succeeded) {
+        if (ReadFile(file.get(), &extra_byte, 1U, &extra_bytes_read, nullptr) == 0) {
+            read_succeeded = false;
+            read_error = GetLastError();
+        } else if (extra_bytes_read != 0U) {
+            read_succeeded = false;
+            read_error = ERROR_FILE_INVALID;
+        }
     }
-    const DWORD read_error = read_succeeded ? ERROR_SUCCESS : GetLastError();
     const BOOL closed = file.close();
+    const DWORD close_error = closed == 0 ? GetLastError() : ERROR_SUCCESS;
     if (!read_succeeded || closed == 0) {
+        const DWORD error = read_succeeded ? close_error : read_error;
         return Result<ProjectDocument>::failure(
             ErrorCode::Io, "Project file changed or could not be read completely. Win32 error: " +
-                std::to_string(read_succeeded ? GetLastError() : read_error));
+                std::to_string(error));
     }
 #else
     int flags = O_RDONLY;
 #ifdef O_CLOEXEC
     flags |= O_CLOEXEC;
+#endif
+#ifdef O_NONBLOCK
+    flags |= O_NONBLOCK;
 #endif
 #ifdef O_NOFOLLOW
     flags |= O_NOFOLLOW;
@@ -332,15 +347,20 @@ Result<ProjectDocument> ProjectStore::load(const std::filesystem::path& source) 
 
     ScopedFileDescriptor file(raw_file);
     struct stat information{};
-    if (::fstat(file.get(), &information) != 0 || !S_ISREG(information.st_mode) ||
-        information.st_size < 0 ||
-        static_cast<std::uint64_t>(information.st_size) > kMaximumProjectFileBytes) {
+    if (::fstat(file.get(), &information) != 0) {
         const int error = errno;
         (void)file.close();
         return Result<ProjectDocument>::failure(
-            ErrorCode::Validation,
-            "Project source must be a regular non-symlink file no larger than 64 MiB: " +
+            ErrorCode::Io,
+            "Unable to inspect project file: " +
                 std::error_code(error, std::generic_category()).message());
+    }
+    if (!S_ISREG(information.st_mode) || information.st_size < 0 ||
+        static_cast<std::uint64_t>(information.st_size) > kMaximumProjectFileBytes) {
+        (void)file.close();
+        return Result<ProjectDocument>::failure(
+            ErrorCode::Validation,
+            "Project source must be a regular non-symlink file no larger than 64 MiB.");
     }
 
     const auto expected_size = static_cast<std::size_t>(information.st_size);

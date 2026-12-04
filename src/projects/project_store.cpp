@@ -456,21 +456,27 @@ Result<ProjectDocument> ProjectStore::load(const std::filesystem::path& source) 
     ScopedFileHandle file(raw_file);
     FILE_ATTRIBUTE_TAG_INFO attributes{};
     FILE_STANDARD_INFO information{};
-    bool metadata_valid =
-        GetFileInformationByHandleEx(file.get(), FileAttributeTagInfo, &attributes, sizeof(attributes)) != 0 &&
-        GetFileInformationByHandleEx(file.get(), FileStandardInfo, &information, sizeof(information)) != 0 &&
-        (attributes.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0U &&
-        information.Directory == FALSE &&
-        information.EndOfFile.QuadPart >= 0 &&
-        static_cast<std::uint64_t>(information.EndOfFile.QuadPart) <= kMaximumProjectFileBytes;
+    DWORD metadata_error = ERROR_SUCCESS;
+    if (GetFileInformationByHandleEx(
+            file.get(), FileAttributeTagInfo, &attributes, sizeof(attributes)) == 0) {
+        metadata_error = GetLastError();
+    } else if (GetFileInformationByHandleEx(
+                   file.get(), FileStandardInfo, &information, sizeof(information)) == 0) {
+        metadata_error = GetLastError();
+    } else if ((attributes.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0U ||
+               information.Directory != FALSE ||
+               information.EndOfFile.QuadPart < 0 ||
+               static_cast<std::uint64_t>(information.EndOfFile.QuadPart) >
+                   kMaximumProjectFileBytes) {
+        metadata_error = ERROR_INVALID_DATA;
+    }
 
-    if (!metadata_valid) {
-        const DWORD error = GetLastError();
+    if (metadata_error != ERROR_SUCCESS) {
         (void)file.close();
         return Result<ProjectDocument>::failure(
             ErrorCode::Validation,
             "Project source must be a regular non-reparse file no larger than 64 MiB. Win32 error: " +
-                std::to_string(error));
+                std::to_string(metadata_error));
     }
 
     const auto expected_size = static_cast<std::size_t>(information.EndOfFile.QuadPart);

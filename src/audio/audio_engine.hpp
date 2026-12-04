@@ -56,7 +56,9 @@ public:
 
     // Must stop and join the callback thread before returning.
     [[nodiscard]] virtual core::Result<void> stop() = 0;
-    // Must also be safe after partial initialization.
+    // Must be safe after partial initialization and failed start. It must stop
+    // and join any callback thread before returning; AudioEngine may call it
+    // directly during start rollback or destruction from an asynchronous Failed state.
     virtual void shutdown() noexcept = 0;
 
     // Lock-free health flag for failures that occur after start() returns.

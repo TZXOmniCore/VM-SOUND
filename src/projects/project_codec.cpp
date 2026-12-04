@@ -22,7 +22,10 @@ using core::Result;
     // Windows reserves device names even when an extension is present (for
     // example, NUL.wav). Compare the stem case-insensitively and in ASCII.
     const auto extension = component.find('.');
-    const auto stem = component.substr(0U, extension);
+    auto stem = component.substr(0U, extension);
+    while (!stem.empty() && (stem.back() == '.' || stem.back() == ' ')) {
+        stem.pop_back();
+    }
     std::string uppercase;
     uppercase.reserve(stem.size());
     for (const unsigned char character : stem) {
@@ -75,6 +78,7 @@ using core::Result;
 
         const auto component = value.substr(component_start, index - component_start);
         if (component.empty() || component == "." || component == ".." ||
+            component.front() == ' ' ||
             component.back() == '.' || component.back() == ' ' ||
             is_windows_reserved_component(component)) {
             return false;

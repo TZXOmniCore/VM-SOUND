@@ -24,6 +24,7 @@
 #include <iomanip>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <sstream>
 #include <thread>
 #include <utility>
@@ -819,7 +820,8 @@ WasapiRenderBackend::WasapiRenderBackend(std::wstring endpoint_id)
 WasapiRenderBackend::~WasapiRenderBackend() { shutdown(); }
 
 Result<std::vector<WasapiDeviceInfo>> WasapiRenderBackend::enumerate_output_devices() {
-    ComApartment apartment;
+    try {
+        ComApartment apartment;
     if (!apartment.usable()) {
         return Result<std::vector<WasapiDeviceInfo>>::failure(
             ErrorCode::Backend, describe_hresult("CoInitializeEx", apartment.result));
@@ -863,7 +865,20 @@ Result<std::vector<WasapiDeviceInfo>> WasapiRenderBackend::enumerate_output_devi
         devices.push_back(WasapiDeviceInfo{id, device_friendly_name(device.Get(), id), id == default_id});
     }
 
-    return Result<std::vector<WasapiDeviceInfo>>::success(std::move(devices));
+        return Result<std::vector<WasapiDeviceInfo>>::success(std::move(devices));
+    } catch (const std::bad_alloc&) {
+        return Result<std::vector<WasapiDeviceInfo>>::failure(
+            ErrorCode::Internal,
+            "Insufficient memory to enumerate WASAPI output devices.");
+    } catch (const std::exception& exception) {
+        return Result<std::vector<WasapiDeviceInfo>>::failure(
+            ErrorCode::Backend,
+            std::string("Unable to enumerate WASAPI output devices: ") + exception.what());
+    } catch (...) {
+        return Result<std::vector<WasapiDeviceInfo>>::failure(
+            ErrorCode::Backend,
+            "Unable to enumerate WASAPI output devices due to an unknown exception.");
+    }
 }
 
 Result<void> WasapiRenderBackend::initialize(

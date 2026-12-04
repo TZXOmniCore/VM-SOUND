@@ -233,6 +233,16 @@ TEST_CASE("ProjectStore refuses a symbolic link in the destination parent chain"
 #endif
 
 #ifdef _WIN32
+TEST_CASE("ProjectStore rejects reserved Windows project filenames") {
+    using namespace vmsound::projects;
+    const ScopedTestDirectory directory;
+    const auto reserved = directory.path() / L"CON.vmsproj";
+    const auto saved = ProjectStore::save(reserved, make_project());
+    REQUIRE_FALSE(saved);
+}
+#endif
+
+#ifdef _WIN32
 TEST_CASE("ProjectStore refuses Windows reparse points in the destination parent chain") {
     using namespace vmsound::projects;
     const ScopedTestDirectory directory;

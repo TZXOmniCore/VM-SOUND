@@ -263,6 +263,51 @@ TEST_CASE("ProjectStore rejects reserved Windows project filenames") {
 #endif
 
 #ifdef _WIN32
+TEST_CASE("ProjectStore atomically replaces a project while a reader keeps the old handle open") {
+    using namespace vmsound::projects;
+    const ScopedTestDirectory directory;
+    const auto path = directory.path() / L"SharedRead.vmsproj";
+    REQUIRE(ProjectStore::save(path, make_project()));
+
+    HANDLE reader = CreateFileW(
+        path.c_str(),
+        GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_DELETE,
+        nullptr,
+        OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL,
+        nullptr);
+    REQUIRE(reader != INVALID_HANDLE_VALUE);
+
+    auto replacement = make_project();
+    replacement.name = "Replacement While Reader Open";
+    const auto saved = ProjectStore::save(path, replacement);
+    REQUIRE(saved);
+
+    LARGE_INTEGER size{};
+    REQUIRE(GetFileSizeEx(reader, &size) != 0);
+    REQUIRE(size.QuadPart > 0);
+    REQUIRE(size.QuadPart <= static_cast<LONGLONG>(ProjectStore::kMaximumProjectFileBytes));
+    std::vector<char> old_contents(static_cast<std::size_t>(size.QuadPart));
+    DWORD bytes_read = 0U;
+    const BOOL read_succeeded = ReadFile(
+        reader, old_contents.data(), static_cast<DWORD>(old_contents.size()),
+        &bytes_read, nullptr);
+    const BOOL closed = CloseHandle(reader);
+
+    REQUIRE(read_succeeded != 0);
+    REQUIRE(closed != 0);
+    REQUIRE(bytes_read == old_contents.size());
+    REQUIRE(std::string(old_contents.data(), old_contents.size()).find("Foundation Test") !=
+            std::string::npos);
+
+    const auto loaded = ProjectStore::load(path);
+    REQUIRE(loaded);
+    REQUIRE(loaded.value().name == "Replacement While Reader Open");
+}
+#endif
+
+#ifdef _WIN32
 TEST_CASE("ProjectStore refuses Windows reparse points in the destination parent chain") {
     using namespace vmsound::projects;
     const ScopedTestDirectory directory;

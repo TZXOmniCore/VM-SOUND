@@ -93,6 +93,15 @@ public:
         if (throw_on_initialize) {
             throw std::runtime_error("simulated initialize failure");
         }
+        if (invoke_callback_during_initialize && callback_ != nullptr) {
+            std::array<float, 2U> early_output{9.0F, 9.0F};
+            float* early_channels[]{early_output.data()};
+            const vmsound::audio::AudioCallbackData early_callback{
+                nullptr, early_channels, 0U, 1U, 2U};
+            callback_(user_data_, early_callback);
+            initialization_callback_output = early_output;
+            ++initialization_callback_calls;
+        }
         return vmsound::core::Result<void>::success();
     }
 
@@ -150,6 +159,9 @@ public:
     bool running{false};
     int shutdown_count{0};
     bool throw_on_initialize{false};
+    bool invoke_callback_during_initialize{false};
+    std::array<float, 2U> initialization_callback_output{9.0F, 9.0F};
+    std::uint32_t initialization_callback_calls{0U};
     bool throw_on_start{false};
     bool throw_on_stop{false};
     bool runtime_failed{false};
@@ -412,6 +424,35 @@ TEST_CASE("Audio engine contains processor preparation exceptions and shuts down
     REQUIRE_FALSE(backend.initialized);
     REQUIRE(backend.start_calls == 0U);
     REQUIRE(backend.shutdown_count == 1);
+}
+
+TEST_CASE("Audio engine gates callbacks until processor preparation is complete") {
+    using namespace vmsound::audio;
+
+    FakeAudioBackend backend;
+    backend.invoke_callback_during_initialize = true;
+    DoublingProcessor processor;
+    backend.processor_prepared_flag = &processor.prepared;
+    AudioEngine engine(backend, processor);
+
+    REQUIRE(engine.start(AudioDeviceConfig{48000.0, 256U, 0U, 2U}));
+    REQUIRE(backend.initialization_callback_calls == 1U);
+    REQUIRE(backend.initialization_callback_output[0] == 0.0F);
+    REQUIRE(backend.initialization_callback_output[1] == 0.0F);
+    REQUIRE(processor.calls == 0U);
+    REQUIRE(processor.prepare_calls == 1U);
+    REQUIRE(backend.processor_prepared_before_start);
+
+    std::array<float, 2U> running_output{9.0F, 9.0F};
+    float* running_channels[]{running_output.data()};
+    const AudioCallbackData running_callback{
+        nullptr, running_channels, 0U, 1U, 2U};
+    backend.trigger(running_callback);
+
+    REQUIRE(processor.calls == 1U);
+    REQUIRE(running_output[0] == 0.0F);
+    REQUIRE(running_output[1] == 0.0F);
+    REQUIRE(engine.stop());
 }
 
 TEST_CASE("Audio callback forwards non-owning buffers to the processor") {

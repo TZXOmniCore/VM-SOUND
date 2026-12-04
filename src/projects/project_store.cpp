@@ -667,7 +667,7 @@ struct PosixProjectDestination final {
 #endif
 } // namespace
 
-Result<void> ProjectStore::save(const std::filesystem::path& destination, const ProjectDocument& document) {
+Result<void> ProjectStore::save(const std::filesystem::path& destination, const ProjectDocument& document) try {
     if (destination.empty() || destination.filename().empty() ||
         contains_embedded_nul(destination)) {
         return Result<void>::failure(
@@ -681,9 +681,13 @@ Result<void> ProjectStore::save(const std::filesystem::path& destination, const 
 #else
     return save_project_posix(destination, encoded.value());
 #endif
+} catch (const std::bad_alloc&) {
+    return Result<void>::failure(ErrorCode::Io, "No memory");
+} catch (const std::length_error&) {
+    return Result<void>::failure(ErrorCode::Io, "Too large");
 }
 
-Result<ProjectDocument> ProjectStore::load(const std::filesystem::path& source) {
+Result<ProjectDocument> ProjectStore::load(const std::filesystem::path& source) try {
     if (source.empty() || contains_embedded_nul(source)) {
         return Result<ProjectDocument>::failure(
             ErrorCode::InvalidArgument, "A valid project source file is required.");
@@ -747,7 +751,7 @@ Result<ProjectDocument> ProjectStore::load(const std::filesystem::path& source) 
     if (!try_resize_project_contents(contents, expected_size)) {
         (void)file.close();
         return Result<ProjectDocument>::failure(
-            ErrorCode::Io, "Insufficient memory to load project contents.");
+            ErrorCode::Io, "No memory");
     }
     std::size_t offset = 0U;
     bool read_succeeded = true;
@@ -871,5 +875,9 @@ Result<ProjectDocument> ProjectStore::load(const std::filesystem::path& source) 
     }
 #endif
     return ProjectCodec::decode(contents);
+} catch (const std::bad_alloc&) {
+    return Result<ProjectDocument>::failure(ErrorCode::Io, "No memory");
+} catch (const std::length_error&) {
+    return Result<ProjectDocument>::failure(ErrorCode::Io, "Too large");
 }
 } // namespace vmsound::projects

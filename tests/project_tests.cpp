@@ -195,6 +195,37 @@ TEST_CASE("ProjectStore saves, atomically replaces and loads project data") {
     REQUIRE(loaded.value().tracks.size() == 1);
 }
 
+TEST_CASE("ProjectStore creates nested directories and saves through the opened directory chain") {
+    using namespace vmsound::projects;
+    const ScopedTestDirectory directory;
+    const auto destination = directory.path() / "Projects" / "Session" / "Nested.vmsproj";
+
+    REQUIRE(ProjectStore::save(destination, make_project()));
+    REQUIRE(std::filesystem::is_regular_file(destination));
+    const auto loaded = ProjectStore::load(destination);
+    REQUIRE(loaded);
+    REQUIRE(loaded.value().name == "Foundation Test");
+}
+
+#ifndef _WIN32
+TEST_CASE("ProjectStore refuses a symbolic link in the destination parent chain") {
+    using namespace vmsound::projects;
+    const ScopedTestDirectory directory;
+    const auto real_directory = directory.path() / "Real";
+    const auto linked_directory = directory.path() / "Linked";
+    REQUIRE(std::filesystem::create_directory(real_directory));
+
+    std::error_code link_error;
+    std::filesystem::create_directory_symlink(real_directory, linked_directory, link_error);
+    if (link_error) SKIP("The test environment does not permit directory symlink creation.");
+
+    const auto destination = linked_directory / "ShouldNotExist.vmsproj";
+    const auto saved = ProjectStore::save(destination, make_project());
+    REQUIRE_FALSE(saved);
+    REQUIRE_FALSE(std::filesystem::exists(real_directory / destination.filename()));
+}
+#endif
+
 TEST_CASE("ProjectStore concurrent saves never expose a partial project") {
     using namespace vmsound::projects;
     constexpr std::size_t writer_count = 8U;

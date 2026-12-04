@@ -32,6 +32,7 @@ struct WindowsRootPath final {
 [[nodiscard]] inline bool is_safe_windows_project_component(
     const std::wstring& component) {
     if (component.empty() || component == L"." || component == L".." ||
+        component.front() == L' ' ||
         component.back() == L'.' || component.back() == L' ') {
         return false;
     }

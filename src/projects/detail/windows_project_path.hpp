@@ -89,6 +89,7 @@ struct WindowsRootPath final {
             core::ErrorCode::InvalidArgument,
             "Unsupported or incomplete Windows project path root.");
     };
+    if (full_path.empty() || full_path.back() == L'\\') return invalid_root();
 
     // A UNC share is the filesystem root. Parse server and share explicitly:
     // MSVC's path decomposition treats "\\\\server" as root_name and leaves

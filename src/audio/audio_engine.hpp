@@ -104,8 +104,12 @@ private:
     IAudioProcessor& processor_; // Must outlive this engine.
     std::atomic<AudioEngineState> state_{AudioEngineState::Stopped};
 
-    // Written before backend.start(), then immutable until the callback thread is joined.
+    // Written before callback delivery is enabled, then immutable until the
+    // backend has joined its callback thread.
     AudioDeviceConfig active_config_{};
+    // Keeps callbacks silent throughout initialize()/prepare() and closes the
+    // gate before stop/shutdown begins.
+    std::atomic<bool> callback_ready_{false};
 
     bool backend_initialized_{false}; // Control-thread-only.
 };

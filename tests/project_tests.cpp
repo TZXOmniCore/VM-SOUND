@@ -184,6 +184,9 @@ TEST_CASE("Windows project path parser rejects device namespaces and reserved fi
     REQUIRE_FALSE(parse_windows_absolute_path(LR"(C:\Projects\CON.vmsproj)"));
     REQUIRE_FALSE(parse_windows_absolute_path(LR"(C:\Projects\COM¹.vmsproj)"));
     REQUIRE_FALSE(parse_windows_absolute_path(LR"(\\server\share)"));
+    REQUIRE_FALSE(parse_windows_absolute_path(LR"(\\server\share\)"));
+    REQUIRE_FALSE(parse_windows_absolute_path(LR"(C:\Projects\)"));
+    REQUIRE_FALSE(parse_windows_absolute_path(LR"(C:\Projects\Session.vmsproj\)"));
     REQUIRE_FALSE(parse_windows_absolute_path(LR"(\\server\..\share\Session.vmsproj)"));
 }
 

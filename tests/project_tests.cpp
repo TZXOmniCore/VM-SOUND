@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <filesystem>
 #include <array>
+#include <fstream>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -533,6 +534,27 @@ TEST_CASE("ProjectStore rejects embedded NUL characters in paths") {
     const auto loaded = ProjectStore::load(invalid_path);
     REQUIRE_FALSE(loaded);
     REQUIRE(loaded.error().code == vmsound::core::ErrorCode::InvalidArgument);
+}
+
+TEST_CASE("ProjectStore rejects project files larger than the configured limit") {
+    using namespace vmsound::projects;
+    const ScopedTestDirectory directory;
+    const auto path = directory.path() / "Oversized.vmsproj";
+    {
+        std::ofstream output(path, std::ios::binary);
+        REQUIRE(output.good());
+        output.put('{');
+        REQUIRE(output.good());
+    }
+
+    std::error_code resize_error;
+    std::filesystem::resize_file(
+        path, ProjectStore::kMaximumProjectFileBytes + 1U, resize_error);
+    if (resize_error) SKIP("The test filesystem cannot create an oversized sparse project file.");
+
+    const auto loaded = ProjectStore::load(path);
+    REQUIRE_FALSE(loaded);
+    REQUIRE(loaded.error().code == vmsound::core::ErrorCode::Validation);
 }
 
 TEST_CASE("ProjectStore rejects missing files") {

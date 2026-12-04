@@ -164,8 +164,8 @@ struct PosixProjectDestination final {
     for (unsigned int attempt = 0U; attempt < maximum_attempts; ++attempt) {
         const auto sequence = g_temp_sequence.fetch_add(1U, std::memory_order_relaxed);
         const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-        temporary_name = parent.filename + ".tmp." + std::to_string(stamp) + "." +
-            std::to_string(sequence);
+        temporary_name = ".vmsound-project-" + std::to_string(stamp) + "." +
+            std::to_string(sequence) + ".tmp";
         const int descriptor = ::openat(
             parent.directory.get(), temporary_name.c_str(),
             O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,

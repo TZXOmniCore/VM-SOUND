@@ -195,6 +195,20 @@ TEST_CASE("ProjectStore saves, atomically replaces and loads project data") {
     REQUIRE(loaded.value().tracks.size() == 1);
 }
 
+TEST_CASE("ProjectStore normalizes user-selected parent traversal before safe directory walking") {
+    using namespace vmsound::projects;
+    const ScopedTestDirectory directory;
+    const auto actual_directory = directory.path() / "Actual";
+    REQUIRE(std::filesystem::create_directory(actual_directory));
+
+    const auto destination = directory.path() / "Unused" / ".." /
+        "Actual" / "Normalized.vmsproj";
+    REQUIRE(ProjectStore::save(destination, make_project()));
+    const auto loaded = ProjectStore::load(destination);
+    REQUIRE(loaded);
+    REQUIRE(loaded.value().name == "Foundation Test");
+}
+
 TEST_CASE("ProjectStore creates nested directories and saves through the opened directory chain") {
     using namespace vmsound::projects;
     const ScopedTestDirectory directory;

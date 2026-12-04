@@ -412,6 +412,54 @@ TEST_CASE("Clip playback adapts the sinc kernel for six-to-one downsampling") {
     REQUIRE(rejected_rms < 0.001);
 }
 
+TEST_CASE("Clip playback supports the maximum decoder-to-device ratio without alias folding") {
+    using namespace vmsound::audio;
+
+    constexpr std::uint32_t source_rate = 384000U;
+    constexpr double output_rate = 8000.0;
+    constexpr std::size_t source_frames = 48000U;
+    constexpr std::size_t output_frames = 1000U;
+    constexpr double pi = 3.14159265358979323846;
+
+    std::vector<float> samples(source_frames);
+    for (std::size_t frame = 0U; frame < source_frames; ++frame) {
+        const double time = static_cast<double>(frame) /
+            static_cast<double>(source_rate);
+        samples[frame] = static_cast<float>(
+            0.5 * std::sin(2.0 * pi * 1000.0 * time) +
+            0.5 * std::sin(2.0 * pi * 6000.0 * time));
+    }
+
+    auto processor = make_playback_processor(
+        make_audio_clip(source_rate, 1U, std::move(samples)), output_rate);
+    REQUIRE(processor != nullptr);
+    REQUIRE(processor->play());
+
+    std::vector<float> output(output_frames, 0.0F);
+    float* channels[] = {output.data()};
+    const AudioProcessContext context{
+        nullptr, channels, 0U, 1U,
+        static_cast<std::uint32_t>(output.size()), output_rate};
+    processor->process(context);
+
+    double energy = 0.0;
+    constexpr std::size_t measurement_start = 100U;
+    constexpr std::size_t measurement_end = 900U;
+    for (std::size_t frame = measurement_start;
+         frame < measurement_end;
+         ++frame) {
+        const double sample = static_cast<double>(output[frame]);
+        energy += sample * sample;
+    }
+    const double rms = std::sqrt(
+        energy / static_cast<double>(measurement_end - measurement_start));
+
+    // The 1 kHz component remains; the 6 kHz component is removed before
+    // decimation rather than folding down to a false 2 kHz output tone.
+    REQUIRE(rms > 0.345);
+    REQUIRE(rms < 0.36);
+}
+
 TEST_CASE("Clip playback refuses callback sample-rate changes until re-prepared") {
     using namespace vmsound::audio;
 

@@ -822,48 +822,48 @@ WasapiRenderBackend::~WasapiRenderBackend() { shutdown(); }
 Result<std::vector<WasapiDeviceInfo>> WasapiRenderBackend::enumerate_output_devices() {
     try {
         ComApartment apartment;
-    if (!apartment.usable()) {
-        return Result<std::vector<WasapiDeviceInfo>>::failure(
-            ErrorCode::Backend, describe_hresult("CoInitializeEx", apartment.result));
-    }
+        if (!apartment.usable()) {
+            return Result<std::vector<WasapiDeviceInfo>>::failure(
+                ErrorCode::Backend, describe_hresult("CoInitializeEx", apartment.result));
+        }
 
-    ComPtr<IMMDeviceEnumerator> enumerator;
-    HRESULT result = CoCreateInstance(
-        __uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator));
-    if (FAILED(result)) {
-        return Result<std::vector<WasapiDeviceInfo>>::failure(
-            ErrorCode::Backend, describe_hresult("CoCreateInstance(MMDeviceEnumerator)", result));
-    }
+        ComPtr<IMMDeviceEnumerator> enumerator;
+        HRESULT result = CoCreateInstance(
+            __uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator));
+        if (FAILED(result)) {
+            return Result<std::vector<WasapiDeviceInfo>>::failure(
+                ErrorCode::Backend, describe_hresult("CoCreateInstance(MMDeviceEnumerator)", result));
+        }
 
-    ComPtr<IMMDeviceCollection> collection;
-    result = enumerator->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &collection);
-    if (FAILED(result)) {
-        return Result<std::vector<WasapiDeviceInfo>>::failure(
-            ErrorCode::Backend, describe_hresult("IMMDeviceEnumerator::EnumAudioEndpoints", result));
-    }
+        ComPtr<IMMDeviceCollection> collection;
+        result = enumerator->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &collection);
+        if (FAILED(result)) {
+            return Result<std::vector<WasapiDeviceInfo>>::failure(
+                ErrorCode::Backend, describe_hresult("IMMDeviceEnumerator::EnumAudioEndpoints", result));
+        }
 
-    const auto default_id = default_render_device_id(enumerator.Get());
-    UINT count = 0U;
-    result = collection->GetCount(&count);
-    if (FAILED(result)) {
-        return Result<std::vector<WasapiDeviceInfo>>::failure(
-            ErrorCode::Backend, describe_hresult("IMMDeviceCollection::GetCount", result));
-    }
+        const auto default_id = default_render_device_id(enumerator.Get());
+        UINT count = 0U;
+        result = collection->GetCount(&count);
+        if (FAILED(result)) {
+            return Result<std::vector<WasapiDeviceInfo>>::failure(
+                ErrorCode::Backend, describe_hresult("IMMDeviceCollection::GetCount", result));
+        }
 
-    std::vector<WasapiDeviceInfo> devices;
-    devices.reserve(count);
-    for (UINT index = 0U; index < count; ++index) {
-        ComPtr<IMMDevice> device;
-        if (FAILED(collection->Item(index, &device))) continue;
+        std::vector<WasapiDeviceInfo> devices;
+        devices.reserve(count);
+        for (UINT index = 0U; index < count; ++index) {
+            ComPtr<IMMDevice> device;
+            if (FAILED(collection->Item(index, &device))) continue;
 
-        LPWSTR raw_id = nullptr;
-        const HRESULT id_result = device->GetId(&raw_id);
-        std::unique_ptr<wchar_t, TaskMemStringDeleter> owned_id(raw_id);
-        if (FAILED(id_result) || !owned_id) continue;
+            LPWSTR raw_id = nullptr;
+            const HRESULT id_result = device->GetId(&raw_id);
+            std::unique_ptr<wchar_t, TaskMemStringDeleter> owned_id(raw_id);
+            if (FAILED(id_result) || !owned_id) continue;
 
-        std::wstring id(owned_id.get());
-        devices.push_back(WasapiDeviceInfo{id, device_friendly_name(device.Get(), id), id == default_id});
-    }
+            std::wstring id(owned_id.get());
+            devices.push_back(WasapiDeviceInfo{id, device_friendly_name(device.Get(), id), id == default_id});
+        }
 
         return Result<std::vector<WasapiDeviceInfo>>::success(std::move(devices));
     } catch (const std::bad_alloc&) {

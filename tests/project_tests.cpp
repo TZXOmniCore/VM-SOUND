@@ -1,5 +1,6 @@
 #include "projects/project_codec.hpp"
 #include "projects/project_store.hpp"
+#include "projects/detail/windows_project_path.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <filesystem>
 #include <array>
@@ -106,6 +107,64 @@ private:
     std::filesystem::path path_;
 };
 } // namespace
+
+TEST_CASE("Windows project path parser resolves drive and extended-drive roots") {
+    using vmsound::projects::detail::parse_windows_absolute_path;
+
+    const auto drive = parse_windows_absolute_path(
+        LR"(C:\Users\Audio\Project.vmsproj)");
+    REQUIRE(drive);
+    REQUIRE(drive.value().native_root == LR"(\??\C:\)");
+    REQUIRE(drive.value().components ==
+        std::vector<std::wstring>{L"Users", L"Audio", L"Project.vmsproj"});
+
+    const auto extended = parse_windows_absolute_path(
+        LR"(\\?\C:\Users\Audio\Project.vmsproj)");
+    REQUIRE(extended);
+    REQUIRE(extended.value().native_root == LR"(\??\C:\)");
+    REQUIRE(extended.value().components == drive.value().components);
+}
+
+TEST_CASE("Windows project path parser treats UNC share as the root") {
+    using vmsound::projects::detail::parse_windows_absolute_path;
+
+    const auto unc = parse_windows_absolute_path(
+        LR"(\\render-node\projects\Studio\Session.vmsproj)");
+    REQUIRE(unc);
+    REQUIRE(unc.value().native_root == LR"(\??\UNC\render-node\projects\)");
+    REQUIRE(unc.value().components ==
+        std::vector<std::wstring>{L"Studio", L"Session.vmsproj"});
+
+    const auto extended_unc = parse_windows_absolute_path(
+        LR"(\\?\UNC\render-node\projects\Studio\Session.vmsproj)");
+    REQUIRE(extended_unc);
+    REQUIRE(extended_unc.value().native_root == unc.value().native_root);
+    REQUIRE(extended_unc.value().components == unc.value().components);
+}
+
+TEST_CASE("Windows project path parser normalizes within but never above a share root") {
+    using vmsound::projects::detail::parse_windows_absolute_path;
+
+    const auto normalized = parse_windows_absolute_path(
+        LR"(\\server\share\Projects\Temp\..\Session.vmsproj)");
+    REQUIRE(normalized);
+    REQUIRE(normalized.value().native_root == LR"(\??\UNC\server\share\)");
+    REQUIRE(normalized.value().components ==
+        std::vector<std::wstring>{L"Projects", L"Session.vmsproj"});
+
+    const auto escape_share = parse_windows_absolute_path(
+        LR"(\\server\share\..\other-share\Session.vmsproj)");
+    REQUIRE_FALSE(escape_share);
+}
+
+TEST_CASE("Windows project path parser rejects device namespaces and reserved file names") {
+    using vmsound::projects::detail::parse_windows_absolute_path;
+
+    REQUIRE_FALSE(parse_windows_absolute_path(LR"(\\.\PhysicalDrive0)"));
+    REQUIRE_FALSE(parse_windows_absolute_path(LR"(\\?\GLOBALROOT\Device\HarddiskVolume1\x.vmsproj)"));
+    REQUIRE_FALSE(parse_windows_absolute_path(LR"(C:\Projects\CON.vmsproj)"));
+    REQUIRE_FALSE(parse_windows_absolute_path(LR"(\\server\share)"));
+}
 
 TEST_CASE("Project codec round-trips a versioned document") {
     const auto original = make_project();

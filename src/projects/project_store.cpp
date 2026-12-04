@@ -267,7 +267,7 @@ Result<ProjectDocument> ProjectStore::load(const std::filesystem::path& source) 
     FILE_STANDARD_INFO information{};
     bool metadata_valid =
         GetFileInformationByHandleEx(file.get(), FileAttributeTagInfo, &attributes, sizeof(attributes)) != 0 &&
-        GetFileInformationByHandleEx(file, FileStandardInfo, &information, sizeof(information)) != 0 &&
+        GetFileInformationByHandleEx(file.get(), FileStandardInfo, &information, sizeof(information)) != 0 &&
         (attributes.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0U &&
         information.Directory == FALSE &&
         information.EndOfFile.QuadPart >= 0 &&
@@ -301,7 +301,7 @@ Result<ProjectDocument> ProjectStore::load(const std::filesystem::path& source) 
     char extra_byte = 0;
     DWORD extra_bytes_read = 0U;
     if (read_succeeded &&
-        (ReadFile(file, &extra_byte, 1U, &extra_bytes_read, nullptr) == 0 || extra_bytes_read != 0U)) {
+        (ReadFile(file.get(), &extra_byte, 1U, &extra_bytes_read, nullptr) == 0 || extra_bytes_read != 0U)) {
         read_succeeded = false;
     }
     const DWORD read_error = read_succeeded ? ERROR_SUCCESS : GetLastError();
@@ -368,7 +368,7 @@ Result<ProjectDocument> ProjectStore::load(const std::filesystem::path& source) 
     ssize_t extra_bytes_read = 0;
     if (read_succeeded) {
         do {
-            extra_bytes_read = ::read(file, &extra_byte, 1U);
+            extra_bytes_read = ::read(file.get(), &extra_byte, 1U);
         } while (extra_bytes_read < 0 && errno == EINTR);
         if (extra_bytes_read != 0) {
             read_succeeded = false;

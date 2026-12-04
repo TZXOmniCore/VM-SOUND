@@ -110,10 +110,14 @@ struct PosixProjectDestination final {
     for (const auto& component_path : absolute_path.parent_path().relative_path()) {
         const auto component = component_path.native();
         if (component.empty() || component == ".") continue;
+        if (component == "..") {
+            return Result<PosixProjectDestination>::failure(
+                ErrorCode::InvalidArgument,
+                "Project destination must not contain parent-directory traversal.");
+        }
 
-        // Resolve parent components through the already-open directory handle.
-        // Starting at '/', this preserves ordinary path semantics without ever
-        // following a symbolic link in an intermediate component.
+        // Resolve every ordinary component relative to the already-open
+        // directory handle. O_NOFOLLOW prevents symlink traversal at each step.
         const int flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
         int next = ::openat(current.get(), component.c_str(), flags);
         if (next < 0 && errno == ENOENT) {

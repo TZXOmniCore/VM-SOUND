@@ -188,7 +188,7 @@ TEST_CASE("Clip playback preserves constant DC through short-clip FIR boundaries
     constexpr std::uint32_t source_rate = 48000U;
     constexpr double output_rate = 44100.0;
     constexpr std::size_t source_frames = 80U;
-    constexpr std::size_t output_frames = 72U;
+    constexpr std::size_t output_frames = 74U;
     constexpr float dc_value = 0.375F;
 
     auto processor = make_playback_processor(

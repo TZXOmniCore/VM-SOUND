@@ -1,12 +1,15 @@
 #pragma once
 #include "core/result.hpp"
 #include "projects/project_document.hpp"
+#include <cstddef>
 #include <string>
 #include <string_view>
 
 namespace vmsound::projects {
 class ProjectCodec final {
 public:
+    static constexpr std::size_t kMaximumDocumentBytes = 64U * 1024U * 1024U;
+
     [[nodiscard]] static core::Result<void> validate(const ProjectDocument& document);
     [[nodiscard]] static core::Result<std::string> encode(const ProjectDocument& document);
     [[nodiscard]] static core::Result<ProjectDocument> decode(std::string_view json_text);

@@ -326,7 +326,6 @@ private:
     constexpr ULONG kFileOpenIf = 0x00000003U;
     constexpr ULONG kDirectoryFile = 0x00000001U;
     constexpr ULONG kSynchronousIoNonAlert = 0x00000020U;
-    constexpr ULONG kOpenReparsePoint = 0x00200000U;
 
     auto root_result = open_nt_file(
         nullptr,
@@ -335,7 +334,7 @@ private:
         FILE_ATTRIBUTE_DIRECTORY,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
         kFileOpen,
-        kDirectoryFile | kSynchronousIoNonAlert | kOpenReparsePoint);
+        kDirectoryFile | kSynchronousIoNonAlert);
     if (!root_result) {
         return Result<WindowsProjectDestination>::failure(
             root_result.error().code, root_result.error().message);

@@ -77,7 +77,7 @@ A second isolated C++20 harness compiled with GCC using AddressSanitizer, Undefi
 
 ## FIR callback microbenchmark
 
-A Release C++20 FIR-only harness was compiled with GCC 14.2 on x86_64 Intel Xeon Platinum 8573C using `-O3 -DNDEBUG -march=native`. It measured 300 blocks of 256 output frames at the maximum supported 48:1 decimation ratio (2,048 taps). Four runs measured 1.55–1.90 ms per stereo block and 0.76–0.85 ms per mono-to-stereo block. At 8 kHz, 256 frames represent a 32 ms callback interval, so the measured FIR kernel used approximately 4.8–5.9% of that interval for stereo and 2.4–2.7% for mono fanout. The benchmark excludes WASAPI/device scheduling, buffer clearing and the rest of the application callback. It is a Linux microbenchmark and does not establish Windows real-time behavior or guarantee deadline safety on other CPUs.
+A Release C++20 FIR-only harness was compiled with GCC 14.2 on x86_64 Intel Xeon Platinum 8573C using `-O3 -DNDEBUG -march=native`. It measured 300 blocks of 256 output frames at the maximum supported 48:1 decimation ratio (2,048 taps), sampling interior frames and blocks at the startup and EOF edges. Three runs measured 1.55–1.98 ms per stereo block and 0.76–0.84 ms per mono-to-stereo block. At 8 kHz, 256 frames represent a 32 ms callback interval, so the worst observed FIR kernel time used approximately 6.2% of that interval for stereo and 2.7% for mono fanout. The benchmark excludes WASAPI/device scheduling, buffer clearing and the rest of the application callback. It is a Linux microbenchmark and does not establish Windows real-time behavior or guarantee deadline safety on other CPUs.
 
 ## Current PR validation state
 

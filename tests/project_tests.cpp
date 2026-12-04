@@ -217,7 +217,7 @@ TEST_CASE("Project codec rejects unsupported versions and unsafe paths") {
 
 TEST_CASE("Project codec rejects platform-independent unsafe media paths") {
     using namespace vmsound::projects;
-    const std::array<std::string, 21U> unsafe_paths{
+    const std::array<std::string, 23U> unsafe_paths{
         R"(..\outside.wav)",
         R"(C:\outside.wav)",
         R"(\\server\share\audio.wav)",
@@ -233,6 +233,8 @@ TEST_CASE("Project codec rejects platform-independent unsafe media paths") {
         R"(Media/LPT9.wav)",
         R"(Media/conin$)",
         R"(Media/conout$)",
+        "Media/ CON.wav",
+        "Media/COM1 .wav",
         "Media/COM\xC2\xB9.wav",
         "Media/LPT\xC2\xB3.wav",
         R"(Media/trailing.)",

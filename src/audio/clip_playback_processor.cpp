@@ -15,9 +15,8 @@ namespace {
 constexpr double minimum_output_sample_rate = 8000.0;
 constexpr double maximum_output_sample_rate = 384000.0;
 constexpr std::size_t resampler_phase_count = 1024U;
-constexpr std::size_t resampler_tap_count = 64U;
-constexpr std::size_t resampler_left_taps = (resampler_tap_count / 2U) - 1U;
-constexpr double resampler_window_radius = static_cast<double>(resampler_tap_count / 2U);
+constexpr std::size_t resampler_base_tap_count = 64U;
+constexpr std::size_t resampler_max_tap_count = 2048U;
 
 [[nodiscard]] bool is_valid_output_sample_rate(double sample_rate) noexcept {
     return std::isfinite(sample_rate) &&
@@ -40,33 +39,40 @@ core::Result<void> AudioClipPlaybackProcessor::prepare(const AudioDeviceConfig& 
     }
 
     try {
-        std::vector<float> coefficients(resampler_phase_count * resampler_tap_count, 0.0F);
         const double source_rate = static_cast<double>(clip_->sample_rate);
+        const double decimation_ratio = std::max(1.0, source_rate / config.sample_rate);
+        const auto tap_groups = std::min(
+            resampler_max_tap_count / resampler_base_tap_count,
+            static_cast<std::size_t>(std::ceil(decimation_ratio / 1.5)));
+        const auto tap_count = std::max(1U, tap_groups) * resampler_base_tap_count;
+        const auto left_taps = (tap_count / 2U) - 1U;
+        const double window_radius = static_cast<double>(tap_count / 2U);
         const double cutoff = 0.5 * std::min(1.0, config.sample_rate / source_rate);
+        std::vector<float> coefficients(resampler_phase_count * tap_count, 0.0F);
         constexpr double pi = std::numbers::pi_v<double>;
+        std::array<double, resampler_max_tap_count> phase_coefficients{};
 
         for (std::size_t phase_index = 0U;
              phase_index < resampler_phase_count;
              ++phase_index) {
-            const auto phase_offset = phase_index * resampler_tap_count;
+            const auto phase_offset = phase_index * tap_count;
 
-            // At an exact unity-rate/integer phase, retain the original sample
-            // bit-for-bit rather than introducing floating-point FIR residue.
+            // At an exact unity-rate/integer phase, preserve source samples
+            // bit-for-bit instead of introducing floating-point FIR residue.
             if (config.sample_rate == source_rate && phase_index == 0U) {
-                coefficients[phase_offset + resampler_left_taps] = 1.0F;
+                coefficients[phase_offset + left_taps] = 1.0F;
                 continue;
             }
 
             const double phase = static_cast<double>(phase_index) /
                 static_cast<double>(resampler_phase_count);
-            std::array<double, resampler_tap_count> phase_coefficients{};
             double coefficient_sum = 0.0;
 
-            for (std::size_t tap = 0U; tap < resampler_tap_count; ++tap) {
+            for (std::size_t tap = 0U; tap < tap_count; ++tap) {
                 const double tap_offset = static_cast<double>(tap) -
-                    static_cast<double>(resampler_left_taps);
+                    static_cast<double>(left_taps);
                 const double distance = tap_offset - phase;
-                const double window_position = distance / resampler_window_radius;
+                const double window_position = distance / window_radius;
 
                 double window = 0.0;
                 if (std::fabs(window_position) < 1.0) {
@@ -92,15 +98,18 @@ core::Result<void> AudioClipPlaybackProcessor::prepare(const AudioDeviceConfig& 
             }
 
             const double inverse_sum = 1.0 / coefficient_sum;
-            for (std::size_t tap = 0U; tap < resampler_tap_count; ++tap) {
+            for (std::size_t tap = 0U; tap < tap_count; ++tap) {
                 coefficients[phase_offset + tap] =
                     static_cast<float>(phase_coefficients[tap] * inverse_sum);
             }
         }
 
-        // Called by AudioEngine after negotiation and before the backend can
-        // start callbacks; the table is immutable for the running stream.
+        // The tap count scales with the decimation ratio (64..2048), keeping
+        // the transition band narrow even when reducing high-rate source audio.
+        // AudioEngine invokes this before the backend releases its callback.
         resampler_coefficients_.swap(coefficients);
+        resampler_tap_count_ = tap_count;
+        resampler_left_taps_ = left_taps;
         prepared_output_sample_rate_ = config.sample_rate;
         return core::Result<void>::success();
     } catch (const std::bad_alloc&) {
@@ -115,40 +124,6 @@ core::Result<void> AudioClipPlaybackProcessor::prepare(const AudioDeviceConfig& 
         return core::Result<void>::failure(
             core::ErrorCode::Internal,
             "Unable to prepare clip playback resampling due to an unknown exception.");
-    }
-}
-
-core::Result<std::unique_ptr<AudioClipPlaybackProcessor>>
-AudioClipPlaybackProcessor::create(DecodedAudioClip clip) {
-    if (!clip.is_valid()) {
-        return core::Result<std::unique_ptr<AudioClipPlaybackProcessor>>::failure(
-            core::ErrorCode::Validation,
-            "Playback processor requires a valid decoded audio clip.");
-    }
-    if (clip.channel_count > 2U) {
-        return core::Result<std::unique_ptr<AudioClipPlaybackProcessor>>::failure(
-            core::ErrorCode::Validation,
-            "Playback currently supports mono and stereo clips only; multichannel downmix is not implemented.");
-    }
-
-    try {
-        auto immutable_clip = std::make_shared<const DecodedAudioClip>(std::move(clip));
-        auto processor = std::unique_ptr<AudioClipPlaybackProcessor>(
-            new AudioClipPlaybackProcessor(std::move(immutable_clip)));
-        return core::Result<std::unique_ptr<AudioClipPlaybackProcessor>>::success(
-            std::move(processor));
-    } catch (const std::bad_alloc&) {
-        return core::Result<std::unique_ptr<AudioClipPlaybackProcessor>>::failure(
-            core::ErrorCode::Internal,
-            "Insufficient memory to create the clip playback processor.");
-    } catch (const std::exception& exception) {
-        return core::Result<std::unique_ptr<AudioClipPlaybackProcessor>>::failure(
-            core::ErrorCode::Internal,
-            std::string("Unable to create clip playback processor: ") + exception.what());
-    } catch (...) {
-        return core::Result<std::unique_ptr<AudioClipPlaybackProcessor>>::failure(
-            core::ErrorCode::Internal,
-            "Unable to create clip playback processor due to an unknown exception.");
     }
 }
 
@@ -331,20 +306,20 @@ float AudioClipPlaybackProcessor::filtered_source_sample(
     std::size_t phase_index,
     std::uint32_t source_channel) const noexcept {
     const auto source_channels = static_cast<std::size_t>(clip_->channel_count);
-    const auto coefficient_offset = phase_index * resampler_tap_count;
+    const auto coefficient_offset = phase_index * resampler_tap_count_;
     const auto* coefficients = resampler_coefficients_.data() + coefficient_offset;
     const auto final_frame = clip_->frame_count - 1U;
     double sum = 0.0;
 
-    for (std::size_t tap = 0U; tap < resampler_tap_count; ++tap) {
+    for (std::size_t tap = 0U; tap < resampler_tap_count_; ++tap) {
         std::size_t sample_frame = 0U;
-        if (tap < resampler_left_taps) {
-            const auto frames_before = resampler_left_taps - tap;
+        if (tap < resampler_left_taps_) {
+            const auto frames_before = resampler_left_taps_ - tap;
             sample_frame = first_frame > frames_before
                 ? first_frame - frames_before
                 : 0U;
         } else {
-            const auto frames_after = tap - resampler_left_taps;
+            const auto frames_after = tap - resampler_left_taps_;
             const auto remaining_frames = final_frame - first_frame;
             sample_frame = frames_after > remaining_frames
                 ? final_frame
@@ -442,7 +417,8 @@ void AudioClipPlaybackProcessor::process(const AudioProcessContext& context) noe
         return;
     }
     if (context.sample_rate != prepared_output_sample_rate_ ||
-        resampler_coefficients_.size() != resampler_phase_count * resampler_tap_count) {
+        resampler_tap_count_ == 0U ||
+        resampler_coefficients_.size() != resampler_phase_count * resampler_tap_count_) {
         // A rate change requires a new filter table on the control thread.
         // Never rebuild DSP state from the real-time callback.
         publish_position(request_sequence);

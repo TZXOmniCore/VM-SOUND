@@ -49,7 +49,7 @@ On a Windows machine with an active speaker/headphone endpoint, run:
 
     .\\build\\Release\\vmsound_wav_playback_smoke.exe "C:\\path\\to\\audio.wav"
 
-The tool reads and validates the WAV file on the main thread, builds an immutable clip playback processor, opens the default shared-mode WASAPI output device, plays the decoded clip, waits for end-of-file and then waits one negotiated render-buffer duration before stopping the stream. Reduce system volume before running. It supports the current PCM/Float32 WAV decoder only and uses linear interpolation when the device sample rate differs from the clip sample rate.
+The tool reads and validates the WAV file on the main thread, builds an immutable clip playback processor, opens the default shared-mode WASAPI output device, plays the decoded clip, waits for end-of-file and then waits one negotiated render-buffer duration before stopping the stream. Reduce system volume before running. It supports the current PCM/Float32 WAV decoder only. AudioEngine prepares a ratio-adaptive Blackman-windowed sinc filter using the negotiated output sample rate before WASAPI starts callbacks; the playback callback does not rebuild the filter if the device rate changes.
 
 ## Automated acceptance criteria
 

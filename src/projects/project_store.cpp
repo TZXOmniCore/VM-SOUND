@@ -46,6 +46,56 @@ using core::Result;
     return native.find(std::filesystem::path::value_type{}) != native.npos;
 }
 
+#ifndef _WIN32
+[[nodiscard]] Result<void> fill_from_system_random_device(
+    std::array<unsigned char, 16U>& bytes, std::size_t offset) {
+    const int descriptor = ::open(
+        "/dev/urandom", O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (descriptor < 0) {
+        const int error = errno;
+        return Result<void>::failure(
+            ErrorCode::Io, "Unable to open the system random source: " +
+                std::error_code(error, std::generic_category()).message());
+    }
+
+    struct stat information{};
+    if (::fstat(descriptor, &information) != 0 || !S_ISCHR(information.st_mode)) {
+        const int error = errno == 0 ? ENODEV : errno;
+        (void)::close(descriptor);
+        return Result<void>::failure(
+            ErrorCode::Io, "The system random source is not a character device: " +
+                std::error_code(error, std::generic_category()).message());
+    }
+
+    while (offset < bytes.size()) {
+        const auto received = ::read(
+            descriptor, bytes.data() + offset, bytes.size() - offset);
+        if (received < 0) {
+            if (errno == EINTR) continue;
+            const int error = errno;
+            (void)::close(descriptor);
+            return Result<void>::failure(
+                ErrorCode::Io, "Unable to read the system random source: " +
+                    std::error_code(error, std::generic_category()).message());
+        }
+        if (received == 0) {
+            (void)::close(descriptor);
+            return Result<void>::failure(
+                ErrorCode::Io, "The system random source returned no data.");
+        }
+        offset += static_cast<std::size_t>(received);
+    }
+
+    if (::close(descriptor) != 0) {
+        const int error = errno;
+        return Result<void>::failure(
+            ErrorCode::Io, "Unable to close the system random source: " +
+                std::error_code(error, std::generic_category()).message());
+    }
+    return Result<void>::success();
+}
+#endif
+
 [[nodiscard]] Result<std::string> make_temporary_project_name() {
     std::array<unsigned char, 16U> random_bytes{};
 #ifdef _WIN32
@@ -62,11 +112,16 @@ using core::Result;
     }
 #elif defined(__linux__)
     std::size_t offset = 0U;
+    bool use_device_fallback = false;
     while (offset < random_bytes.size()) {
         const auto received = ::getrandom(
             random_bytes.data() + offset, random_bytes.size() - offset, 0U);
         if (received < 0) {
             if (errno == EINTR) continue;
+            if (errno == ENOSYS) {
+                use_device_fallback = true;
+                break;
+            }
             const int error = errno;
             return Result<std::string>::failure(
                 ErrorCode::Io, "Unable to generate a secure temporary project name: " +
@@ -78,40 +133,17 @@ using core::Result;
         }
         offset += static_cast<std::size_t>(received);
     }
+    if (use_device_fallback) {
+        const auto fallback = fill_from_system_random_device(random_bytes, offset);
+        if (!fallback) {
+            return Result<std::string>::failure(fallback.error().code, fallback.error().message);
+        }
+    }
 #else
-    const int random_descriptor = ::open("/dev/urandom", O_RDONLY | O_CLOEXEC);
-    if (random_descriptor < 0) {
-        const int error = errno;
+    const auto random_result = fill_from_system_random_device(random_bytes, 0U);
+    if (!random_result) {
         return Result<std::string>::failure(
-            ErrorCode::Io, "Unable to open the system random source: " +
-                std::error_code(error, std::generic_category()).message());
-    }
-
-    std::size_t offset = 0U;
-    while (offset < random_bytes.size()) {
-        const auto received = ::read(
-            random_descriptor, random_bytes.data() + offset, random_bytes.size() - offset);
-        if (received < 0) {
-            if (errno == EINTR) continue;
-            const int error = errno;
-            (void)::close(random_descriptor);
-            return Result<std::string>::failure(
-                ErrorCode::Io, "Unable to read the system random source: " +
-                    std::error_code(error, std::generic_category()).message());
-        }
-        if (received == 0) {
-            (void)::close(random_descriptor);
-            return Result<std::string>::failure(
-                ErrorCode::Io, "The system random source returned no data.");
-        }
-        offset += static_cast<std::size_t>(received);
-    }
-
-    if (::close(random_descriptor) != 0) {
-        const int error = errno;
-        return Result<std::string>::failure(
-            ErrorCode::Io, "Unable to close the system random source: " +
-                std::error_code(error, std::generic_category()).message());
+            random_result.error().code, random_result.error().message);
     }
 #endif
 

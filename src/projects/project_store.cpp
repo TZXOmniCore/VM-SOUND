@@ -318,8 +318,6 @@ private:
     constexpr ULONG kSynchronousIoNonAlert = 0x00000020U;
     constexpr ULONG kOpenReparsePoint = 0x00200000U;
 
-    const ACCESS_MASK directory_access = kDirectoryReadAccess |
-        (create_missing_directories ? kDirectoryCreateAccess : 0U);
     auto root_result = open_nt_file(
         nullptr,
         native_root_result.value(),

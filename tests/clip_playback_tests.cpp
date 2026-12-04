@@ -25,10 +25,16 @@ namespace {
 }
 
 [[nodiscard]] std::unique_ptr<vmsound::audio::AudioClipPlaybackProcessor>
-make_playback_processor(vmsound::audio::DecodedAudioClip clip) {
+make_playback_processor(
+    vmsound::audio::DecodedAudioClip clip,
+    double output_sample_rate = 48000.0) {
     auto result = vmsound::audio::AudioClipPlaybackProcessor::create(std::move(clip));
     if (!result) return {};
-    return std::move(result).value();
+    auto processor = std::move(result).value();
+    const vmsound::audio::AudioDeviceConfig output_config{
+        output_sample_rate, 256U, 0U, 2U};
+    if (!processor->prepare(output_config)) return {};
+    return processor;
 }
 
 } // namespace
@@ -145,7 +151,7 @@ TEST_CASE("Clip playback finishes at EOF and stop resets transport") {
     REQUIRE(processor->position_frames() == 0U);
 }
 
-TEST_CASE("Clip playback processor linearly resamples and downmixes to mono") {
+TEST_CASE("Clip playback processor uses windowed-sinc resampling and downmixes to mono") {
     using namespace vmsound::audio;
 
     auto clip = make_audio_clip(24000U, 2U, {
@@ -166,7 +172,10 @@ TEST_CASE("Clip playback processor linearly resamples and downmixes to mono") {
     REQUIRE(mono[0] == 0.0F);
     REQUIRE(std::fabs(mono[1] - 0.25F) < 1.0e-6F);
     REQUIRE(std::fabs(mono[2] - 0.5F) < 1.0e-6F);
-    REQUIRE(std::fabs(mono[3] - 0.5F) < 1.0e-6F);
+    // The finite sinc kernel rings slightly around this short clip's final
+    // transition; the value remains bounded and converges to the held endpoint.
+    REQUIRE(mono[3] > 0.54F);
+    REQUIRE(mono[3] < 0.60F);
     REQUIRE(processor->position_frames() == 2U);
     REQUIRE(processor->state() == ClipPlaybackState::Playing);
 }
@@ -177,7 +186,7 @@ TEST_CASE("Clip playback interpolation stays finite for opposite-sign Float32 ex
     const float maximum = std::numeric_limits<float>::max();
     auto clip = make_audio_clip(48000U, 1U, {maximum, -maximum});
 
-    auto processor = make_playback_processor(std::move(clip));
+    auto processor = make_playback_processor(std::move(clip), 96000.0);
     REQUIRE(processor != nullptr);
     REQUIRE(processor->play());
 
@@ -283,6 +292,81 @@ TEST_CASE("Clip playback rejects non-finite output sample rates without advancin
         REQUIRE(processor->state() == ClipPlaybackState::Playing);
         REQUIRE(processor->position_frames() == 0U);
     }
+}
+
+TEST_CASE("Clip playback low-pass filtering suppresses aliasing during downsampling") {
+    using namespace vmsound::audio;
+
+    constexpr std::uint32_t source_rate = 48000U;
+    constexpr double output_rate = 16000.0;
+    constexpr std::size_t source_frames = 6000U;
+    constexpr std::size_t output_frames = 1600U;
+    constexpr double pi = 3.14159265358979323846;
+
+    const auto render_tone = [&](double frequency) {
+        std::vector<float> samples(source_frames);
+        for (std::size_t frame = 0U; frame < source_frames; ++frame) {
+            const double time = static_cast<double>(frame) /
+                static_cast<double>(source_rate);
+            samples[frame] = static_cast<float>(
+                std::sin(2.0 * pi * frequency * time));
+        }
+
+        auto processor = make_playback_processor(
+            make_audio_clip(source_rate, 1U, std::move(samples)), output_rate);
+        REQUIRE(processor != nullptr);
+        REQUIRE(processor->play());
+
+        std::vector<float> output(output_frames, 0.0F);
+        float* channels[] = {output.data()};
+        const AudioProcessContext context{
+            nullptr, channels, 0U, 1U,
+            static_cast<std::uint32_t>(output.size()), output_rate};
+        processor->process(context);
+
+        double energy = 0.0;
+        constexpr std::size_t measurement_start = 100U;
+        constexpr std::size_t measurement_end = 1500U;
+        for (std::size_t frame = measurement_start;
+             frame < measurement_end;
+             ++frame) {
+            const double sample = static_cast<double>(output[frame]);
+            energy += sample * sample;
+        }
+        const double measurement_count =
+            static_cast<double>(measurement_end - measurement_start);
+        return std::sqrt(energy / measurement_count);
+    };
+
+    // 1 kHz is in-band at the 16 kHz output rate and should retain its level.
+    const double passband_rms = render_tone(1000.0);
+    REQUIRE(passband_rms > 0.69);
+    REQUIRE(passband_rms < 0.72);
+
+    // 12 kHz is above the 8 kHz output Nyquist limit and must be rejected
+    // before decimation instead of folding into the audible output band.
+    const double rejected_rms = render_tone(12000.0);
+    REQUIRE(rejected_rms < 0.001);
+}
+
+TEST_CASE("Clip playback refuses callback sample-rate changes until re-prepared") {
+    using namespace vmsound::audio;
+
+    auto processor = make_playback_processor(
+        make_audio_clip(48000U, 1U, {0.25F, 0.5F, 0.75F}));
+    REQUIRE(processor != nullptr);
+    REQUIRE(processor->play());
+
+    std::array<float, 2> output{9.0F, 9.0F};
+    float* channels[] = {output.data()};
+    const AudioProcessContext changed_rate_context{
+        nullptr, channels, 0U, 1U, 2U, 44100.0};
+    processor->process(changed_rate_context);
+
+    REQUIRE(output[0] == 0.0F);
+    REQUIRE(output[1] == 0.0F);
+    REQUIRE(processor->state() == ClipPlaybackState::Playing);
+    REQUIRE(processor->position_frames() == 0U);
 }
 
 TEST_CASE("Clip playback publishes an accepted seek while an invalid callback rate emits silence") {

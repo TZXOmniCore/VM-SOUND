@@ -394,20 +394,15 @@ struct WindowsRootPath final {
                 std::to_string(GetLastError()));
     }
 
-    const std::filesystem::path absolute_path =
-        std::filesystem::path(
-            std::wstring(full_path_buffer.data(), path_length)).lexically_normal();
-    const auto filename = absolute_path.filename().native();
-    if (!is_safe_windows_project_filename(filename)) {
+    const std::wstring absolute_path(full_path_buffer.data(), path_length);
+    auto root_path_result = parse_windows_absolute_path(absolute_path);
+    if (!root_path_result) {
         return Result<WindowsProjectDestination>::failure(
-            ErrorCode::InvalidArgument, "Windows project filename is not a safe ordinary file name.");
+            root_path_result.error().code, root_path_result.error().message);
     }
-
-    auto native_root_result = get_native_windows_root(absolute_path.root_path());
-    if (!native_root_result) {
-        return Result<WindowsProjectDestination>::failure(
-            native_root_result.error().code, native_root_result.error().message);
-    }
+    const auto& root_path = root_path_result.value();
+    const auto filename = root_path.relative_path.filename().native();
+    const auto relative_parent = root_path.relative_path.parent_path();
 
     constexpr ACCESS_MASK kDirectoryReadAccess =
         0x0020U /* FILE_TRAVERSE */ |
@@ -428,7 +423,7 @@ struct WindowsRootPath final {
 
     auto root_result = open_nt_file(
         nullptr,
-        native_root_result.value(),
+        root_path.native_root,
         directory_access,
         FILE_ATTRIBUTE_DIRECTORY,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
@@ -457,7 +452,7 @@ struct WindowsRootPath final {
             ErrorCode::Validation, "Windows project root must be a real directory, not a reparse point.");
     }
 
-    for (const auto& component_path : absolute_path.parent_path().relative_path()) {
+    for (const auto& component_path : relative_parent) {
         const auto component = component_path.native();
         if (component.empty() || component == L".") continue;
         if (component == L".." || !is_safe_windows_project_filename(component)) {

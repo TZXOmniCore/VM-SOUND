@@ -285,6 +285,29 @@ TEST_CASE("Project codec rejects JSON nesting beyond the configured limit") {
     REQUIRE(decoded.error().code == vmsound::core::ErrorCode::Validation);
 }
 
+TEST_CASE("Project codec accepts JSON at the configured nesting limit") {
+    using namespace vmsound::projects;
+    const auto base = ProjectCodec::encode(make_project());
+    REQUIRE(base);
+
+    std::string document = base.value();
+    REQUIRE_FALSE(document.empty());
+    REQUIRE(document.back() == '}');
+    document.pop_back();
+    document += ",\"nested\":";
+
+    constexpr std::size_t nested_array_depth =
+        ProjectCodec::kMaximumJsonNestingDepth - 1U;
+    document.append(nested_array_depth, '[');
+    document += "null";
+    document.append(nested_array_depth, ']');
+    document.push_back('}');
+
+    const auto decoded = ProjectCodec::decode(document);
+    REQUIRE(decoded);
+    REQUIRE(decoded.value().id == "vm-project-001");
+}
+
 TEST_CASE("Project codec ignores bracket characters inside JSON strings when checking nesting") {
     using namespace vmsound::projects;
     auto document = make_project();

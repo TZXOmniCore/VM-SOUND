@@ -17,6 +17,7 @@
 #include <sddl.h>
 #else
 #include <cstdlib>
+#include <sys/stat.h>
 #endif
 
 namespace {

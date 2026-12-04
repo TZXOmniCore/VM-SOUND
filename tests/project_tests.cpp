@@ -55,8 +55,9 @@ private:
     [[nodiscard]] static std::filesystem::path create_private_directory() {
 #ifdef _WIN32
         // CreateDirectoryW is exclusive: a pre-existing file, directory or
-        // reparse-point collision is never followed or reused. The child
-        // inherits the access-control list of its parent temporary directory.
+        // reparse-point collision is never followed or reused. The protected
+        // DACL grants full access to OWNER RIGHTS and does not inherit broad
+        // permissions from the shared temporary parent directory.
         std::wstring temporary_root(MAX_PATH + 1U, L'\0');
         const DWORD root_length = GetTempPathW(
             static_cast<DWORD>(temporary_root.size()), temporary_root.data());

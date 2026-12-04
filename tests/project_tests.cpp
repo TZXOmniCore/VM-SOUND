@@ -462,6 +462,42 @@ TEST_CASE("ProjectStore replaces a final symbolic link without modifying its tar
 }
 #endif
 
+#ifndef _WIN32
+TEST_CASE("ProjectStore saves and loads through searchable parent directories without read access") {
+    using namespace vmsound::projects;
+    const ScopedTestDirectory directory;
+    const auto restricted_parent = directory.path() / "SearchOnly";
+    REQUIRE(std::filesystem::create_directory(restricted_parent));
+
+    struct RestoreDirectoryPermissions final {
+        std::filesystem::path path;
+        ~RestoreDirectoryPermissions() {
+            std::error_code ignored;
+            std::filesystem::permissions(
+                path,
+                std::filesystem::perms::owner_all,
+                std::filesystem::perm_options::replace,
+                ignored);
+        }
+    } restore{restricted_parent};
+
+    std::error_code permission_error;
+    std::filesystem::permissions(
+        restricted_parent,
+        std::filesystem::perms::owner_write | std::filesystem::perms::owner_exec,
+        std::filesystem::perm_options::replace,
+        permission_error);
+    if (permission_error) SKIP("The test environment cannot change directory permissions.");
+
+    const auto path = restricted_parent / "Restricted.vmsproj";
+    REQUIRE(ProjectStore::save(path, make_project()));
+
+    const auto loaded = ProjectStore::load(path);
+    REQUIRE(loaded);
+    REQUIRE(loaded.value().name == "Foundation Test");
+}
+#endif
+
 TEST_CASE("ProjectStore concurrent saves never expose a partial project") {
     using namespace vmsound::projects;
     constexpr std::size_t writer_count = 8U;

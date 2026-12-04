@@ -6,12 +6,114 @@
 #include <stdexcept>
 #include <string>
 #include <unordered_set>
+#include <vector>
 
 namespace vmsound::projects {
 namespace {
 using Json = nlohmann::json;
 using core::ErrorCode;
 using core::Result;
+
+class ProjectJsonPreflightSax final : public nlohmann::json_sax<Json> {
+public:
+    using string_t = Json::string_t;
+    using binary_t = Json::binary_t;
+    using exception_t = Json::exception;
+    using number_integer_t = Json::number_integer_t;
+    using number_unsigned_t = Json::number_unsigned_t;
+    using number_float_t = Json::number_float_t;
+
+    [[nodiscard]] bool too_many_tracks() const noexcept { return too_many_tracks_; }
+    [[nodiscard]] bool too_many_assets() const noexcept { return too_many_assets_; }
+
+    bool null() override { return accept_value(); }
+    bool boolean(bool) override { return accept_value(); }
+    bool number_integer(number_integer_t) override { return accept_value(); }
+    bool number_unsigned(number_unsigned_t) override { return accept_value(); }
+    bool number_float(number_float_t, const string_t&) override { return accept_value(); }
+    bool string(string_t&) override { return accept_value(); }
+    bool binary(binary_t&) override { return accept_value(); }
+
+    bool start_object(std::size_t) override {
+        if (!accept_value()) return false;
+        frames_.push_back({ContainerKind::Object, frames_.empty(), false, 0U, 0U});
+        return true;
+    }
+
+    bool key(string_t& value) override {
+        if (frames_.size() == 1U && frames_.front().is_root_object) {
+            root_key_ = value;
+        }
+        return true;
+    }
+
+    bool end_object() override {
+        if (frames_.empty() || frames_.back().kind != ContainerKind::Object) return false;
+        frames_.pop_back();
+        return true;
+    }
+
+    bool start_array(std::size_t) override {
+        if (!accept_value()) return false;
+        const bool is_root_tracks = is_root_collection("tracks");
+        const bool is_root_assets = is_root_collection("assets");
+        const bool is_limited_collection = is_root_tracks || is_root_assets;
+        const std::size_t limit = is_root_tracks
+            ? ProjectCodec::kMaximumTracks
+            : (is_root_assets ? ProjectCodec::kMaximumAssets : 0U);
+        frames_.push_back({
+            ContainerKind::Array, false, is_limited_collection, limit, 0U});
+        return true;
+    }
+
+    bool end_array() override {
+        if (frames_.empty() || frames_.back().kind != ContainerKind::Array) return false;
+        frames_.pop_back();
+        return true;
+    }
+
+    bool parse_error(
+        std::size_t, const std::string&, const exception_t&) override {
+        return false;
+    }
+
+private:
+    enum class ContainerKind { Object, Array };
+
+    struct ContainerFrame final {
+        ContainerKind kind;
+        bool is_root_object;
+        bool is_limited_collection;
+        std::size_t limit;
+        std::size_t item_count;
+    };
+
+    [[nodiscard]] bool is_root_collection(const char* name) const noexcept {
+        return frames_.size() == 1U &&
+            frames_.front().kind == ContainerKind::Object &&
+            frames_.front().is_root_object &&
+            root_key_ == name;
+    }
+
+    [[nodiscard]] bool accept_value() noexcept {
+        if (frames_.empty() || !frames_.back().is_limited_collection) return true;
+        auto& collection = frames_.back();
+        ++collection.item_count;
+        if (collection.item_count <= collection.limit) return true;
+
+        if (collection.limit == ProjectCodec::kMaximumTracks) {
+            too_many_tracks_ = true;
+        } else {
+            too_many_assets_ = true;
+        }
+        return false;
+    }
+
+    std::vector<ContainerFrame> frames_;
+    string_t root_key_;
+    bool too_many_tracks_{false};
+    bool too_many_assets_{false};
+};
 
 [[nodiscard]] Result<void> validate_text(const std::string& value, std::size_t maximum_length, const char* field) {
     if (value.empty() || value.size() > maximum_length)

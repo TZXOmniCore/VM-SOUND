@@ -338,8 +338,9 @@ float AudioClipPlaybackProcessor::filtered_source_sample(
     // All frames in this span are valid and contiguous; one pointer increment
     // replaces the sample-index and boundary-selection arithmetic per tap.
     if (left_padding_end < right_padding_begin) {
-        const auto first_interior_frame =
-            first_frame + left_padding_end - resampler_left_taps_;
+        const auto first_interior_frame = left_padding_end == 0U
+            ? first_frame - resampler_left_taps_
+            : 1U;
         const auto first_sample_offset =
             first_interior_frame * source_channels + source_channel;
         const float* source_sample =

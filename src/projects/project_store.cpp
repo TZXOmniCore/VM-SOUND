@@ -59,12 +59,17 @@ using core::Result;
     }
 
     struct stat information{};
-    if (::fstat(descriptor, &information) != 0 || !S_ISCHR(information.st_mode)) {
-        const int error = errno == 0 ? ENODEV : errno;
+    if (::fstat(descriptor, &information) != 0) {
+        const int error = errno;
         (void)::close(descriptor);
         return Result<void>::failure(
-            ErrorCode::Io, "The system random source is not a character device: " +
+            ErrorCode::Io, "Unable to inspect the system random source: " +
                 std::error_code(error, std::generic_category()).message());
+    }
+    if (!S_ISCHR(information.st_mode)) {
+        (void)::close(descriptor);
+        return Result<void>::failure(
+            ErrorCode::Io, "The system random source is not a character device.");
     }
 
     while (offset < bytes.size()) {

@@ -44,7 +44,7 @@ core::Result<void> AudioClipPlaybackProcessor::prepare(const AudioDeviceConfig& 
         const auto tap_groups = std::min(
             resampler_max_tap_count / resampler_base_tap_count,
             static_cast<std::size_t>(std::ceil(decimation_ratio / 1.5)));
-        const auto tap_count = std::max(1U, tap_groups) * resampler_base_tap_count;
+        const auto tap_count = std::max(std::size_t{1U}, tap_groups) * resampler_base_tap_count;
         const auto left_taps = (tap_count / 2U) - 1U;
         const double window_radius = static_cast<double>(tap_count / 2U);
         const double cutoff = 0.5 * std::min(1.0, config.sample_rate / source_rate);

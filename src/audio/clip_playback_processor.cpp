@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <exception>
+#include <limits>
 #include <new>
 #include <numbers>
 #include <string>
@@ -334,8 +335,15 @@ float AudioClipPlaybackProcessor::filtered_source_sample(
         sum += finite_sample * static_cast<double>(coefficients[tap]);
     }
 
-    const float result = static_cast<float>(sum);
-    return std::isfinite(result) ? result : 0.0F;
+    if (!std::isfinite(sum)) return 0.0F;
+
+    // A band-limited filter can overshoot near transients and clip boundaries.
+    // Preserve Float32 headroom, but saturate before conversion so finite
+    // double-precision sums outside the Float32 range cannot become infinity.
+    const double maximum_sample =
+        static_cast<double>(std::numeric_limits<float>::max());
+    const double bounded_sum = std::clamp(sum, -maximum_sample, maximum_sample);
+    return static_cast<float>(bounded_sum);
 }
 
 float AudioClipPlaybackProcessor::filtered_sample(

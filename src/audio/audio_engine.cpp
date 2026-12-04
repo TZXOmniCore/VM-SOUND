@@ -34,6 +34,8 @@ AudioEngine::~AudioEngine() {
     if (state() == AudioEngineState::Running) {
         (void)stop();
     } else if (backend_initialized_) {
+        // Failed engines may still own a live worker. shutdown() must stop and
+        // join callback delivery itself because this path cannot rely on stop().
         callback_ready_.store(false, std::memory_order_release);
         backend_.shutdown();
         backend_initialized_ = false;

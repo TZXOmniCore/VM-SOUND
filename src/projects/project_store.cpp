@@ -125,7 +125,8 @@ using NtCreateFileRoutine = NTSTATUS (NTAPI*)(
     ULONG file_attributes,
     ULONG share_access,
     ULONG disposition,
-    ULONG create_options) {
+    ULONG create_options,
+    bool dont_reparse = true) {
     if (name.empty() ||
         name.size() > (static_cast<std::size_t>(std::numeric_limits<USHORT>::max()) /
                        sizeof(wchar_t)) - 1U) {
@@ -152,7 +153,11 @@ using NtCreateFileRoutine = NTSTATUS (NTAPI*)(
     // All descendants are opened one component at a time relative to a
     // previously verified directory handle. Keep OBJ_DONT_REPARSE here:
     // checking the path by name and reopening it would reintroduce TOCTOU.
-    attributes.Attributes = OBJ_CASE_INSENSITIVE | OBJ_DONT_REPARSE;
+    // The initial volume/share root is resolved from a fully qualified NT path.
+    // Its DOS-device or UNC namespace mapping is part of selecting that root.
+    // Every component below the opened root uses OBJ_DONT_REPARSE.
+    attributes.Attributes = OBJ_CASE_INSENSITIVE |
+        (dont_reparse ? OBJ_DONT_REPARSE : 0U);
 
     IO_STATUS_BLOCK io_status{};
     HANDLE raw_handle = INVALID_HANDLE_VALUE;
@@ -285,7 +290,8 @@ private:
         FILE_ATTRIBUTE_DIRECTORY,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
         kFileOpen,
-        kDirectoryFile | kSynchronousIoNonAlert);
+        kDirectoryFile | kSynchronousIoNonAlert,
+        false);
     if (!root_result) {
         return Result<WindowsProjectDestination>::failure(
             root_result.error().code, root_result.error().message);

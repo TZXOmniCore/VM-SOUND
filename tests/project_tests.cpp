@@ -311,7 +311,8 @@ TEST_CASE("Project codec accepts JSON at the configured nesting limit") {
 TEST_CASE("Project codec ignores bracket characters inside JSON strings when checking nesting") {
     using namespace vmsound::projects;
     auto document = make_project();
-    document.name.assign(ProjectCodec::kMaximumJsonNestingDepth * 2U, '[');
+    document.name = "escaped quote: \\\"";
+    document.name.append(ProjectCodec::kMaximumJsonNestingDepth, '[');
 
     const auto encoded = ProjectCodec::encode(document);
     REQUIRE(encoded);

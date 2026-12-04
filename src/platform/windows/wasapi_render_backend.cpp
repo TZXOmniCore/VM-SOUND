@@ -442,7 +442,17 @@ struct WasapiRenderBackend::Impl final {
             return false;
         }
         if (render_data == nullptr) {
-            report_runtime_failure("IAudioRenderClient::GetBuffer returned a null buffer.");
+            // A successful GetBuffer still acquires the endpoint buffer. Even
+            // when a broken driver returns a null data pointer, release that
+            // acquisition as silent before leaving the render loop.
+            const HRESULT release_result = resources.render_client->ReleaseBuffer(
+                frames_available, AUDCLNT_BUFFERFLAGS_SILENT);
+            const std::string message = FAILED(release_result)
+                ? describe_hresult("IAudioRenderClient::ReleaseBuffer(null buffer)", release_result)
+                : "IAudioRenderClient::GetBuffer returned a null buffer; the acquired buffer was released silently.";
+            report_runtime_failure(
+                message,
+                FAILED(release_result) ? release_result : E_POINTER);
             return false;
         }
 
@@ -652,9 +662,20 @@ struct WasapiRenderBackend::Impl final {
 
         BYTE* initial_render_data = nullptr;
         result = resources.render_client->GetBuffer(resources.buffer_frames, &initial_render_data);
-        if (FAILED(result) || initial_render_data == nullptr) {
+        if (FAILED(result)) {
             report_initialization_failure(
                 describe_hresult("IAudioRenderClient::GetBuffer(initial silence)", result));
+            return false;
+        }
+        if (initial_render_data == nullptr) {
+            const HRESULT release_result = resources.render_client->ReleaseBuffer(
+                resources.buffer_frames, AUDCLNT_BUFFERFLAGS_SILENT);
+            const std::string message = FAILED(release_result)
+                ? describe_hresult(
+                    "IAudioRenderClient::ReleaseBuffer(initial null buffer)", release_result)
+                : "IAudioRenderClient::GetBuffer(initial silence) returned a null buffer; "
+                  "the acquired buffer was released silently.";
+            report_initialization_failure(message);
             return false;
         }
         result = resources.render_client->ReleaseBuffer(

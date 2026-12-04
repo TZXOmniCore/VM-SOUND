@@ -31,7 +31,7 @@ To reproduce locally on Linux:
     cmake --build build --parallel
     ctest --test-dir build --output-on-failure
 
-The POSIX save implementation resolves parent components with directory handles and uses `openat` / `renameat`. The Windows save implementation still needs equivalent handle-relative reparse-point protection; the Linux job does not validate that Windows-specific behavior.
+The POSIX save and load implementations resolve parent components with directory handles and use `openat`, `renameat` and `O_NOFOLLOW`. The Windows save and load implementations use `NtCreateFile` with directory `RootDirectory` handles and `OBJ_DONT_REPARSE`; atomic replacement uses `SetFileInformationByHandle(FileRenameInfo)` with a relative `FILE_RENAME_INFO.RootDirectory`. The Linux job validates only POSIX behavior. Windows reparse-point tests are part of the MSVC CTest run and may skip only when the runner does not permit creating symbolic links. Both platform jobs must pass on the exact PR HEAD before merge.
 
 ## Manual hardware smoke test
 

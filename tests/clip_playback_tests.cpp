@@ -39,6 +39,22 @@ make_playback_processor(
 
 } // namespace
 
+TEST_CASE("Clip playback factory rejects malformed decoded clip metadata") {
+    using namespace vmsound::audio;
+
+    std::array<DecodedAudioClip, 3U> malformed_clips{{
+        DecodedAudioClip{0U, 1U, 1U, {0.5F}},
+        DecodedAudioClip{48000U, 0U, 0U, {}},
+        DecodedAudioClip{48000U, 2U, 1U, {0.25F, 0.5F, -0.25F}}
+    }};
+
+    for (auto& clip : malformed_clips) {
+        const auto result = AudioClipPlaybackProcessor::create(std::move(clip));
+        REQUIRE_FALSE(result);
+        REQUIRE(result.error().code == vmsound::core::ErrorCode::Validation);
+    }
+}
+
 TEST_CASE("Clip playback rejects multichannel clips until layout-aware downmix is implemented") {
     using namespace vmsound::audio;
 

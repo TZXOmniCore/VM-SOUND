@@ -11,9 +11,10 @@ class IAudioProcessor {
 public:
     virtual ~IAudioProcessor() = default;
 
-    // Runs on the control thread after the backend has negotiated its actual
-    // format and before start() can invoke process(). Implementations may
-    // allocate immutable DSP state here; process() must not allocate or lock.
+    // AudioEngine invokes this on the control thread for each start, after the
+    // backend has negotiated its actual format and before backend.start() can
+    // invoke process(). The callback must be quiescent here. Implementations may
+    // allocate immutable DSP state; process() must not allocate or lock.
     [[nodiscard]] virtual core::Result<void> prepare(const AudioDeviceConfig& config) {
         (void)config;
         return core::Result<void>::success();
@@ -37,8 +38,13 @@ class IAudioDeviceBackend {
 public:
     virtual ~IAudioDeviceBackend() = default;
 
+    // Configure resources and retain the callback, but do not invoke it yet.
+    // Callback delivery must remain quiescent until start() is called.
     [[nodiscard]] virtual core::Result<void> initialize(
         const AudioDeviceConfig& config, AudioCallback callback, void* user_data) = 0;
+
+    // Begin callback delivery. AudioEngine prepares the processor immediately
+    // before this call, using the negotiated format returned after initialize().
     [[nodiscard]] virtual core::Result<void> start() = 0;
 
     // The returned configuration is the format actually accepted by the device.

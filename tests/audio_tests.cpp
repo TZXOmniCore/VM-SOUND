@@ -362,6 +362,59 @@ TEST_CASE("PCM24 conversion produces signed 24-bit little-endian samples") {
     }
 }
 
+TEST_CASE("PCM extensible conversion left-aligns 24 valid bits in a 32-bit container") {
+    using namespace vmsound::audio;
+
+    const std::array<float, 3> mono{-1.0F, 0.0F, 1.0F};
+    const float* inputs[] = {mono.data()};
+    std::array<std::byte, 12> output{};
+
+    REQUIRE(convert_planar_float_to_interleaved(
+        inputs, 1U, 3U, {PcmEncoding::Signed32, 4U, 24U}, output.data(), output.size()));
+
+    const std::array<std::uint8_t, 12> expected{
+        0x00U, 0x00U, 0x00U, 0x80U,
+        0x00U, 0x00U, 0x00U, 0x00U,
+        0x00U, 0xFFU, 0xFFU, 0x7FU
+    };
+    for (std::size_t i = 0; i < output.size(); ++i) {
+        REQUIRE(std::to_integer<std::uint8_t>(output[i]) == expected[i]);
+    }
+}
+
+TEST_CASE("PCM extensible conversion left-aligns 20 valid bits in a 24-bit container") {
+    using namespace vmsound::audio;
+
+    const std::array<float, 3> mono{-1.0F, 0.0F, 1.0F};
+    const float* inputs[] = {mono.data()};
+    std::array<std::byte, 9> output{};
+
+    REQUIRE(convert_planar_float_to_interleaved(
+        inputs, 1U, 3U, {PcmEncoding::Signed24, 3U, 20U}, output.data(), output.size()));
+
+    const std::array<std::uint8_t, 9> expected{
+        0x00U, 0x00U, 0x80U,
+        0x00U, 0x00U, 0x00U,
+        0xF0U, 0xFFU, 0x7FU
+    };
+    for (std::size_t i = 0; i < output.size(); ++i) {
+        REQUIRE(std::to_integer<std::uint8_t>(output[i]) == expected[i]);
+    }
+}
+
+TEST_CASE("PCM conversion rejects valid-bit counts outside the sample container") {
+    using namespace vmsound::audio;
+
+    const std::array<float, 1> mono{0.5F};
+    const float* inputs[] = {mono.data()};
+    std::array<std::byte, 4> output{};
+
+    REQUIRE_FALSE(convert_planar_float_to_interleaved(
+        inputs, 1U, 1U, {PcmEncoding::Signed24, 3U, 25U}, output.data(), output.size()));
+    REQUIRE_FALSE(convert_planar_float_to_interleaved(
+        inputs, 1U, 1U, {PcmEncoding::Float32, 4U, 24U}, output.data(), output.size()));
+}
+
 TEST_CASE("PCM conversion rejects insufficient output memory and null channels") {
     using namespace vmsound::audio;
 

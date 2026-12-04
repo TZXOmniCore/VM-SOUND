@@ -110,12 +110,10 @@ struct PosixProjectDestination final {
     for (const auto& component_path : absolute_path.parent_path().relative_path()) {
         const auto component = component_path.native();
         if (component.empty() || component == ".") continue;
-        if (component == "..") {
-            return Result<PosixProjectDestination>::failure(
-                ErrorCode::InvalidArgument,
-                "Project destination must not contain parent-directory traversal.");
-        }
 
+        // Resolve parent components through the already-open directory handle.
+        // Starting at '/', this preserves ordinary path semantics without ever
+        // following a symbolic link in an intermediate component.
         const int flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
         int next = ::openat(current.get(), component.c_str(), flags);
         if (next < 0 && errno == ENOENT) {
@@ -135,14 +133,21 @@ struct PosixProjectDestination final {
         }
 
         struct stat information{};
-        if (::fstat(next, &information) != 0 || !S_ISDIR(information.st_mode)) {
-            const int error = errno;
+        const int stat_result = ::fstat(next, &information);
+        if (stat_result != 0 || !S_ISDIR(information.st_mode)) {
+            const int error = stat_result != 0 ? errno : ENOTDIR;
             (void)::close(next);
             return Result<PosixProjectDestination>::failure(
                 ErrorCode::Io, "Project destination component is not a directory: " +
                     std::error_code(error, std::generic_category()).message());
         }
-        current.close();
+        if (current.close() != 0) {
+            const int error = errno;
+            (void)::close(next);
+            return Result<PosixProjectDestination>::failure(
+                ErrorCode::Io, "Unable to close previous project directory handle: " +
+                    std::error_code(error, std::generic_category()).message());
+        }
         current = ScopedFileDescriptor(next);
     }
 

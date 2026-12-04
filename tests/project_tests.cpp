@@ -410,6 +410,23 @@ TEST_CASE("ProjectStore rejects symbolic links when loading project files") {
 }
 #endif
 
+TEST_CASE("ProjectStore rejects embedded NUL characters in paths") {
+    using namespace vmsound::projects;
+    const ScopedTestDirectory directory;
+    auto native_path = (directory.path() / "Embedded.vmsproj").native();
+    native_path.push_back(std::filesystem::path::value_type{});
+    native_path += std::filesystem::path("ignored-suffix").native();
+    const std::filesystem::path invalid_path(native_path);
+
+    const auto saved = ProjectStore::save(invalid_path, make_project());
+    REQUIRE_FALSE(saved);
+    REQUIRE(saved.error().code == vmsound::core::ErrorCode::InvalidArgument);
+
+    const auto loaded = ProjectStore::load(invalid_path);
+    REQUIRE_FALSE(loaded);
+    REQUIRE(loaded.error().code == vmsound::core::ErrorCode::InvalidArgument);
+}
+
 TEST_CASE("ProjectStore rejects missing files") {
     const ScopedTestDirectory directory;
     const auto missing_path = directory.path() / "vmsound-no-such-project.vmsproj";

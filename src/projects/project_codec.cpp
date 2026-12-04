@@ -19,10 +19,23 @@ using core::Result;
     return Result<void>::success();
 }
 [[nodiscard]] bool is_safe_relative_path(const std::string& value) {
-    if (value.empty()) return false;
-    const std::filesystem::path path(value);
-    if (path.is_absolute() || path.has_root_name() || path.has_root_directory()) return false;
-    for (const auto& component : path) if (component == "..") return false;
+    // Project files are portable: validate both separator styles regardless
+    // of the host OS so a path accepted on POSIX cannot become traversal on Windows.
+    if (value.empty() || value.front() == '/' || value.front() == '\\\\') return false;
+    if (value.find(':') != std::string::npos) return false; // drive roots and NTFS alternate streams
+
+    std::size_t component_start = 0U;
+    for (std::size_t index = 0U; index <= value.size(); ++index) {
+        if (index < value.size()) {
+            const auto character = static_cast<unsigned char>(value[index]);
+            if (character == 0U || character < 0x20U) return false;
+            if (value[index] != '/' && value[index] != '\\\\') continue;
+        }
+
+        const auto component = value.substr(component_start, index - component_start);
+        if (component.empty() || component == "..") return false;
+        component_start = index + 1U;
+    }
     return true;
 }
 } // namespace

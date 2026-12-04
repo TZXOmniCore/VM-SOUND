@@ -719,7 +719,7 @@ struct PosixProjectDestination final {
         temporary_name,
         GENERIC_WRITE | DELETE | SYNCHRONIZE,
         FILE_ATTRIBUTE_TEMPORARY,
-        FILE_SHARE_READ,
+        0U,
         kFileCreate,
         kNonDirectoryFile | kSynchronousIoNonAlert | kFileWriteThrough);
     if (!temporary_result) {

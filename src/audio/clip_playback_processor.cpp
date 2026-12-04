@@ -323,7 +323,13 @@ void AudioClipPlaybackProcessor::process(const AudioProcessContext& context) noe
         publish_position(request_sequence);
         return;
     }
-    if (!is_valid_output_sample_rate(context.sample_rate)) return;
+    if (!is_valid_output_sample_rate(context.sample_rate)) {
+        // A seek may have been applied above even though this callback cannot
+        // render at the supplied rate. Publish that control-thread position
+        // without advancing the audio cursor or leaving transport telemetry stale.
+        publish_position(request_sequence);
+        return;
+    }
 
     const double source_frames_per_output_frame =
         static_cast<double>(clip_->sample_rate) / context.sample_rate;

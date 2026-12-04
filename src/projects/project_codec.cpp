@@ -42,7 +42,13 @@ public:
 
     bool key(string_t& value) override {
         if (frames_.size() == 1U && frames_.front().is_root_object) {
-            root_key_ = value;
+            if (value == "tracks") {
+                root_collection_key_ = RootCollectionKey::Tracks;
+            } else if (value == "assets") {
+                root_collection_key_ = RootCollectionKey::Assets;
+            } else {
+                root_collection_key_ = RootCollectionKey::None;
+            }
         }
         return true;
     }
@@ -55,12 +61,12 @@ public:
 
     bool start_array(std::size_t) override {
         if (!accept_value()) return false;
-        const bool is_root_tracks = is_root_collection("tracks");
-        const bool is_root_assets = is_root_collection("assets");
-        const bool is_limited_collection = is_root_tracks || is_root_assets;
-        const std::size_t limit = is_root_tracks
+        const bool is_tracks = is_root_tracks();
+        const bool is_assets = is_root_assets();
+        const bool is_limited_collection = is_tracks || is_assets;
+        const std::size_t limit = is_tracks
             ? ProjectCodec::kMaximumTracks
-            : (is_root_assets ? ProjectCodec::kMaximumAssets : 0U);
+            : (is_assets ? ProjectCodec::kMaximumAssets : 0U);
         frames_.push_back({
             ContainerKind::Array, false, is_limited_collection, limit, 0U});
         return true;
@@ -79,6 +85,7 @@ public:
 
 private:
     enum class ContainerKind { Object, Array };
+    enum class RootCollectionKey { None, Tracks, Assets };
 
     struct ContainerFrame final {
         ContainerKind kind;
@@ -88,11 +95,18 @@ private:
         std::size_t item_count;
     };
 
-    [[nodiscard]] bool is_root_collection(const char* name) const noexcept {
+    [[nodiscard]] bool is_root_tracks() const noexcept {
         return frames_.size() == 1U &&
             frames_.front().kind == ContainerKind::Object &&
             frames_.front().is_root_object &&
-            root_key_ == name;
+            root_collection_key_ == RootCollectionKey::Tracks;
+    }
+
+    [[nodiscard]] bool is_root_assets() const noexcept {
+        return frames_.size() == 1U &&
+            frames_.front().kind == ContainerKind::Object &&
+            frames_.front().is_root_object &&
+            root_collection_key_ == RootCollectionKey::Assets;
     }
 
     [[nodiscard]] bool accept_value() noexcept {
@@ -110,7 +124,7 @@ private:
     }
 
     std::vector<ContainerFrame> frames_;
-    string_t root_key_;
+    RootCollectionKey root_collection_key_{RootCollectionKey::None};
     bool too_many_tracks_{false};
     bool too_many_assets_{false};
 };

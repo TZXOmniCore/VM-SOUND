@@ -162,7 +162,7 @@ TEST_CASE("ProjectStore concurrent saves never expose a partial project") {
     const ScopedTestDirectory directory;
     const auto path = directory.path() / "Concurrent.vmsproj";
     std::array<bool, writer_count> saved{};
-    std::array<std::thread, writer_count> writers{};
+    std::array<std::jthread, writer_count> writers{};
 
     for (std::size_t index = 0U; index < writer_count; ++index) {
         writers[index] = std::thread([&, index] {

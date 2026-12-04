@@ -217,6 +217,23 @@ TEST_CASE("ProjectStore concurrent saves never expose a partial project") {
     REQUIRE(loaded.value().name.starts_with("Concurrent Session "));
 }
 
+#ifndef _WIN32
+TEST_CASE("ProjectStore rejects symbolic links when loading project files") {
+    using namespace vmsound::projects;
+    const ScopedTestDirectory directory;
+    const auto actual_path = directory.path() / "Actual.vmsproj";
+    const auto link_path = directory.path() / "Linked.vmsproj";
+    REQUIRE(ProjectStore::save(actual_path, make_project()));
+    std::error_code link_error;
+    std::filesystem::create_symlink(actual_path.filename(), link_path, link_error);
+    if (link_error) SKIP("The test environment does not permit symbolic-link creation.");
+
+    const auto loaded = ProjectStore::load(link_path);
+    REQUIRE_FALSE(loaded);
+    REQUIRE(loaded.error().code == vmsound::core::ErrorCode::Io);
+}
+#endif
+
 TEST_CASE("ProjectStore rejects missing files") {
     const ScopedTestDirectory directory;
     const auto missing_path = directory.path() / "vmsound-no-such-project.vmsproj";

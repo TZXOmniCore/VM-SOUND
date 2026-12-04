@@ -373,10 +373,16 @@ struct WindowsRootPath final {
         static_cast<DWORD>(full_path_buffer.size()),
         full_path_buffer.data(),
         nullptr);
-    if (path_length == 0U || path_length >= full_path_buffer.size()) {
+    if (path_length == 0U) {
+        const DWORD error = GetLastError();
         return Result<WindowsProjectDestination>::failure(
             ErrorCode::Io, "Unable to normalize Windows project destination. Win32 error: " +
-                std::to_string(GetLastError()));
+                std::to_string(error));
+    }
+    if (path_length >= full_path_buffer.size()) {
+        return Result<WindowsProjectDestination>::failure(
+            ErrorCode::Io,
+            "Unable to normalize Windows project destination: path changed during resolution.");
     }
 
     std::wstring absolute_path(full_path_buffer.data(), path_length);

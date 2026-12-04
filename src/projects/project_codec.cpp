@@ -38,9 +38,9 @@ using core::Result;
         uppercase == "NUL" || uppercase == "CONIN$" || uppercase == "CONOUT$") {
         return true;
     }
-    if (uppercase == "COM\\xC2\\xB9" || uppercase == "COM\\xC2\\xB2" ||
-        uppercase == "COM\\xC2\\xB3" || uppercase == "LPT\\xC2\\xB9" ||
-        uppercase == "LPT\\xC2\\xB2" || uppercase == "LPT\\xC2\\xB3") {
+    if (uppercase == "COM\xC2\xB9" || uppercase == "COM\xC2\xB2" ||
+        uppercase == "COM\xC2\xB3" || uppercase == "LPT\xC2\xB9" ||
+        uppercase == "LPT\xC2\xB2" || uppercase == "LPT\xC2\xB3") {
         return true;
     }
     if (uppercase.size() == 4U &&

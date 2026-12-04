@@ -611,7 +611,8 @@ struct PosixProjectDestination final {
     const auto sequence = g_temp_sequence.fetch_add(1U, std::memory_order_relaxed);
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
     const std::wstring temporary_name =
-        L".vmsound-project-" + std::to_wstring(stamp) + L"." +
+        L".vmsound-project-" + std::to_wstring(GetCurrentProcessId()) + L"." +
+        std::to_wstring(GetCurrentThreadId()) + L"." + std::to_wstring(stamp) + L"." +
         std::to_wstring(sequence) + L".tmp";
 
     constexpr ULONG kFileCreate = 0x00000002U;

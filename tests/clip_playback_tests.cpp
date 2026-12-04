@@ -182,6 +182,47 @@ TEST_CASE("Clip playback processor uses windowed-sinc resampling and downmixes t
     REQUIRE(processor->state() == ClipPlaybackState::Playing);
 }
 
+TEST_CASE("Clip playback preserves constant DC through short-clip FIR boundaries") {
+    using namespace vmsound::audio;
+
+    constexpr std::uint32_t source_rate = 48000U;
+    constexpr double output_rate = 44100.0;
+    constexpr std::size_t source_frames = 80U;
+    constexpr std::size_t output_frames = 72U;
+    constexpr float dc_value = 0.375F;
+
+    auto processor = make_playback_processor(
+        make_audio_clip(source_rate, 1U, std::vector<float>(source_frames, dc_value)),
+        output_rate);
+    REQUIRE(processor != nullptr);
+    REQUIRE(processor->play());
+
+    std::array<std::vector<float>, 4U> output_storage{
+        std::vector<float>(output_frames, 0.0F),
+        std::vector<float>(output_frames, 0.0F),
+        std::vector<float>(output_frames, 0.0F),
+        std::vector<float>(output_frames, 0.0F)
+    };
+    std::array<float*, 4U> outputs{
+        output_storage[0].data(),
+        output_storage[1].data(),
+        output_storage[2].data(),
+        output_storage[3].data()
+    };
+    const AudioProcessContext context{
+        nullptr, outputs.data(), 0U, 4U,
+        static_cast<std::uint32_t>(output_frames), output_rate};
+    processor->process(context);
+
+    for (std::size_t frame = 0U; frame < output_frames; ++frame) {
+        for (std::size_t channel = 0U; channel < output_storage.size(); ++channel) {
+            REQUIRE(std::fabs(output_storage[channel][frame] - dc_value) < 2.0e-5F);
+        }
+    }
+    REQUIRE(processor->position_frames() == source_frames);
+    REQUIRE(processor->state() == ClipPlaybackState::Finished);
+}
+
 TEST_CASE("Clip playback resampler saturates overshoot from opposite-sign Float32 extremes") {
     using namespace vmsound::audio;
 

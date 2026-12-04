@@ -218,6 +218,20 @@ TEST_CASE("ProjectStore concurrent saves never expose a partial project") {
 }
 
 #ifndef _WIN32
+TEST_CASE("ProjectStore rejects FIFOs without blocking") {
+    using namespace vmsound::projects;
+    const ScopedTestDirectory directory;
+    const auto fifo_path = directory.path() / "ProjectPipe.vmsproj";
+    const int result = ::mkfifo(fifo_path.c_str(), S_IRUSR | S_IWUSR);
+    if (result != 0) SKIP("The test environment does not permit FIFO creation.");
+
+    const auto loaded = ProjectStore::load(fifo_path);
+    REQUIRE_FALSE(loaded);
+    REQUIRE(loaded.error().code == vmsound::core::ErrorCode::Validation);
+}
+#endif
+
+#ifndef _WIN32
 TEST_CASE("ProjectStore rejects symbolic links when loading project files") {
     using namespace vmsound::projects;
     const ScopedTestDirectory directory;

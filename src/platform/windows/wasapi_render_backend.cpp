@@ -727,13 +727,21 @@ struct WasapiRenderBackend::Impl final {
         if (!select_render_format(resources)) return false;
         if (!initialize_render_stream(resources)) return false;
 
-        allocate_render_buffers(resources);
-
         AudioDeviceConfig negotiated = requested;
         negotiated.sample_rate = static_cast<double>(resources.active_format()->nSamplesPerSec);
         negotiated.block_size = resources.buffer_frames;
         negotiated.input_channels = 0U;
         negotiated.output_channels = resources.channel_count;
+        if (!negotiated.is_valid()) {
+            report_initialization_failure(
+                "WASAPI negotiated an invalid sample rate, block size or channel configuration.");
+            return false;
+        }
+
+        // Validate endpoint-controlled dimensions before multiplying them or
+        // allocating the planar callback buffers. AudioEngine also validates
+        // the returned config, but that happens after backend initialization.
+        allocate_render_buffers(resources);
         report_initialization_success(negotiated);
         return true;
     }

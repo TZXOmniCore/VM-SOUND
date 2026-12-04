@@ -157,6 +157,32 @@ using NtCreateFileRoutine = NTSTATUS (NTAPI*)(
     return Result<ScopedFileHandle>::success(ScopedFileHandle(raw_handle));
 }
 
+class ScopedTemporaryFileHandle final {
+public:
+    explicit ScopedTemporaryFileHandle(ScopedFileHandle&& handle) noexcept
+        : handle_(std::move(handle)) {}
+    ~ScopedTemporaryFileHandle() { close(); }
+    ScopedTemporaryFileHandle(const ScopedTemporaryFileHandle&) = delete;
+    ScopedTemporaryFileHandle& operator=(const ScopedTemporaryFileHandle&) = delete;
+
+    [[nodiscard]] HANDLE get() const noexcept { return handle_.get(); }
+    void keep_file() noexcept { remove_on_close_ = false; }
+    [[nodiscard]] BOOL close() noexcept {
+        if (remove_on_close_ && handle_.get() != INVALID_HANDLE_VALUE) {
+            FILE_DISPOSITION_INFO disposition{};
+            disposition.DeleteFile = TRUE;
+            (void)SetFileInformationByHandle(
+                handle_.get(), FileDispositionInfo, &disposition, sizeof(disposition));
+        }
+        remove_on_close_ = false;
+        return handle_.close();
+    }
+
+private:
+    ScopedFileHandle handle_;
+    bool remove_on_close_{true};
+};
+
 [[nodiscard]] bool is_safe_windows_project_filename(const std::wstring& filename) {
     if (filename.empty() || filename == L"." || filename == L".." ||
         filename.back() == L'.' || filename.back() == L' ') {
@@ -313,9 +339,10 @@ using NtCreateFileRoutine = NTSTATUS (NTAPI*)(
     for (const auto& component_path : absolute_path.parent_path().relative_path()) {
         const auto component = component_path.native();
         if (component.empty() || component == L".") continue;
-        if (component == L"..") {
+        if (component == L".." || !is_safe_windows_project_filename(component)) {
             return Result<WindowsProjectDestination>::failure(
-                ErrorCode::InvalidArgument, "Windows project destination must not contain parent traversal.");
+                ErrorCode::InvalidArgument,
+                "Windows project destination contains an unsafe directory component.");
         }
 
         auto next_result = open_nt_file(

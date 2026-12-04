@@ -23,7 +23,7 @@ Run from a Visual Studio Developer PowerShell at the repository root:
 
 ## POSIX project-persistence validation
 
-The GitHub Actions workflow also runs the portable project, core and audio test suite on Ubuntu 24.04. This job specifically exercises POSIX-only ProjectStore protections, including directory-handle-relative save and load operations, symlinked parent rejection on save and load, final-symlink replacement, FIFO rejection without blocking, embedded-NUL path rejection and symlink-safe load behavior.
+The GitHub Actions workflow also runs the portable project, core and audio test suite on Ubuntu 24.04. This job specifically exercises POSIX-only ProjectStore protections, including directory-handle-relative save and load operations, symlinked parent rejection on save and load, final-symlink replacement, FIFO rejection without blocking, embedded-NUL path rejection and symlink-safe load behavior. The platform-independent Windows path parser is also tested on Linux for drive, extended-drive, UNC, extended-UNC, volume-GUID and share-root traversal behavior.
 
 To reproduce locally on Linux:
 
@@ -71,6 +71,6 @@ Passing CI proves Windows compilation and hardware-independent tests. It does no
 
 ## Current PR validation state
 
-For PR #3, the most recent successful Windows run before the current refactor was run 47195661118 on commit af4860cbf11a68754780742e2db8b1bfdb6452df. It does not validate later commits. The latest run covering the audited ProjectStore source revision (#147, `47329495660`) contains both Windows and Linux jobs, but both jobs have `runner_id: 0`, an empty runner name, and zero executed steps; no checkout, configure, compile or test operation ran. Do not interpret these infrastructure failures as source failures. A successful Windows and Linux run on the current HEAD is required before merge.
+For PR #3, the most recent successful Windows run before the current refactor was run 47195661118 on commit af4860cbf11a68754780742e2db8b1bfdb6452df. It does not validate later commits. The latest run covering the audited ProjectStore source revision (#167, `47331528881`) contains both Windows and Linux jobs, but both jobs have `runner_id: 0`, an empty runner name, and zero executed steps; no checkout, configure, compile or test operation ran. Do not interpret these infrastructure failures as source failures. A successful Windows and Linux run on the current HEAD is required before merge.
 
 SonarCloud's current PR Quality Gate is B for Maintainability Rating on New Code, while the merge criterion is A. On Sonar's default rating grid, B is a new-code technical-debt ratio of at least 5% and below 10%; A is at most 5%. The ratio is remediation effort divided by estimated development cost, so issue count alone does not determine the rating. The current GitHub integration exposes the Quality Gate summary and annotation count, but not the individual Sonar annotations needed for rule-by-rule remediation. Physical endpoint and WAV playback remain manual validations.

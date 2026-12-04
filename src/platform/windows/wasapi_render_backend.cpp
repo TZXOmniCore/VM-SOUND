@@ -259,10 +259,18 @@ struct WasapiRenderBackend::Impl final {
         start_requested = true;
         condition.notify_all();
         condition.wait(lock, [this] { return start_completed || !runtime_error.empty(); });
-        if (!runtime_error.empty() && !start_completed) {
+        // A render failure can race with the wake-up after IAudioClient::Start
+        // succeeds. If it is already recorded when this control thread resumes,
+        // do not report a successful start for a worker that has already exited.
+        if (!runtime_error.empty()) {
             return Result<void>::failure(ErrorCode::Backend, runtime_error);
         }
-        if (!start_succeeded) return Result<void>::failure(ErrorCode::Backend, start_error);
+        if (!start_succeeded) {
+            const auto message = start_error.empty()
+                ? "WASAPI worker did not complete stream startup."
+                : start_error;
+            return Result<void>::failure(ErrorCode::Backend, message);
+        }
         return Result<void>::success();
     }
 
@@ -313,9 +321,14 @@ struct WasapiRenderBackend::Impl final {
     void report_start_result(HRESULT result) {
         {
             std::scoped_lock lock(mutex);
-            start_completed = true;
             start_succeeded = SUCCEEDED(result);
-            if (FAILED(result)) start_error = describe_hresult("IAudioClient::Start", result);
+            if (FAILED(result)) {
+                // Build the diagnostic before publishing completion. If
+                // allocation throws, run_worker()'s exception path can still
+                // publish the fallback failure and wake start_backend().
+                start_error = describe_hresult("IAudioClient::Start", result);
+            }
+            start_completed = true;
         }
         condition.notify_all();
     }

@@ -25,16 +25,23 @@ public:
 
     [[nodiscard]] bool too_many_tracks() const noexcept { return too_many_tracks_; }
     [[nodiscard]] bool too_many_assets() const noexcept { return too_many_assets_; }
+    [[nodiscard]] bool invalid_root_container_type() const noexcept {
+        return invalid_root_container_type_;
+    }
 
-    bool null() override { return accept_value(); }
-    bool boolean(bool) override { return accept_value(); }
-    bool number_integer(number_integer_t) override { return accept_value(); }
-    bool number_unsigned(number_unsigned_t) override { return accept_value(); }
-    bool number_float(number_float_t, const string_t&) override { return accept_value(); }
-    bool string(string_t&) override { return accept_value(); }
-    bool binary(binary_t&) override { return accept_value(); }
+    bool null() override { return accept_scalar_value(); }
+    bool boolean(bool) override { return accept_scalar_value(); }
+    bool number_integer(number_integer_t) override { return accept_scalar_value(); }
+    bool number_unsigned(number_unsigned_t) override { return accept_scalar_value(); }
+    bool number_float(number_float_t, const string_t&) override { return accept_scalar_value(); }
+    bool string(string_t&) override { return accept_scalar_value(); }
+    bool binary(binary_t&) override { return accept_scalar_value(); }
 
     bool start_object(std::size_t) override {
+        if (is_root_array_property()) {
+            invalid_root_container_type_ = true;
+            return false;
+        }
         if (!accept_value()) return false;
         frames_.push_back({ContainerKind::Object, frames_.empty(), false, 0U, 0U});
         return true;
@@ -42,12 +49,16 @@ public:
 
     bool key(string_t& value) override {
         if (frames_.size() == 1U && frames_.front().is_root_object) {
-            if (value == "tracks") {
-                root_collection_key_ = RootCollectionKey::Tracks;
+            if (value == "project") {
+                root_property_ = RootProperty::Project;
+            } else if (value == "settings") {
+                root_property_ = RootProperty::Settings;
+            } else if (value == "tracks") {
+                root_property_ = RootProperty::Tracks;
             } else if (value == "assets") {
-                root_collection_key_ = RootCollectionKey::Assets;
+                root_property_ = RootProperty::Assets;
             } else {
-                root_collection_key_ = RootCollectionKey::None;
+                root_property_ = RootProperty::None;
             }
         }
         return true;
@@ -60,6 +71,10 @@ public:
     }
 
     bool start_array(std::size_t) override {
+        if (is_root_object_property()) {
+            invalid_root_container_type_ = true;
+            return false;
+        }
         if (!accept_value()) return false;
         const bool is_tracks = is_root_tracks();
         const bool is_assets = is_root_assets();
@@ -85,7 +100,7 @@ public:
 
 private:
     enum class ContainerKind { Object, Array };
-    enum class RootCollectionKey { None, Tracks, Assets };
+    enum class RootProperty { None, Project, Settings, Tracks, Assets };
 
     struct ContainerFrame final {
         ContainerKind kind;
@@ -99,14 +114,39 @@ private:
         return frames_.size() == 1U &&
             frames_.front().kind == ContainerKind::Object &&
             frames_.front().is_root_object &&
-            root_collection_key_ == RootCollectionKey::Tracks;
+            root_property_ == RootProperty::Tracks;
     }
 
     [[nodiscard]] bool is_root_assets() const noexcept {
         return frames_.size() == 1U &&
             frames_.front().kind == ContainerKind::Object &&
             frames_.front().is_root_object &&
-            root_collection_key_ == RootCollectionKey::Assets;
+            root_property_ == RootProperty::Assets;
+    }
+
+    [[nodiscard]] bool is_root_object_property() const noexcept {
+        return frames_.size() == 1U &&
+            frames_.front().kind == ContainerKind::Object &&
+            frames_.front().is_root_object &&
+            (root_property_ == RootProperty::Project ||
+             root_property_ == RootProperty::Settings);
+    }
+
+    [[nodiscard]] bool is_root_array_property() const noexcept {
+        return frames_.size() == 1U &&
+            frames_.front().kind == ContainerKind::Object &&
+            frames_.front().is_root_object &&
+            (root_property_ == RootProperty::Tracks ||
+             root_property_ == RootProperty::Assets);
+    }
+
+    [[nodiscard]] bool accept_scalar_value() noexcept {
+        if (frames_.size() == 1U && frames_.front().is_root_object &&
+            root_property_ != RootProperty::None) {
+            invalid_root_container_type_ = true;
+            return false;
+        }
+        return accept_value();
     }
 
     [[nodiscard]] bool accept_value() noexcept {
@@ -124,9 +164,10 @@ private:
     }
 
     std::vector<ContainerFrame> frames_;
-    RootCollectionKey root_collection_key_{RootCollectionKey::None};
+    RootProperty root_property_{RootProperty::None};
     bool too_many_tracks_{false};
     bool too_many_assets_{false};
+    bool invalid_root_container_type_{false};
 };
 
 [[nodiscard]] Result<void> validate_text(const std::string& value, std::size_t maximum_length, const char* field) {
@@ -346,6 +387,11 @@ Result<ProjectDocument> ProjectCodec::decode(std::string_view json_text) {
         if (preflight.too_many_assets()) {
             return Result<ProjectDocument>::failure(
                 ErrorCode::Validation, "A project cannot contain more than 10000 media references.");
+        }
+        if (preflight.invalid_root_container_type()) {
+            return Result<ProjectDocument>::failure(
+                ErrorCode::Parse,
+                "Project, settings, tracks and assets have invalid JSON container types.");
         }
 
         const auto root = Json::parse(json_text);

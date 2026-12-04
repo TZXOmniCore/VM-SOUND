@@ -631,6 +631,12 @@ TEST_CASE("WAV file loader reads a file outside the audio callback path") {
     const auto missing = decode_wav_file(temporary.path.string() + ".missing");
     REQUIRE_FALSE(missing);
     REQUIRE(missing.error().code == vmsound::core::ErrorCode::Io);
+
+    WavDecodeOptions file_limit;
+    file_limit.max_file_bytes = file_bytes.size() - 1U;
+    const auto oversized_file = decode_wav_file(temporary.path, file_limit);
+    REQUIRE_FALSE(oversized_file);
+    REQUIRE(oversized_file.error().code == vmsound::core::ErrorCode::Validation);
 }
 
 TEST_CASE("AudioApplication composes the audio runtime and supports lifecycle restart") {

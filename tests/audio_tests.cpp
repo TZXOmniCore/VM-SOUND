@@ -59,6 +59,7 @@ public:
 
     void process(const vmsound::audio::AudioProcessContext& context) noexcept override {
         last_sample_rate = context.sample_rate;
+        prepared_rate_matches_callback = prepared_config.sample_rate == context.sample_rate;
         for (std::uint32_t channel = 0; channel < context.output_channel_count; ++channel) {
             auto* output = context.output_channels[channel];
             const auto* input = channel < context.input_channel_count ? context.input_channels[channel] : nullptr;
@@ -70,6 +71,7 @@ public:
     }
 
     double last_sample_rate{0.0};
+    bool prepared_rate_matches_callback{false};
     std::uint32_t calls{0};
     vmsound::audio::AudioDeviceConfig prepared_config{};
     std::uint32_t prepare_calls{0U};
@@ -413,10 +415,39 @@ TEST_CASE("Audio engine prepares processor with negotiated format before backend
     REQUIRE(engine.stop());
 }
 
+TEST_CASE("Audio engine rejects invalid negotiated configuration before processor preparation") {
+    using namespace vmsound::audio;
+
+    FakeAudioBackend backend;
+    backend.override_negotiated_config = true;
+    backend.negotiated_config_value = AudioDeviceConfig{0.0, 128U, 0U, 2U};
+    backend.invoke_callback_during_initialize = true;
+    backend.invoke_callback_during_shutdown = true;
+    DoublingProcessor processor;
+    AudioEngine engine(backend, processor);
+
+    const auto started = engine.start(AudioDeviceConfig{48000.0, 256U, 0U, 2U});
+    REQUIRE_FALSE(started);
+    REQUIRE(started.error().code == vmsound::core::ErrorCode::Backend);
+    REQUIRE(processor.prepare_calls == 0U);
+    REQUIRE(processor.calls == 0U);
+    REQUIRE(backend.initialization_callback_calls == 1U);
+    REQUIRE(backend.initialization_callback_output[0] == 0.0F);
+    REQUIRE(backend.initialization_callback_output[1] == 0.0F);
+    REQUIRE(backend.shutdown_callback_calls == 1U);
+    REQUIRE(backend.shutdown_callback_output[0] == 0.0F);
+    REQUIRE(backend.shutdown_callback_output[1] == 0.0F);
+    REQUIRE(backend.start_calls == 0U);
+    REQUIRE(backend.shutdown_count == 1);
+    REQUIRE_FALSE(backend.initialized);
+    REQUIRE(engine.state() == AudioEngineState::Stopped);
+}
+
 TEST_CASE("Audio engine shuts down backend when processor preparation fails") {
     using namespace vmsound::audio;
 
     FakeAudioBackend backend;
+    backend.invoke_callback_during_shutdown = true;
     DoublingProcessor processor;
     processor.fail_preparation = true;
     AudioEngine engine(backend, processor);
@@ -429,6 +460,10 @@ TEST_CASE("Audio engine shuts down backend when processor preparation fails") {
     REQUIRE_FALSE(backend.running);
     REQUIRE_FALSE(backend.initialized);
     REQUIRE(backend.start_calls == 0U);
+    REQUIRE(backend.shutdown_callback_calls == 1U);
+    REQUIRE(backend.shutdown_callback_output[0] == 0.0F);
+    REQUIRE(backend.shutdown_callback_output[1] == 0.0F);
+    REQUIRE(processor.calls == 0U);
     REQUIRE(backend.shutdown_count == 1);
 }
 
@@ -490,6 +525,8 @@ TEST_CASE("Audio engine gates callbacks until processor preparation is complete"
     FakeAudioBackend backend;
     backend.invoke_callback_during_initialize = true;
     backend.invoke_callback_during_start = true;
+    backend.override_negotiated_config = true;
+    backend.negotiated_config_value = AudioDeviceConfig{44100.0, 128U, 0U, 2U};
     DoublingProcessor processor;
     backend.processor_prepared_flag = &processor.prepared;
     AudioEngine engine(backend, processor);
@@ -500,8 +537,13 @@ TEST_CASE("Audio engine gates callbacks until processor preparation is complete"
     REQUIRE(backend.initialization_callback_output[1] == 0.0F);
     REQUIRE(processor.calls == 1U);
     REQUIRE(processor.prepare_calls == 1U);
+    REQUIRE(processor.prepared_config.sample_rate == 44100.0);
+    REQUIRE(processor.prepared_config.block_size == 128U);
     REQUIRE(backend.processor_prepared_before_start);
     REQUIRE(backend.start_callback_calls == 1U);
+    REQUIRE(processor.prepared_rate_matches_callback);
+    REQUIRE(processor.last_sample_rate == 44100.0);
+    REQUIRE(engine.active_config().sample_rate == 44100.0);
     REQUIRE(backend.start_callback_output[0] == 0.0F);
     REQUIRE(backend.start_callback_output[1] == 0.0F);
 
@@ -512,6 +554,8 @@ TEST_CASE("Audio engine gates callbacks until processor preparation is complete"
     backend.trigger(running_callback);
 
     REQUIRE(processor.calls == 2U);
+    REQUIRE(processor.prepared_rate_matches_callback);
+    REQUIRE(processor.last_sample_rate == 44100.0);
     REQUIRE(running_output[0] == 0.0F);
     REQUIRE(running_output[1] == 0.0F);
 

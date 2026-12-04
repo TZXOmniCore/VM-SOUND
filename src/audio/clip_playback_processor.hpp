@@ -76,6 +76,8 @@ private:
 
     std::shared_ptr<const DecodedAudioClip> clip_;
     std::vector<float> resampler_coefficients_;
+    std::size_t resampler_tap_count_{0U};
+    std::size_t resampler_left_taps_{0U};
     double prepared_output_sample_rate_{0.0};
     std::atomic<ClipPlaybackState> state_{ClipPlaybackState::Stopped};
     std::atomic<std::size_t> position_frames_{0U};

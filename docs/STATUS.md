@@ -26,7 +26,7 @@ Progress percentages represent the implementation and validation of the scoped m
 | Core lifecycle | 65% | Em desenvolvimento | Service registration, ordered startup, reverse shutdown and startup rollback implemented and tested |
 | Event infrastructure | 65% | Em desenvolvimento | Typed synchronous control-plane EventBus, subscription and handler exception isolation implemented and tested |
 | Project management | 30% | Em desenvolvimento | Schema-v1 document and JSON codec implemented; POSIX/Windows persistence uses directory-handle-relative, no-reparse operations; Linux O_PATH and syncfs cover searchable no-read directories; Windows rename uses FILE_WRITE_THROUGH + post-rename flush; current-HEAD CI not executed; migrations, recovery journal and autosave remain |
-| PCM conversion | 95% | Em desenvolvimento | Allocation-free planar/interleaved Float32, PCM16, PCM24 and PCM32 conversion tested; fuzz/performance tests remain |
+| PCM conversion | 95% | Em desenvolvimento | Allocation-free planar/interleaved Float32 and PCM16/24/32 conversion; now preserves extensible PCM valid bits in byte-aligned containers (e.g. 20-in-24 and 24-in-32); regression tests added; fuzz/performance tests and full current-HEAD CI remain |
 | WASAPI renderer | 50% | Em desenvolvimento | Shared-mode output adapter, endpoint enumeration, format negotiation, initial silent buffer, MMCSS worker, stop/join, typed asynchronous failure classification and exception-safe COM resource ownership implemented; latest refactor awaits a valid current-HEAD Windows CI run and physical endpoint testing |
 | Audio engine | 40% | Em desenvolvimento | Backend/processor contracts, negotiated format, callback lifecycle and typed backend failure diagnostics propagated through AudioEngine, AudioRuntimeService and AudioApplication; no capture/duplex graph or automatic device-loss recovery |
 | Audio runtime service | 60% | Em desenvolvimento | AudioRuntimeService implements core::IService, propagates asynchronous failure categories and supports explicit stop/start retry; AudioApplication exposes state, negotiated configuration and failure kind; platform factory composes the default backend without opening hardware; no executable desktop host yet |
@@ -76,3 +76,6 @@ The last successful run for PR #3 was run `47195661118` on commit `af4860cbf11a6
 4. Add device invalidation/hot-plug recovery and runtime error telemetry.
 5. Implement WASAPI capture separately and design duplex clock synchronization.
 6. Add band-limited resampling, transport integration with the project model, and a hardware playback smoke test; then proceed to editor/mixer work.
+
+
+An isolated C++20 compile/run of the current PCM conversion logic with GCC 14.2 and `-Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror` passed exact-byte checks for signed PCM 24-valid-in-32 and 20-valid-in-24 layouts, preserved full-container PCM16 behavior, and rejected an invalid 25-valid-in-24 descriptor. This is a focused converter check, not a complete VM SOUND CMake/CTest build; the GitHub Actions jobs have not allocated runners for the current PR head.

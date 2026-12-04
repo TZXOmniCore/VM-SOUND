@@ -109,6 +109,16 @@ private:
 };
 } // namespace
 
+#ifndef _WIN32
+TEST_CASE("Project test directories are private in the shared temporary location") {
+    const ScopedTestDirectory directory;
+    struct stat information{};
+    REQUIRE(::stat(directory.path().c_str(), &information) == 0);
+    REQUIRE(S_ISDIR(information.st_mode));
+    REQUIRE((information.st_mode & (S_IRWXG | S_IRWXO)) == 0);
+}
+#endif
+
 TEST_CASE("Windows project path parser resolves drive and extended-drive roots") {
     using vmsound::projects::detail::parse_windows_absolute_path;
 

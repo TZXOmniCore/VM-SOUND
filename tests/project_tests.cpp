@@ -232,6 +232,37 @@ TEST_CASE("ProjectStore refuses a symbolic link in the destination parent chain"
 }
 #endif
 
+#ifdef _WIN32
+TEST_CASE("ProjectStore refuses Windows reparse points in the destination parent chain") {
+    using namespace vmsound::projects;
+    const ScopedTestDirectory directory;
+    const auto real_directory = directory.path() / L"Real";
+    const auto linked_directory = directory.path() / L"Linked";
+    REQUIRE(std::filesystem::create_directory(real_directory));
+    const auto existing_project = real_directory / L"Existing.vmsproj";
+    REQUIRE(ProjectStore::save(existing_project, make_project()));
+
+    DWORD flags = SYMBOLIC_LINK_FLAG_DIRECTORY;
+#ifdef SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE
+    flags |= SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE;
+#endif
+    if (CreateSymbolicLinkW(
+            linked_directory.c_str(), real_directory.c_str(), flags) == FALSE) {
+        SKIP("The Windows test environment does not permit directory symbolic links. Win32 error: " +
+            std::to_string(GetLastError()));
+    }
+
+    const auto destination = linked_directory / L"ShouldNotExist.vmsproj";
+    const auto saved = ProjectStore::save(destination, make_project());
+    REQUIRE_FALSE(saved);
+    REQUIRE_FALSE(std::filesystem::exists(real_directory / destination.filename()));
+
+    const auto loaded = ProjectStore::load(linked_directory / existing_project.filename());
+    REQUIRE_FALSE(loaded);
+    REQUIRE(loaded.error().code == vmsound::core::ErrorCode::Io);
+}
+#endif
+
 #ifndef _WIN32
 TEST_CASE("ProjectStore replaces a final symbolic link without modifying its target") {
     using namespace vmsound::projects;
@@ -281,6 +312,42 @@ TEST_CASE("ProjectStore concurrent saves never expose a partial project") {
     REQUIRE(loaded);
     REQUIRE(loaded.value().name.starts_with("Concurrent Session "));
 }
+
+#ifdef _WIN32
+TEST_CASE("ProjectStore replaces a final Windows symbolic link, not its target") {
+    using namespace vmsound::projects;
+    const ScopedTestDirectory directory;
+    const auto target = directory.path() / L"Target.vmsproj";
+    const auto destination = directory.path() / L"Linked.vmsproj";
+    REQUIRE(ProjectStore::save(target, make_project()));
+
+    DWORD flags = 0U;
+#ifdef SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE
+    flags |= SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE;
+#endif
+    if (CreateSymbolicLinkW(destination.c_str(), target.c_str(), flags) == FALSE) {
+        SKIP("The Windows test environment does not permit file symbolic links. Win32 error: " +
+            std::to_string(GetLastError()));
+    }
+
+    const auto symlink_load = ProjectStore::load(destination);
+    REQUIRE_FALSE(symlink_load);
+
+    auto replacement = make_project();
+    replacement.name = "Replacement Project";
+    REQUIRE(ProjectStore::save(destination, replacement));
+    const DWORD attributes = GetFileAttributesW(destination.c_str());
+    REQUIRE(attributes != INVALID_FILE_ATTRIBUTES);
+    REQUIRE((attributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0U);
+
+    const auto target_document = ProjectStore::load(target);
+    REQUIRE(target_document);
+    REQUIRE(target_document.value().name == "Foundation Test");
+    const auto replacement_document = ProjectStore::load(destination);
+    REQUIRE(replacement_document);
+    REQUIRE(replacement_document.value().name == "Replacement Project");
+}
+#endif
 
 #ifndef _WIN32
 TEST_CASE("ProjectStore rejects FIFOs without blocking") {

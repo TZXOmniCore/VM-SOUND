@@ -2,9 +2,11 @@
 #include "projects/project_store.hpp"
 #include <catch2/catch_test_macros.hpp>
 #include <filesystem>
+#include <array>
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 #ifdef _WIN32
@@ -152,6 +154,29 @@ TEST_CASE("ProjectStore saves, atomically replaces and loads project data") {
     REQUIRE(loaded);
     REQUIRE(loaded.value().name == "Updated Session");
     REQUIRE(loaded.value().tracks.size() == 1);
+}
+
+TEST_CASE("ProjectStore concurrent saves never expose a partial project") {
+    using namespace vmsound::projects;
+    constexpr std::size_t writer_count = 8U;
+    const ScopedTestDirectory directory;
+    const auto path = directory.path() / "Concurrent.vmsproj";
+    std::array<bool, writer_count> saved{};
+    std::array<std::thread, writer_count> writers{};
+
+    for (std::size_t index = 0U; index < writer_count; ++index) {
+        writers[index] = std::thread([&, index] {
+            auto document = make_project();
+            document.name = "Concurrent Session " + std::to_string(index);
+            saved[index] = static_cast<bool>(ProjectStore::save(path, document));
+        });
+    }
+    for (auto& writer : writers) writer.join();
+
+    for (const bool succeeded : saved) REQUIRE(succeeded);
+    const auto loaded = ProjectStore::load(path);
+    REQUIRE(loaded);
+    REQUIRE(loaded.value().name.starts_with("Concurrent Session "));
 }
 
 TEST_CASE("ProjectStore rejects missing files") {

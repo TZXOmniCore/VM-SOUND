@@ -277,6 +277,48 @@ TEST_CASE("Project codec reports malformed JSON without throwing") {
     REQUIRE(decoded.error().code == vmsound::core::ErrorCode::Parse);
 }
 
+TEST_CASE("Project codec requires object and array container types") {
+    using namespace vmsound::projects;
+    const std::array<std::string, 4U> malformed_documents{
+        R"({"schema_version":1,"project":[],"settings":{},"tracks":[],"assets":[]})",
+        R"({"schema_version":1,"project":{},"settings":[],"tracks":[],"assets":[]})",
+        R"({"schema_version":1,"project":{},"settings":{},"tracks":{},"assets":[]})",
+        R"({"schema_version":1,"project":{},"settings":{},"tracks":[],"assets":{}})"
+    };
+
+    for (const auto& json : malformed_documents) {
+        const auto decoded = ProjectCodec::decode(json);
+        INFO("Malformed project container: " << json);
+        REQUIRE_FALSE(decoded);
+        REQUIRE(decoded.error().code == vmsound::core::ErrorCode::Parse);
+    }
+}
+
+TEST_CASE("Project codec enforces track and asset collection limits before copying items") {
+    using namespace vmsound::projects;
+    const auto make_collection_document = [](bool tracks, std::size_t count) {
+        std::string json =
+            R"({"schema_version":1,"project":{"id":"p","name":"p"},"settings":{"sample_rate":48000,"tempo_bpm":120},"tracks":[)";
+        if (!tracks) json += "],\"assets\":[";
+        for (std::size_t index = 0U; index < count; ++index) {
+            if (index != 0U) json.push_back(',');
+            json += "{}";
+        }
+        json += tracks ? R"(],"assets":[]})" : "]}";
+        return json;
+    };
+
+    const auto too_many_tracks =
+        ProjectCodec::decode(make_collection_document(true, ProjectCodec::kMaximumTracks + 1U));
+    REQUIRE_FALSE(too_many_tracks);
+    REQUIRE(too_many_tracks.error().code == vmsound::core::ErrorCode::Validation);
+
+    const auto too_many_assets =
+        ProjectCodec::decode(make_collection_document(false, ProjectCodec::kMaximumAssets + 1U));
+    REQUIRE_FALSE(too_many_assets);
+    REQUIRE(too_many_assets.error().code == vmsound::core::ErrorCode::Validation);
+}
+
 TEST_CASE("Project codec rejects oversized JSON before parsing") {
     using namespace vmsound::projects;
     std::string oversized(ProjectCodec::kMaximumDocumentBytes + 1U, ' ');

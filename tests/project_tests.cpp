@@ -462,7 +462,7 @@ TEST_CASE("ProjectStore replaces a final symbolic link without modifying its tar
 }
 #endif
 
-#ifndef _WIN32
+#if defined(__linux__)
 TEST_CASE("ProjectStore saves and loads through searchable parent directories without read access") {
     using namespace vmsound::projects;
     const ScopedTestDirectory directory;

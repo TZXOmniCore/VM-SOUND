@@ -53,6 +53,15 @@ public:
     ~ScopedFileDescriptor() { if (descriptor_ >= 0) (void)::close(descriptor_); }
     ScopedFileDescriptor(const ScopedFileDescriptor&) = delete;
     ScopedFileDescriptor& operator=(const ScopedFileDescriptor&) = delete;
+    ScopedFileDescriptor(ScopedFileDescriptor&& other) noexcept
+        : descriptor_(std::exchange(other.descriptor_, -1)) {}
+    ScopedFileDescriptor& operator=(ScopedFileDescriptor&& other) noexcept {
+        if (this != &other) {
+            if (descriptor_ >= 0) (void)::close(descriptor_);
+            descriptor_ = std::exchange(other.descriptor_, -1);
+        }
+        return *this;
+    }
     [[nodiscard]] int get() const noexcept { return descriptor_; }
     [[nodiscard]] int close() noexcept {
         if (descriptor_ < 0) return 0;

@@ -77,12 +77,12 @@ The last successful run for PR #3 was run `47195661118` on commit `af4860cbf11a6
 
 ## Next gate
 
-1. Validate the backend factory and exception-containment tests in Windows CI.
-2. Run the WASAPI smoke utility on a development PC with a physical output endpoint and confirm audible output, start/stop behavior and negotiated sample rate.
-3. Add an executable desktop entry point and a concrete processing graph on top of AudioApplication.
-4. Add device invalidation/hot-plug recovery and runtime error telemetry.
-5. Implement WASAPI capture separately and design duplex clock synchronization.
-6. Add band-limited resampling, transport integration with the project model, and a hardware playback smoke test; then proceed to editor/mixer work.
+1. Obtain a real Windows and Linux runner execution for the exact PR HEAD; inspect compiler output and CTest rather than treating runner-allocation failures as source validation.
+2. Run both WASAPI smoke executables on a Windows development machine with a physical render endpoint. Confirm endpoint enumeration, negotiated format, audible tone/WAV playback, EOF handling, stop/join and repeat start/stop.
+3. Add deterministic backend tests for worker failure at each lifecycle boundary (initialization, start, render wait, buffer acquisition/release and cleanup), including retry after a failed initialization and after an asynchronous device failure.
+4. Implement explicit device invalidation recovery and runtime telemetry on the control thread. Keep automatic hot-plug recovery out of the real-time callback.
+5. Add WASAPI capture as a separate backend slice, then design and test duplex clock synchronization.
+6. Build the executable desktop host and processing graph on top of AudioApplication. The ratio-adaptive band-limited clip resampler is implemented; remaining work is transport integration with the project model, timeline/editor, mixer/effects and later product workflows.
 
 
 An isolated C++20 compile/run of the current PCM conversion logic with GCC 14.2 and `-Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror` passed exact-byte checks for signed PCM 24-valid-in-32 and 20-valid-in-24 layouts, preserved full-container PCM16 behavior, and rejected an invalid 25-valid-in-24 descriptor. This is a focused converter check, not a complete VM SOUND CMake/CTest build; the GitHub Actions jobs have not allocated runners for the current PR head.

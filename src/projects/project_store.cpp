@@ -7,7 +7,6 @@
 #include <cstdint>
 #include <cstddef>
 #include <cstring>
-#include <fstream>
 #include <limits>
 #include <string>
 #include <system_error>
@@ -238,7 +237,15 @@ private:
     if (root.rfind(L"\\\\?\\UNC\\", 0U) == 0U) {
         native_root = L"\\??\\UNC\\" + root.substr(8U);
     } else if (root.rfind(L"\\\\?\\", 0U) == 0U) {
-        native_root = L"\\??\\" + root.substr(4U);
+        const auto extended_root = root.substr(4U);
+        if ((extended_root.size() >= 3U && extended_root[1] == L':' &&
+             (extended_root[2] == L'\\' || extended_root[2] == L'/')) ||
+            extended_root.rfind(L"Volume{", 0U) == 0U) {
+            native_root = L"\\??\\" + extended_root;
+        } else {
+            return Result<std::wstring>::failure(
+                ErrorCode::InvalidArgument, "Unsupported Windows extended device namespace.");
+        }
     } else if (root.rfind(L"\\\\.\\", 0U) == 0U) {
         return Result<std::wstring>::failure(
             ErrorCode::InvalidArgument, "Windows device namespace paths are not valid project destinations.");

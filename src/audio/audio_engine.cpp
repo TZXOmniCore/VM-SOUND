@@ -100,8 +100,9 @@ Result<void> AudioEngine::start(const AudioDeviceConfig& config) {
         return Result<void>::failure(prepared.error().code, prepared.error().message);
     }
 
-    // Published before the backend may invoke the callback and immutable until
-    // stop() has joined the backend's audio thread.
+    // The release store publishes the negotiated format and every DSP-state
+    // write performed by processor.prepare(). The callback's acquire load
+    // synchronizes before it can enter process().
     active_config_ = actual_config;
     callback_ready_.store(true, std::memory_order_release);
 

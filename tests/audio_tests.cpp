@@ -46,6 +46,9 @@ public:
         prepared_config = config;
         ++prepare_calls;
         prepared = true;
+        if (throw_on_preparation) {
+            throw std::runtime_error("simulated prepare exception");
+        }
         if (fail_preparation) {
             return vmsound::core::Result<void>::failure(
                 vmsound::core::ErrorCode::Internal,
@@ -72,6 +75,7 @@ public:
     std::uint32_t prepare_calls{0U};
     bool prepared{false};
     bool fail_preparation{false};
+    bool throw_on_preparation{false};
 };
 
 class FakeAudioBackend final : public vmsound::audio::IAudioDeviceBackend {
@@ -388,6 +392,26 @@ TEST_CASE("Audio engine prepares clip playback for the negotiated device sample 
     REQUIRE(output[1] < 0.51F);
     REQUIRE(playback_view->position_frames() == 2U);
     REQUIRE(engine.stop());
+}
+
+TEST_CASE("Audio engine contains processor preparation exceptions and shuts down backend") {
+    using namespace vmsound::audio;
+
+    FakeAudioBackend backend;
+    DoublingProcessor processor;
+    processor.throw_on_preparation = true;
+    AudioEngine engine(backend, processor);
+
+    const auto started = engine.start(AudioDeviceConfig{48000.0, 256U, 0U, 2U});
+    REQUIRE_FALSE(started);
+    REQUIRE(started.error().code == vmsound::core::ErrorCode::Internal);
+    REQUIRE(started.error().message ==
+        "Audio processor preparation threw: simulated prepare exception");
+    REQUIRE(engine.state() == AudioEngineState::Stopped);
+    REQUIRE_FALSE(backend.running);
+    REQUIRE_FALSE(backend.initialized);
+    REQUIRE(backend.start_calls == 0U);
+    REQUIRE(backend.shutdown_count == 1);
 }
 
 TEST_CASE("Audio callback forwards non-owning buffers to the processor") {

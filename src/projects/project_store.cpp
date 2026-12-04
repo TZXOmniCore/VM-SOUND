@@ -1,3 +1,6 @@
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
 #include "projects/project_store.hpp"
 #include "projects/project_codec.hpp"
 #include "projects/detail/windows_project_path.hpp"
@@ -367,6 +370,16 @@ private:
         WindowsProjectDestination(std::move(current), filename));
 }
 #else
+[[nodiscard]] int posix_directory_handle_flags() noexcept {
+#ifdef O_PATH
+    // Linux O_PATH pins a directory for *at() operations without requiring
+    // read/list permission on that directory.
+    return O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+#else
+    return O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+#endif
+}
+
 class ScopedFileDescriptor final {
 public:
     explicit ScopedFileDescriptor(int descriptor) noexcept : descriptor_(descriptor) {}
@@ -418,7 +431,7 @@ struct PosixProjectDestination final {
             ErrorCode::InvalidArgument, "A project destination file name is required.");
     }
 
-    const int root = ::open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    const int root = ::open("/", posix_directory_handle_flags());
     if (root < 0) {
         const int error = errno;
         return Result<PosixProjectDestination>::failure(
@@ -438,7 +451,7 @@ struct PosixProjectDestination final {
 
         // Resolve every ordinary component relative to the already-open
         // directory handle. O_NOFOLLOW prevents symlink traversal at each step.
-        const int flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+        const int flags = posix_directory_handle_flags();
         int next = ::openat(current.get(), component.c_str(), flags);
         if (next < 0 && errno == ENOENT && create_missing_directories) {
             if (::mkdirat(current.get(), component.c_str(), S_IRWXU) != 0 && errno != EEXIST) {
@@ -542,14 +555,6 @@ struct PosixProjectDestination final {
             ErrorCode::Io, "Unable to synchronize temporary project file: " +
                 std::error_code(error, std::generic_category()).message());
     }
-    if (temporary_file.close() != 0) {
-        const int error = errno;
-        (void)::unlinkat(parent.directory.get(), temporary_name.c_str(), 0);
-        return Result<void>::failure(
-            ErrorCode::Io, "Unable to close temporary project file: " +
-                std::error_code(error, std::generic_category()).message());
-    }
-
     if (::renameat(
             parent.directory.get(), temporary_name.c_str(),
             parent.directory.get(), parent.filename.c_str()) != 0) {
@@ -559,10 +564,47 @@ struct PosixProjectDestination final {
             ErrorCode::Io, "Unable to atomically replace project file: " +
                 std::error_code(error, std::generic_category()).message());
     }
-    if (::fsync(parent.directory.get()) != 0) {
+    // O_PATH directory handles intentionally avoid requiring read/list
+    // permission. When listing is permitted, fsync the directory entry. When
+    // it is not, Linux syncfs() on the still-open temporary file synchronizes
+    // the containing filesystem, including the rename metadata.
+    const int sync_directory = ::openat(
+        parent.directory.get(), ".",
+        O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (sync_directory >= 0) {
+        const int sync_result = ::fsync(sync_directory);
+        const int sync_error = sync_result == 0 ? 0 : errno;
+        const int close_result = ::close(sync_directory);
+        const int close_error = close_result == 0 ? 0 : errno;
+        if (sync_result != 0 || close_result != 0) {
+            const int error = sync_result != 0 ? sync_error : close_error;
+            (void)temporary_file.close();
+            return Result<void>::failure(
+                ErrorCode::Io, "Project was replaced but its directory could not be synchronized: " +
+                    std::error_code(error, std::generic_category()).message());
+        }
+    } else {
+        const int open_error = errno;
+#if defined(__linux__)
+        if (open_error != EACCES || ::syncfs(temporary_file.get()) != 0) {
+            const int error = open_error == EACCES ? errno : open_error;
+            (void)temporary_file.close();
+            return Result<void>::failure(
+                ErrorCode::Io, "Project was replaced but its filesystem could not be synchronized: " +
+                    std::error_code(error, std::generic_category()).message());
+        }
+#else
+        (void)temporary_file.close();
+        return Result<void>::failure(
+            ErrorCode::Io, "Project was replaced but its directory could not be opened for synchronization: " +
+                std::error_code(open_error, std::generic_category()).message());
+#endif
+    }
+
+    if (temporary_file.close() != 0) {
         const int error = errno;
         return Result<void>::failure(
-            ErrorCode::Io, "Project was replaced but its directory could not be synchronized: " +
+            ErrorCode::Io, "Project was replaced but the temporary file handle could not be closed: " +
                 std::error_code(error, std::generic_category()).message());
     }
     return Result<void>::success();

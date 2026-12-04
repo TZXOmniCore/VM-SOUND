@@ -144,6 +144,15 @@ public:
     }
 
     void shutdown() noexcept override {
+        if (invoke_callback_during_shutdown && callback_ != nullptr) {
+            std::array<float, 2U> shutdown_output{9.0F, 9.0F};
+            float* shutdown_channels[]{shutdown_output.data()};
+            const vmsound::audio::AudioCallbackData shutdown_callback{
+                nullptr, shutdown_channels, 0U, 1U, 2U};
+            callback_(user_data_, shutdown_callback);
+            shutdown_callback_output = shutdown_output;
+            ++shutdown_callback_calls;
+        }
         initialized = false;
         running = false;
         ++shutdown_count;
@@ -174,6 +183,9 @@ public:
     bool invoke_callback_during_stop{false};
     std::array<float, 2U> stop_callback_output{9.0F, 9.0F};
     std::uint32_t stop_callback_calls{0U};
+    bool invoke_callback_during_shutdown{false};
+    std::array<float, 2U> shutdown_callback_output{9.0F, 9.0F};
+    std::uint32_t shutdown_callback_calls{0U};
     bool throw_on_start{false};
     bool throw_on_stop{false};
     bool runtime_failed{false};
@@ -343,6 +355,28 @@ TEST_CASE("Audio engine validates config and manages backend lifecycle") {
     REQUIRE(engine.state() == AudioEngineState::Stopped);
     REQUIRE_FALSE(backend.initialized);
     REQUIRE(backend.shutdown_count == 1);
+}
+
+TEST_CASE("Audio engine closes callback gate before shutdown after backend start failure") {
+    using namespace vmsound::audio;
+
+    FakeAudioBackend backend;
+    backend.throw_on_start = true;
+    backend.invoke_callback_during_shutdown = true;
+    DoublingProcessor processor;
+    AudioEngine engine(backend, processor);
+
+    const auto started = engine.start(AudioDeviceConfig{48000.0, 256U, 0U, 2U});
+    REQUIRE_FALSE(started);
+    REQUIRE(started.error().code == vmsound::core::ErrorCode::Backend);
+    REQUIRE(processor.prepare_calls == 1U);
+    REQUIRE(processor.calls == 0U);
+    REQUIRE(backend.shutdown_callback_calls == 1U);
+    REQUIRE(backend.shutdown_callback_output[0] == 0.0F);
+    REQUIRE(backend.shutdown_callback_output[1] == 0.0F);
+    REQUIRE(backend.start_calls == 1U);
+    REQUIRE(backend.shutdown_count == 1);
+    REQUIRE(engine.state() == AudioEngineState::Stopped);
 }
 
 TEST_CASE("Audio engine prepares processor with negotiated format before backend start") {

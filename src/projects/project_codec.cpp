@@ -1,7 +1,6 @@
 #include "projects/project_codec.hpp"
 #include <nlohmann/json.hpp>
 #include <cmath>
-#include <filesystem>
 #include <limits>
 #include <string>
 #include <unordered_set>
@@ -33,7 +32,7 @@ using core::Result;
         }
 
         const auto component = value.substr(component_start, index - component_start);
-        if (component.empty() || component == "..") return false;
+        if (component.empty() || component == "." || component == "..") return false;
         component_start = index + 1U;
     }
     return true;

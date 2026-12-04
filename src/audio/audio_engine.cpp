@@ -75,6 +75,29 @@ Result<void> AudioEngine::start(const AudioDeviceConfig& config) {
         );
     }
 
+    // Prepare processor-owned DSP state using the real device format. This
+    // runs after backend initialization/negotiation but before start() can
+    // release the callback thread.
+    const auto prepared = [&]() -> Result<void> {
+        try {
+            return processor_.prepare(actual_config);
+        } catch (const std::exception& exception) {
+            return Result<void>::failure(
+                ErrorCode::Internal,
+                std::string("Audio processor preparation threw: ") + exception.what());
+        } catch (...) {
+            return Result<void>::failure(
+                ErrorCode::Internal,
+                "Audio processor preparation threw a non-standard exception.");
+        }
+    }();
+    if (!prepared) {
+        backend_.shutdown();
+        backend_initialized_ = false;
+        state_.store(AudioEngineState::Stopped, std::memory_order_seq_cst);
+        return Result<void>::failure(prepared.error().code, prepared.error().message);
+    }
+
     // Published before the backend may invoke the callback and immutable until
     // stop() has joined the backend's audio thread.
     active_config_ = actual_config;

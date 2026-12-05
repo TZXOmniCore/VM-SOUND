@@ -8,6 +8,7 @@
 #ifdef _WIN32
 #include "platform/windows/wasapi_render_backend.hpp"
 #include "platform/windows/wasapi_failure_classification.hpp"
+#include "platform/windows/wasapi_format.hpp"
 #endif
 
 #include <catch2/catch_test_macros.hpp>
@@ -1174,6 +1175,114 @@ TEST_CASE("WASAPI backend releases its worker after an invalid endpoint") {
     REQUIRE(second_attempt.error().code == vmsound::core::ErrorCode::Backend);
     backend.shutdown();
 }
+TEST_CASE("WASAPI wave format decoder validates endpoint descriptors without COM") {
+    using namespace vmsound::audio;
+    using vmsound::audio::detail::decode_wasapi_wave_format;
+
+    SECTION("accepts supported PCM and Float32 layouts") {
+        WAVEFORMATEX pcm16{};
+        pcm16.wFormatTag = WAVE_FORMAT_PCM;
+        pcm16.nChannels = 2U;
+        pcm16.nSamplesPerSec = 48000U;
+        pcm16.wBitsPerSample = 16U;
+        pcm16.nBlockAlign = 4U;
+
+        PcmSampleFormat decoded{};
+        std::uint32_t channels = 0U;
+        REQUIRE(decode_wasapi_wave_format(&pcm16, decoded, channels));
+        REQUIRE(decoded.encoding == PcmEncoding::Signed16);
+        REQUIRE(decoded.bytes_per_sample == 2U);
+        REQUIRE(decoded.valid_bits == 16U);
+        REQUIRE(channels == 2U);
+
+        WAVEFORMATEXTENSIBLE float32{};
+        float32.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
+        float32.Format.nChannels = 2U;
+        float32.Format.nSamplesPerSec = 48000U;
+        float32.Format.wBitsPerSample = 32U;
+        float32.Format.nBlockAlign = 8U;
+        float32.Format.cbSize = static_cast<WORD>(
+            sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX));
+        float32.Samples.wValidBitsPerSample = 32U;
+        float32.SubFormat = KSDATAFORMAT_SUBTYPE_IEEE_FLOAT;
+
+        REQUIRE(decode_wasapi_wave_format(&float32.Format, decoded, channels));
+        REQUIRE(decoded.encoding == PcmEncoding::Float32);
+        REQUIRE(decoded.bytes_per_sample == 4U);
+        REQUIRE(decoded.valid_bits == 32U);
+    }
+
+    SECTION("preserves valid precision in extensible PCM containers") {
+        WAVEFORMATEXTENSIBLE pcm{};
+        pcm.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
+        pcm.Format.nChannels = 2U;
+        pcm.Format.nSamplesPerSec = 48000U;
+        pcm.Format.wBitsPerSample = 32U;
+        pcm.Format.nBlockAlign = 8U;
+        pcm.Format.cbSize = static_cast<WORD>(
+            sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX));
+        pcm.Samples.wValidBitsPerSample = 24U;
+        pcm.SubFormat = KSDATAFORMAT_SUBTYPE_PCM;
+
+        PcmSampleFormat decoded{};
+        std::uint32_t channels = 0U;
+        REQUIRE(decode_wasapi_wave_format(&pcm.Format, decoded, channels));
+        REQUIRE(decoded.encoding == PcmEncoding::Signed32);
+        REQUIRE(decoded.bytes_per_sample == 4U);
+        REQUIRE(decoded.valid_bits == 24U);
+
+        pcm.Format.wBitsPerSample = 24U;
+        pcm.Format.nBlockAlign = 6U;
+        pcm.Samples.wValidBitsPerSample = 20U;
+        REQUIRE(decode_wasapi_wave_format(&pcm.Format, decoded, channels));
+        REQUIRE(decoded.encoding == PcmEncoding::Signed24);
+        REQUIRE(decoded.bytes_per_sample == 3U);
+        REQUIRE(decoded.valid_bits == 20U);
+    }
+
+    SECTION("rejects malformed, unsupported and inconsistent descriptors") {
+        PcmSampleFormat decoded{};
+        std::uint32_t channels = 0U;
+        REQUIRE_FALSE(decode_wasapi_wave_format(nullptr, decoded, channels));
+
+        WAVEFORMATEX invalid{};
+        invalid.wFormatTag = WAVE_FORMAT_PCM;
+        invalid.nChannels = 2U;
+        invalid.nSamplesPerSec = 48000U;
+        invalid.wBitsPerSample = 16U;
+        invalid.nBlockAlign = 3U;
+        REQUIRE_FALSE(decode_wasapi_wave_format(&invalid, decoded, channels));
+
+        invalid.nBlockAlign = 4U;
+        invalid.nChannels = 0U;
+        REQUIRE_FALSE(decode_wasapi_wave_format(&invalid, decoded, channels));
+        invalid.nChannels = 2U;
+        invalid.nSamplesPerSec = 0U;
+        REQUIRE_FALSE(decode_wasapi_wave_format(&invalid, decoded, channels));
+
+        WAVEFORMATEXTENSIBLE malformed{};
+        malformed.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
+        malformed.Format.nChannels = 2U;
+        malformed.Format.nSamplesPerSec = 48000U;
+        malformed.Format.wBitsPerSample = 24U;
+        malformed.Format.nBlockAlign = 6U;
+        malformed.Format.cbSize = 0U;
+        malformed.Samples.wValidBitsPerSample = 20U;
+        malformed.SubFormat = KSDATAFORMAT_SUBTYPE_PCM;
+        REQUIRE_FALSE(decode_wasapi_wave_format(&malformed.Format, decoded, channels));
+
+        malformed.Format.cbSize = static_cast<WORD>(
+            sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX));
+        malformed.Samples.wValidBitsPerSample = 0U;
+        REQUIRE_FALSE(decode_wasapi_wave_format(&malformed.Format, decoded, channels));
+        malformed.Samples.wValidBitsPerSample = 25U;
+        REQUIRE_FALSE(decode_wasapi_wave_format(&malformed.Format, decoded, channels));
+        malformed.Samples.wValidBitsPerSample = 20U;
+        malformed.Format.nBlockAlign = 5U;
+        REQUIRE_FALSE(decode_wasapi_wave_format(&malformed.Format, decoded, channels));
+    }
+}
+
 TEST_CASE("WASAPI HRESULT failure classification preserves distinct failure categories") {
     using vmsound::audio::AudioBackendFailureKind;
     using vmsound::audio::detail::classify_wasapi_failure;

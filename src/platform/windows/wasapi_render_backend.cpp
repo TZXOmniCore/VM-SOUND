@@ -2,6 +2,7 @@
 
 #include "platform/windows/wasapi_render_backend.hpp"
 #include "platform/windows/wasapi_failure_classification.hpp"
+#include "platform/windows/wasapi_format.hpp"
 #include "audio/pcm_conversion.hpp"
 
 #include <Windows.h>
@@ -72,45 +73,6 @@ struct ScopedPropVariant final {
 
 [[nodiscard]] std::size_t wave_format_size(const WAVEFORMATEX* format) noexcept {
     return format == nullptr ? 0U : sizeof(WAVEFORMATEX) + static_cast<std::size_t>(format->cbSize);
-}
-
-[[nodiscard]] bool decode_wave_format(
-    const WAVEFORMATEX* format, PcmSampleFormat& pcm, std::uint32_t& channel_count) noexcept {
-    if (format == nullptr || format->nChannels == 0U || format->nSamplesPerSec == 0U) return false;
-
-    channel_count = format->nChannels;
-    WORD tag = format->wFormatTag;
-    const WORD bits = format->wBitsPerSample;
-    WORD valid_bits = bits;
-
-    if (tag == WAVE_FORMAT_EXTENSIBLE) {
-        if (format->cbSize < sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX)) return false;
-        const auto* extensible = reinterpret_cast<const WAVEFORMATEXTENSIBLE*>(format);
-        valid_bits = extensible->Samples.wValidBitsPerSample;
-        if (valid_bits == 0U || valid_bits > bits) return false;
-        if (IsEqualGUID(extensible->SubFormat, KSDATAFORMAT_SUBTYPE_IEEE_FLOAT)) {
-            tag = WAVE_FORMAT_IEEE_FLOAT;
-        } else if (IsEqualGUID(extensible->SubFormat, KSDATAFORMAT_SUBTYPE_PCM)) {
-            tag = WAVE_FORMAT_PCM;
-        } else {
-            return false;
-        }
-    }
-
-    if (tag == WAVE_FORMAT_IEEE_FLOAT && bits == 32U && valid_bits == 32U) {
-        pcm = {PcmEncoding::Float32, 4U, 32U};
-    } else if (tag == WAVE_FORMAT_PCM && bits == 16U) {
-        pcm = {PcmEncoding::Signed16, 2U, valid_bits};
-    } else if (tag == WAVE_FORMAT_PCM && bits == 24U) {
-        pcm = {PcmEncoding::Signed24, 3U, valid_bits};
-    } else if (tag == WAVE_FORMAT_PCM && bits == 32U) {
-        pcm = {PcmEncoding::Signed32, 4U, valid_bits};
-    } else {
-        return false;
-    }
-
-    return format->nBlockAlign ==
-        static_cast<std::uint32_t>(format->nChannels) * pcm.bytes_per_sample;
 }
 
 [[nodiscard]] std::wstring device_friendly_name(IMMDevice* device, const std::wstring& fallback) {
@@ -642,7 +604,7 @@ struct WasapiRenderBackend::Impl final {
         resources.selected_format_storage.resize(selected_size);
         std::memcpy(resources.selected_format_storage.data(), selected_format, selected_size);
 
-        if (!decode_wave_format(
+        if (!detail::decode_wasapi_wave_format(
                 resources.active_format(), resources.pcm_format, resources.channel_count)) {
             report_initialization_failure(
                 "Unsupported WASAPI format. Supported formats: Float32, PCM16, PCM24 and PCM32.");

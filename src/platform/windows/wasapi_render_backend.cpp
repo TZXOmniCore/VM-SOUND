@@ -114,8 +114,11 @@ struct ScopedPropVariant final {
 }
 
 [[nodiscard]] std::wstring device_friendly_name(IMMDevice* device, const std::wstring& fallback) {
+    if (device == nullptr) return fallback;
+
     ComPtr<IPropertyStore> properties;
-    if (FAILED(device->OpenPropertyStore(STGM_READ, &properties))) return fallback;
+    const HRESULT open_result = device->OpenPropertyStore(STGM_READ, &properties);
+    if (FAILED(open_result) || !properties) return fallback;
 
     ScopedPropVariant value;
     std::wstring name = fallback;

@@ -128,7 +128,7 @@ struct ScopedPropVariant final {
 
 [[nodiscard]] std::wstring default_render_device_id(IMMDeviceEnumerator* enumerator) {
     ComPtr<IMMDevice> device;
-    if (FAILED(enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device))) return {};
+    if (FAILED(enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device)) || !device) return {};
     LPWSTR raw_id = nullptr;
     const HRESULT id_result = device->GetId(&raw_id);
     std::unique_ptr<wchar_t, TaskMemStringDeleter> owned_id(raw_id);
@@ -540,6 +540,11 @@ struct WasapiRenderBackend::Impl final {
             report_initialization_failure(describe_hresult("CoCreateInstance(MMDeviceEnumerator)", result));
             return false;
         }
+        if (!resources.enumerator) {
+            report_initialization_failure(
+                "CoCreateInstance(MMDeviceEnumerator) succeeded but returned a null interface.");
+            return false;
+        }
 
         result = endpoint_id.empty()
             ? resources.enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &resources.device)
@@ -548,11 +553,21 @@ struct WasapiRenderBackend::Impl final {
             report_initialization_failure(describe_hresult("Resolve WASAPI render endpoint", result));
             return false;
         }
+        if (!resources.device) {
+            report_initialization_failure(
+                "Resolving the WASAPI render endpoint succeeded but returned a null device interface.");
+            return false;
+        }
 
         result = resources.device->Activate(
             __uuidof(IAudioClient), CLSCTX_ALL, nullptr, &resources.audio_client);
         if (FAILED(result)) {
             report_initialization_failure(describe_hresult("IMMDevice::Activate(IAudioClient)", result));
+            return false;
+        }
+        if (!resources.audio_client) {
+            report_initialization_failure(
+                "IMMDevice::Activate(IAudioClient) succeeded but returned a null interface.");
             return false;
         }
         return true;
@@ -686,6 +701,11 @@ struct WasapiRenderBackend::Impl final {
         if (FAILED(result)) {
             report_initialization_failure(
                 describe_hresult("IAudioClient::GetService(IAudioRenderClient)", result));
+            return false;
+        }
+        if (!resources.render_client) {
+            report_initialization_failure(
+                "IAudioClient::GetService(IAudioRenderClient) succeeded but returned a null interface.");
             return false;
         }
 
@@ -870,12 +890,22 @@ Result<std::vector<WasapiDeviceInfo>> WasapiRenderBackend::enumerate_output_devi
             return Result<std::vector<WasapiDeviceInfo>>::failure(
                 ErrorCode::Backend, describe_hresult("CoCreateInstance(MMDeviceEnumerator)", result));
         }
+        if (!enumerator) {
+            return Result<std::vector<WasapiDeviceInfo>>::failure(
+                ErrorCode::Backend,
+                "CoCreateInstance(MMDeviceEnumerator) succeeded but returned a null interface.");
+        }
 
         ComPtr<IMMDeviceCollection> collection;
         result = enumerator->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &collection);
         if (FAILED(result)) {
             return Result<std::vector<WasapiDeviceInfo>>::failure(
                 ErrorCode::Backend, describe_hresult("IMMDeviceEnumerator::EnumAudioEndpoints", result));
+        }
+        if (!collection) {
+            return Result<std::vector<WasapiDeviceInfo>>::failure(
+                ErrorCode::Backend,
+                "IMMDeviceEnumerator::EnumAudioEndpoints succeeded but returned a null collection.");
         }
 
         const auto default_id = default_render_device_id(enumerator.Get());
@@ -890,7 +920,7 @@ Result<std::vector<WasapiDeviceInfo>> WasapiRenderBackend::enumerate_output_devi
         devices.reserve(count);
         for (UINT index = 0U; index < count; ++index) {
             ComPtr<IMMDevice> device;
-            if (FAILED(collection->Item(index, &device))) continue;
+            if (FAILED(collection->Item(index, &device)) || !device) continue;
 
             LPWSTR raw_id = nullptr;
             const HRESULT id_result = device->GetId(&raw_id);

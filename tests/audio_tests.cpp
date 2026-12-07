@@ -3,13 +3,13 @@
 #include "audio/clip_playback_processor.hpp"
 #include "audio/audio_runtime_service.hpp"
 #include "audio/pcm_conversion.hpp"
+#include "platform/windows/wasapi_lifecycle.hpp"
 #include "platform/windows/wasapi_buffer_lifecycle.hpp"
 #include "audio/wav_decoder.hpp"
 #include "platform/audio_backend_factory.hpp"
 #ifdef _WIN32
 #include "platform/windows/wasapi_render_backend.hpp"
 #include "platform/windows/wasapi_failure_classification.hpp"
-#include "platform/windows/wasapi_lifecycle.hpp"
 #include "platform/windows/wasapi_format.hpp"
 #endif
 

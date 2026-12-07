@@ -28,6 +28,7 @@ public:
 
     [[nodiscard]] AudioEngineState state() const noexcept;
     [[nodiscard]] AudioBackendFailureKind failure_kind() const noexcept;
+    [[nodiscard]] bool device_change_pending() const noexcept;
     [[nodiscard]] AudioDeviceConfig active_config() const noexcept;
 
 private:

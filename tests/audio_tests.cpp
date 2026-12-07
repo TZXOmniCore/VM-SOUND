@@ -1629,16 +1629,18 @@ TEST_CASE("WASAPI render buffer release policy handles every acquisition outcome
 
     SECTION("a ReleaseBuffer failure is propagated to the caller") {
         int failed_release_calls = 0;
+        WasapiBufferReleaseMode failed_release_mode = WasapiBufferReleaseMode::Silent;
         const bool released = release_wasapi_buffer(
             true,
             true,
             [&](WasapiBufferReleaseMode mode) {
                 ++failed_release_calls;
-                REQUIRE(mode == WasapiBufferReleaseMode::RenderedData);
+                failed_release_mode = mode;
                 return false;
             });
         REQUIRE_FALSE(released);
         REQUIRE(failed_release_calls == 1);
+        REQUIRE(failed_release_mode == WasapiBufferReleaseMode::RenderedData);
     }
 }
 

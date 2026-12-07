@@ -55,6 +55,26 @@ TEST_CASE("Clip playback factory rejects malformed decoded clip metadata") {
     }
 }
 
+TEST_CASE("Clip playback factory rejects non-finite decoded sample values") {
+    using namespace vmsound::audio;
+
+    const std::array<float, 3U> non_finite_samples{
+        std::numeric_limits<float>::quiet_NaN(),
+        std::numeric_limits<float>::infinity(),
+        -std::numeric_limits<float>::infinity()
+    };
+
+    for (const float sample : non_finite_samples) {
+        auto clip = make_audio_clip(48000U, 1U, {0.25F, sample});
+        const auto result = AudioClipPlaybackProcessor::create(std::move(clip));
+
+        REQUIRE_FALSE(result);
+        REQUIRE(result.error().code == vmsound::core::ErrorCode::Validation);
+        REQUIRE(result.error().message ==
+            "Clip playback requires finite Float32 sample values.");
+    }
+}
+
 TEST_CASE("Clip playback rejects multichannel clips until layout-aware downmix is implemented") {
     using namespace vmsound::audio;
 

@@ -14,8 +14,6 @@ namespace vmsound::audio::detail {
     return start_completed || diagnostic_available || worker_failed;
 }
 
-
- 
 // Record a successful Start() before publishing its result to another thread.
 // If publishing throws, worker cleanup must still know that Stop() is required.
 template <typename Publish>

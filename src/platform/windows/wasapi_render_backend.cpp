@@ -277,34 +277,39 @@ struct WasapiRenderBackend::Impl final {
         return Result<void>::success();
     }
 
+    void request_stop_noexcept() noexcept {
+        // Publish cancellation before taking mutex. If lock acquisition fails,
+        // the worker still observes this atomic state through its timed wait or
+        // the render loop's bounded event wait.
+        stop_requested.store(true, std::memory_order_release);
+        condition.notify_all();
+    }
+
     [[nodiscard]] Result<void> stop_backend() {
+        request_stop_noexcept();
         {
             std::scoped_lock lock(mutex);
-            if (worker.joinable()) {
-                stop_requested.store(true, std::memory_order_release);
-                // The worker clears/closes this handle under this same mutex.
-                // A bounded wait in render_loop() is the fallback if SetEvent fails.
-                if (stop_event != nullptr && !SetEvent(stop_event)) {
-                    const DWORD signal_error = GetLastError();
-                    try {
-                        (void)detail::record_wasapi_failure_once(
-                            runtime_failed.load(std::memory_order_acquire),
-                            [&] {
-                                runtime_error = "SetEvent(WASAPI stop event) failed. Win32 error: " +
-                                    std::to_string(signal_error);
-                                runtime_failure.store(AudioBackendFailureKind::Other, std::memory_order_release);
-                            });
-                    } catch (...) {
-                        auto expected = AudioBackendFailureKind::None;
-                        (void)runtime_failure.compare_exchange_strong(
-                            expected,
-                            AudioBackendFailureKind::Other,
-                            std::memory_order_acq_rel,
-                            std::memory_order_acquire);
-                    }
-                    runtime_failed.store(true, std::memory_order_release);
+            // The worker clears/closes this handle under this same mutex.
+            // A bounded wait in render_loop() is the fallback if SetEvent fails.
+            if (worker.joinable() && stop_event != nullptr && !SetEvent(stop_event)) {
+                const DWORD signal_error = GetLastError();
+                try {
+                    (void)detail::record_wasapi_failure_once(
+                        runtime_failed.load(std::memory_order_acquire),
+                        [&] {
+                            runtime_error = "SetEvent(WASAPI stop event) failed. Win32 error: " +
+                                std::to_string(signal_error);
+                            runtime_failure.store(AudioBackendFailureKind::Other, std::memory_order_release);
+                        });
+                } catch (...) {
+                    auto expected = AudioBackendFailureKind::None;
+                    (void)runtime_failure.compare_exchange_strong(
+                        expected,
+                        AudioBackendFailureKind::Other,
+                        std::memory_order_acq_rel,
+                        std::memory_order_acquire);
                 }
-                condition.notify_all();
+                runtime_failed.store(true, std::memory_order_release);
             }
         }
         if (worker.joinable() && worker.get_id() != std::this_thread::get_id()) worker.join();
@@ -319,7 +324,24 @@ struct WasapiRenderBackend::Impl final {
         return Result<void>::success();
     }
 
-    void shutdown_backend() noexcept { (void)stop_backend(); }
+    void shutdown_backend() noexcept {
+        request_stop_noexcept();
+        try {
+            (void)stop_backend();
+        } catch (...) {
+            // Destruction/shutdown must not allow mutex, result-allocation or
+            // thread-join exceptions to escape this noexcept boundary. The
+            // stop flag is already published, so make a final join attempt.
+            if (worker.joinable() && worker.get_id() != std::this_thread::get_id()) {
+                try {
+                    worker.join();
+                } catch (...) {
+                    // There is no safe detach fallback: the worker uses Impl.
+                    // Keep shutdown noexcept and leave join ownership intact.
+                }
+            }
+        }
+    }
 
     void report_initialization_failure(const std::string& message) {
         {
@@ -893,9 +915,17 @@ struct WasapiRenderBackend::Impl final {
         bool cancelled = false;
         {
             std::unique_lock lock(mutex);
-            condition.wait(lock, [this] {
-                return start_requested || stop_requested.load(std::memory_order_acquire);
-            });
+            detail::wait_for_wasapi_completion(
+                [this] {
+                    return detail::wasapi_start_request_wait_completed(
+                        start_requested,
+                        stop_requested.load(std::memory_order_acquire));
+                },
+                [this, &lock] {
+                    // Stop is published before mutex acquisition so it remains
+                    // observable even if notification races the wait transition.
+                    (void)condition.wait_for(lock, std::chrono::milliseconds(100));
+                });
             cancelled = stop_requested.load(std::memory_order_acquire);
             if (cancelled) {
                 start_completed = true;

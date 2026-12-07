@@ -1370,13 +1370,16 @@ TEST_CASE("WASAPI backend releases its worker after an invalid endpoint") {
     const auto first_attempt = backend.initialize(config, nullptr, nullptr);
     REQUIRE_FALSE(first_attempt);
     REQUIRE(first_attempt.error().code == vmsound::core::ErrorCode::Backend);
+    REQUIRE(backend.runtime_failure_kind() == AudioBackendFailureKind::DeviceUnavailable);
     backend.shutdown();
+    REQUIRE(backend.runtime_failure_kind() == AudioBackendFailureKind::DeviceUnavailable);
 
     // A second attempt must not be rejected as "already initialized": the
     // failed initialization must have joined and released the previous worker.
     const auto second_attempt = backend.initialize(config, nullptr, nullptr);
     REQUIRE_FALSE(second_attempt);
     REQUIRE(second_attempt.error().code == vmsound::core::ErrorCode::Backend);
+    REQUIRE(backend.runtime_failure_kind() == AudioBackendFailureKind::DeviceUnavailable);
     backend.shutdown();
 }
 TEST_CASE("WASAPI wave format decoder validates endpoint descriptors without COM") {

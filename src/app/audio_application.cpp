@@ -98,6 +98,10 @@ audio::AudioBackendFailureKind AudioApplication::audio_failure_kind() const noex
         : audio::AudioBackendFailureKind::None;
 }
 
+bool AudioApplication::audio_device_change_pending() const noexcept {
+    return audio_service_ && audio_service_->device_change_pending();
+}
+
 audio::AudioDeviceConfig AudioApplication::audio_config() const noexcept {
     return audio_service_ ? audio_service_->active_config() : audio::AudioDeviceConfig{};
 }

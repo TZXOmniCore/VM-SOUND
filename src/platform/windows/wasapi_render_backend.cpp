@@ -546,14 +546,17 @@ struct WasapiRenderBackend::Impl final {
                 WAIT_TIMEOUT,
                 WAIT_FAILED);
 
-            if (outcome == detail::WasapiWaitOutcome::StopSignaled) return;
             if (outcome == detail::WasapiWaitOutcome::Failed) {
                 const DWORD wait_error = GetLastError();
                 report_runtime_failure(
                     "WASAPI event wait failed. Win32 error: " + std::to_string(wait_error));
                 return;
             }
-            if (stop_was_requested()) return;
+            if (detail::wasapi_should_stop_render_worker(
+                    outcome == detail::WasapiWaitOutcome::StopSignaled,
+                    stop_was_requested())) {
+                return;
+            }
             if (outcome == detail::WasapiWaitOutcome::Timeout) continue;
             if (outcome == detail::WasapiWaitOutcome::Unexpected) {
                 report_runtime_failure("WASAPI event wait returned an unexpected result.");

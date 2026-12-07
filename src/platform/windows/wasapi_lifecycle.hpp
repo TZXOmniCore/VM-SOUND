@@ -26,4 +26,16 @@ template <typename Publish>
     return start_succeeded;
 }
 
+// Only the first published worker failure may set the diagnostic/category.
+// The failure signal is authoritative even when emergency publication could
+// not preserve a textual diagnostic.
+template <typename Record>
+[[nodiscard]] bool record_wasapi_failure_once(
+    bool failure_already_published,
+    Record&& record) {
+    if (failure_already_published) return false;
+    std::forward<Record>(record)();
+    return true;
+}
+
 } // namespace vmsound::audio::detail

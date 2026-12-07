@@ -286,12 +286,7 @@ struct WasapiRenderBackend::Impl final {
     }
 
     void publish_failure_kind_once(AudioBackendFailureKind kind) noexcept {
-        auto expected = AudioBackendFailureKind::None;
-        (void)runtime_failure.compare_exchange_strong(
-            expected,
-            kind,
-            std::memory_order_acq_rel,
-            std::memory_order_acquire);
+        (void)detail::publish_wasapi_failure_kind_once(runtime_failure, kind);
     }
 
     [[nodiscard]] Result<void> stop_backend() {
@@ -439,7 +434,7 @@ struct WasapiRenderBackend::Impl final {
                     runtime_failed.load(std::memory_order_acquire),
                     [&] {
                         runtime_error = message;
-                        runtime_failure.store(AudioBackendFailureKind::Other, std::memory_order_release);
+                        publish_failure_kind_once(AudioBackendFailureKind::Other);
                     });
                 // Publish the same lock-free health signal used by HRESULT failures.
                 // AudioEngine::state() must expose exceptions from the worker too.

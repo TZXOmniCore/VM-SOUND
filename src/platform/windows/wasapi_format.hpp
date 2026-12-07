@@ -50,8 +50,14 @@ namespace vmsound::audio::detail {
         return false;
     }
 
-    return format->nBlockAlign ==
+    const auto expected_block_align =
         static_cast<std::uint32_t>(format->nChannels) * pcm.bytes_per_sample;
+    if (format->nBlockAlign != expected_block_align) return false;
+
+    const auto expected_average_bytes =
+        static_cast<std::uint64_t>(format->nSamplesPerSec) * expected_block_align;
+    return expected_average_bytes <= UINT32_MAX &&
+        format->nAvgBytesPerSec == static_cast<std::uint32_t>(expected_average_bytes);
 }
 
 } // namespace vmsound::audio::detail

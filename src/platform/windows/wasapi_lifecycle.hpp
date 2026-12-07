@@ -1,0 +1,15 @@
+#pragma once
+
+namespace vmsound::audio::detail {
+
+// The worker can fail before publishing a diagnostic (for example, if
+// allocating the diagnostic itself fails). The control thread must still
+// stop waiting once the lock-free failure signal has been published.
+[[nodiscard]] constexpr bool wasapi_start_wait_completed(
+    bool start_completed,
+    bool diagnostic_available,
+    bool worker_failed) noexcept {
+    return start_completed || diagnostic_available || worker_failed;
+}
+
+} // namespace vmsound::audio::detail

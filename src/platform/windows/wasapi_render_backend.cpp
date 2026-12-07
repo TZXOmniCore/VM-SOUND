@@ -506,6 +506,16 @@ struct WasapiRenderBackend::Impl final {
         condition.notify_all();
     }
 
+    void report_start_rejection(const char* message) {
+        {
+            std::scoped_lock lock(mutex);
+            start_succeeded = false;
+            start_error = message;
+            start_completed = true;
+        }
+        condition.notify_all();
+    }
+
     void report_runtime_failure(
         const std::string& message,
         AudioBackendFailureKind kind = AudioBackendFailureKind::Other) {
@@ -1127,20 +1137,22 @@ struct WasapiRenderBackend::Impl final {
     }
 
     [[nodiscard]] bool start_audio_client(WorkerResources& resources) {
+        if (device_change_pending.load(std::memory_order_acquire)) {
+            report_start_rejection(
+                "The WASAPI endpoint changed before stream startup; initialize the backend again.");
+            return false;
+        }
+
         resources.mmcss_handle = AvSetMmThreadCharacteristicsW(L"Pro Audio", &mmcss_task_index);
         if (resources.mmcss_handle != nullptr) {
             (void)AvSetMmThreadPriority(resources.mmcss_handle, AVRT_PRIORITY_HIGH);
         }
 
         const HRESULT result = resources.audio_client->Start();
-        const bool started = detail::record_wasapi_start_result(
+        return detail::record_wasapi_start_result(
             SUCCEEDED(result),
             resources.client_started,
             [this, result] { report_start_result(result); });
-        // Do not enter the render loop when a device-change notification
-        // arrived while Start() was being issued. Control-thread shutdown will
-        // join this worker and a fresh initialize() resolves the current device.
-        return started && !device_change_pending.load(std::memory_order_acquire);
     }
 
     void cleanup_worker_resources(WorkerResources& resources) noexcept {

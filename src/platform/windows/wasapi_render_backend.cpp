@@ -386,6 +386,9 @@ struct WasapiRenderBackend::Impl final {
             std::scoped_lock lock(mutex);
             start_succeeded = SUCCEEDED(result);
             if (FAILED(result)) {
+                // Preserve the typed endpoint/service failure even though this
+                // is still part of the synchronous start transaction.
+                publish_failure_kind_once(classify_wasapi_failure(result));
                 // Build the diagnostic before publishing completion. If
                 // allocation throws, run_worker()'s exception path can still
                 // publish the fallback failure and wake start_backend().

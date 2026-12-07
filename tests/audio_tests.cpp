@@ -3,6 +3,7 @@
 #include "audio/clip_playback_processor.hpp"
 #include "audio/audio_runtime_service.hpp"
 #include "audio/pcm_conversion.hpp"
+#include "platform/windows/wasapi_buffer_lifecycle.hpp"
 #include "audio/wav_decoder.hpp"
 #include "platform/audio_backend_factory.hpp"
 #ifdef _WIN32
@@ -1588,3 +1589,56 @@ TEST_CASE("Audio engine contains backend exceptions and restores a retryable sta
     REQUIRE(engine.stop());
     REQUIRE(backend.shutdown_count == 4);
 }
+
+TEST_CASE("WASAPI render buffer release policy handles every acquisition outcome") {
+    using vmsound::audio::detail::WasapiBufferReleaseMode;
+    using vmsound::audio::detail::release_wasapi_buffer;
+
+    int release_calls = 0;
+    WasapiBufferReleaseMode observed_mode = WasapiBufferReleaseMode::RenderedData;
+    const auto release = [&](WasapiBufferReleaseMode mode) {
+        ++release_calls;
+        observed_mode = mode;
+        return true;
+    };
+
+    SECTION("failed GetBuffer acquisition never calls ReleaseBuffer") {
+        REQUIRE_FALSE(release_wasapi_buffer(false, false, release));
+        REQUIRE(release_calls == 0);
+    }
+
+    SECTION("successfully rendered data is released without the silent flag") {
+        REQUIRE(release_wasapi_buffer(true, true, release));
+        REQUIRE(release_calls == 1);
+        REQUIRE(observed_mode == WasapiBufferReleaseMode::RenderedData);
+    }
+
+    SECTION("a null data pointer after successful acquisition is released silently") {
+        // The caller passes acquired=true because GetBuffer succeeded, even
+        // though it returned an invalid data pointer.
+        REQUIRE(release_wasapi_buffer(true, false, release));
+        REQUIRE(release_calls == 1);
+        REQUIRE(observed_mode == WasapiBufferReleaseMode::Silent);
+    }
+
+    SECTION("conversion failure releases the acquired buffer silently") {
+        REQUIRE(release_wasapi_buffer(true, false, release));
+        REQUIRE(release_calls == 1);
+        REQUIRE(observed_mode == WasapiBufferReleaseMode::Silent);
+    }
+
+    SECTION("a ReleaseBuffer failure is propagated to the caller") {
+        int failed_release_calls = 0;
+        const bool released = release_wasapi_buffer(
+            true,
+            true,
+            [&](WasapiBufferReleaseMode mode) {
+                ++failed_release_calls;
+                REQUIRE(mode == WasapiBufferReleaseMode::RenderedData);
+                return false;
+            });
+        REQUIRE_FALSE(released);
+        REQUIRE(failed_release_calls == 1);
+    }
+}
+

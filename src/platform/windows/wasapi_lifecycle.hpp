@@ -32,6 +32,14 @@ void wait_for_wasapi_completion(Predicate&& predicate, Wait&& wait) {
     return start_completed || diagnostic_available || worker_failed;
 }
 
+// The worker waiting for start must also observe a stop request that was
+// published atomically. Its timed wait closes the notification-to-sleep race.
+[[nodiscard]] constexpr bool wasapi_start_request_wait_completed(
+    bool start_requested,
+    bool stop_requested) noexcept {
+    return start_requested || stop_requested;
+}
+
 // Record a successful Start() before publishing its result to another thread.
 // If publishing throws, worker cleanup must still know that Stop() is required.
 template <typename Publish>

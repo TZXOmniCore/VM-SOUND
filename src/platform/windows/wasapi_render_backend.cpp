@@ -339,6 +339,11 @@ struct WasapiRenderBackend::Impl final {
         if (start_requested || start_completed) {
             return Result<void>::failure(ErrorCode::InvalidState, "WASAPI backend has already been started.");
         }
+        if (device_change_pending.load(std::memory_order_acquire)) {
+            return Result<void>::failure(
+                ErrorCode::Backend,
+                "The WASAPI endpoint changed during initialization; initialize the backend again before starting.");
+        }
         start_requested = true;
         condition.notify_all();
         // The lock-free emergency failure publisher can notify without
@@ -370,6 +375,11 @@ struct WasapiRenderBackend::Impl final {
                 ? "WASAPI worker did not complete stream startup."
                 : start_error;
             return Result<void>::failure(ErrorCode::Backend, message);
+        }
+        if (device_change_pending.load(std::memory_order_acquire)) {
+            return Result<void>::failure(
+                ErrorCode::Backend,
+                "The WASAPI endpoint changed during stream startup; initialize the backend again.");
         }
         return Result<void>::success();
     }
@@ -1123,10 +1133,14 @@ struct WasapiRenderBackend::Impl final {
         }
 
         const HRESULT result = resources.audio_client->Start();
-        return detail::record_wasapi_start_result(
+        const bool started = detail::record_wasapi_start_result(
             SUCCEEDED(result),
             resources.client_started,
             [this, result] { report_start_result(result); });
+        // Do not enter the render loop when a device-change notification
+        // arrived while Start() was being issued. Control-thread shutdown will
+        // join this worker and a fresh initialize() resolves the current device.
+        return started && !device_change_pending.load(std::memory_order_acquire);
     }
 
     void cleanup_worker_resources(WorkerResources& resources) noexcept {

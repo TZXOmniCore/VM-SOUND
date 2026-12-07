@@ -353,6 +353,20 @@ struct WasapiRenderBackend::Impl final {
         condition.notify_all();
     }
 
+    void report_initialization_failure(const std::string& message, HRESULT result) {
+        {
+            std::scoped_lock lock(mutex);
+            initialization_completed = true;
+            initialization_succeeded = false;
+            initialization_error = message;
+            // Preserve endpoint/service invalidation even when it occurs before
+            // the render worker reaches its asynchronous running state. This
+            // diagnostic is queried on the control thread after start() fails.
+            runtime_failure.store(classify_wasapi_failure(result), std::memory_order_release);
+        }
+        condition.notify_all();
+    }
+
     void report_initialization_success(const AudioDeviceConfig& config) {
         {
             std::scoped_lock lock(mutex);
@@ -655,7 +669,7 @@ struct WasapiRenderBackend::Impl final {
         HRESULT result = CoCreateInstance(
             __uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&resources.enumerator));
         if (FAILED(result)) {
-            report_initialization_failure(describe_hresult("CoCreateInstance(MMDeviceEnumerator)", result));
+            report_initialization_failure(describe_hresult("CoCreateInstance(MMDeviceEnumerator)", result), result);
             return false;
         }
         if (!resources.enumerator) {
@@ -668,7 +682,7 @@ struct WasapiRenderBackend::Impl final {
             ? resources.enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &resources.device)
             : resources.enumerator->GetDevice(endpoint_id.c_str(), &resources.device);
         if (FAILED(result)) {
-            report_initialization_failure(describe_hresult("Resolve WASAPI render endpoint", result));
+            report_initialization_failure(describe_hresult("Resolve WASAPI render endpoint", result), result);
             return false;
         }
         if (!resources.device) {
@@ -680,7 +694,7 @@ struct WasapiRenderBackend::Impl final {
         result = resources.device->Activate(
             __uuidof(IAudioClient), CLSCTX_ALL, nullptr, &resources.audio_client);
         if (FAILED(result)) {
-            report_initialization_failure(describe_hresult("IMMDevice::Activate(IAudioClient)", result));
+            report_initialization_failure(describe_hresult("IMMDevice::Activate(IAudioClient)", result), result);
             return false;
         }
         if (!resources.audio_client) {
@@ -696,7 +710,7 @@ struct WasapiRenderBackend::Impl final {
         HRESULT result = resources.audio_client->GetMixFormat(&raw_mix_format);
         std::unique_ptr<WAVEFORMATEX, TaskMemDeleter> mix_format(raw_mix_format);
         if (FAILED(result)) {
-            report_initialization_failure(describe_hresult("IAudioClient::GetMixFormat", result));
+            report_initialization_failure(describe_hresult("IAudioClient::GetMixFormat", result), result);
             return false;
         }
         if (mix_format == nullptr) {
@@ -736,7 +750,7 @@ struct WasapiRenderBackend::Impl final {
         if (FAILED(support_result) &&
             support_result != AUDCLNT_E_UNSUPPORTED_FORMAT) {
             report_initialization_failure(
-                describe_hresult("IAudioClient::IsFormatSupported", support_result));
+                describe_hresult("IAudioClient::IsFormatSupported", support_result), support_result);
             return false;
         }
         if (support_result == S_FALSE && !closest_match) {
@@ -801,19 +815,19 @@ struct WasapiRenderBackend::Impl final {
             resources.active_format(),
             nullptr);
         if (FAILED(result)) {
-            report_initialization_failure(describe_hresult("IAudioClient::Initialize(shared/event)", result));
+            report_initialization_failure(describe_hresult("IAudioClient::Initialize(shared/event)", result), result);
             return false;
         }
 
         result = resources.audio_client->SetEventHandle(resources.local_render_event);
         if (FAILED(result)) {
-            report_initialization_failure(describe_hresult("IAudioClient::SetEventHandle", result));
+            report_initialization_failure(describe_hresult("IAudioClient::SetEventHandle", result), result);
             return false;
         }
 
         result = resources.audio_client->GetBufferSize(&resources.buffer_frames);
         if (FAILED(result)) {
-            report_initialization_failure(describe_hresult("IAudioClient::GetBufferSize", result));
+            report_initialization_failure(describe_hresult("IAudioClient::GetBufferSize", result), result);
             return false;
         }
         if (resources.buffer_frames == 0U) {
@@ -825,7 +839,7 @@ struct WasapiRenderBackend::Impl final {
         result = resources.audio_client->GetService(IID_PPV_ARGS(&resources.render_client));
         if (FAILED(result)) {
             report_initialization_failure(
-                describe_hresult("IAudioClient::GetService(IAudioRenderClient)", result));
+                describe_hresult("IAudioClient::GetService(IAudioRenderClient)", result), result);
             return false;
         }
         if (!resources.render_client) {
@@ -838,7 +852,7 @@ struct WasapiRenderBackend::Impl final {
         result = resources.render_client->GetBuffer(resources.buffer_frames, &initial_render_data);
         if (FAILED(result)) {
             report_initialization_failure(
-                describe_hresult("IAudioRenderClient::GetBuffer(initial silence)", result));
+                describe_hresult("IAudioRenderClient::GetBuffer(initial silence)", result), result);
             return false;
         }
         // The priming buffer is always intentionally silent. Once GetBuffer
@@ -866,7 +880,7 @@ struct WasapiRenderBackend::Impl final {
         }
         if (!initial_release_succeeded) {
             report_initialization_failure(
-                describe_hresult("IAudioRenderClient::ReleaseBuffer(initial silence)", initial_release_result));
+                describe_hresult("IAudioRenderClient::ReleaseBuffer(initial silence)", initial_release_result), initial_release_result);
             return false;
         }
         return true;
@@ -991,7 +1005,7 @@ struct WasapiRenderBackend::Impl final {
         WorkerResources resources;
         try {
             if (!apartment.usable()) {
-                report_initialization_failure(describe_hresult("CoInitializeEx", apartment.result));
+                report_initialization_failure(describe_hresult("CoInitializeEx", apartment.result), apartment.result);
                 return;
             }
 

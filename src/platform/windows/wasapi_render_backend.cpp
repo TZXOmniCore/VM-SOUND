@@ -285,6 +285,15 @@ struct WasapiRenderBackend::Impl final {
         condition.notify_all();
     }
 
+    void publish_failure_kind_once(AudioBackendFailureKind kind) noexcept {
+        auto expected = AudioBackendFailureKind::None;
+        (void)runtime_failure.compare_exchange_strong(
+            expected,
+            kind,
+            std::memory_order_acq_rel,
+            std::memory_order_acquire);
+    }
+
     [[nodiscard]] Result<void> stop_backend() {
         request_stop_noexcept();
         {
@@ -299,7 +308,7 @@ struct WasapiRenderBackend::Impl final {
                         [&] {
                             runtime_error = "SetEvent(WASAPI stop event) failed. Win32 error: " +
                                 std::to_string(signal_error);
-                            runtime_failure.store(AudioBackendFailureKind::Other, std::memory_order_release);
+                            publish_failure_kind_once(AudioBackendFailureKind::Other);
                         });
                 } catch (...) {
                     auto expected = AudioBackendFailureKind::None;
@@ -362,7 +371,7 @@ struct WasapiRenderBackend::Impl final {
             // Preserve endpoint/service invalidation even when it occurs before
             // the render worker reaches its asynchronous running state. This
             // diagnostic is queried on the control thread after start() fails.
-            runtime_failure.store(classify_wasapi_failure(result), std::memory_order_release);
+            publish_failure_kind_once(classify_wasapi_failure(result));
         }
         condition.notify_all();
     }
@@ -404,7 +413,7 @@ struct WasapiRenderBackend::Impl final {
                 runtime_failed.load(std::memory_order_acquire),
                 [&] {
                     runtime_error = message;
-                    runtime_failure.store(kind, std::memory_order_release);
+                    publish_failure_kind_once(kind);
                 });
             runtime_failed.store(true, std::memory_order_release);
         }

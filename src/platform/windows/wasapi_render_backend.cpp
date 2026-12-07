@@ -2,6 +2,7 @@
 
 #include "platform/windows/wasapi_render_backend.hpp"
 #include "platform/windows/wasapi_failure_classification.hpp"
+#include "platform/windows/wasapi_lifecycle.hpp"
 #include "platform/windows/wasapi_format.hpp"
 #include "audio/pcm_conversion.hpp"
 
@@ -223,7 +224,12 @@ struct WasapiRenderBackend::Impl final {
         }
         start_requested = true;
         condition.notify_all();
-        condition.wait(lock, [this] { return start_completed || !runtime_error.empty(); });
+        condition.wait(lock, [this] {
+            return detail::wasapi_start_wait_completed(
+                start_completed,
+                !runtime_error.empty(),
+                runtime_failed.load(std::memory_order_acquire));
+        });
         // A render failure can race with the wake-up after IAudioClient::Start
         // succeeds. If it is already recorded when this control thread resumes,
         // do not report a successful start for a worker that has already exited.

@@ -1435,6 +1435,18 @@ TEST_CASE("WASAPI wave format decoder validates endpoint descriptors without COM
     }
 }
 
+TEST_CASE("WASAPI initialization wait observes emergency worker failure without a diagnostic") {
+    using vmsound::audio::detail::wasapi_initialization_wait_completed;
+
+    REQUIRE_FALSE(wasapi_initialization_wait_completed(false, false));
+    REQUIRE(wasapi_initialization_wait_completed(true, false));
+
+    // The worker's emergency publisher may fail to acquire the mutex that
+    // protects initialization_completed. Its atomic runtime_failed signal
+    // must still release initialize_backend() rather than hanging forever.
+    REQUIRE(wasapi_initialization_wait_completed(false, true));
+}
+
 TEST_CASE("WASAPI startup wait observes worker failure even without a diagnostic") {
     using vmsound::audio::detail::wasapi_start_wait_completed;
 

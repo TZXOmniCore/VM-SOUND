@@ -257,7 +257,27 @@ struct WasapiRenderBackend::Impl final {
             if (worker.joinable()) {
                 stop_requested = true;
                 // The worker clears/closes this handle under this same mutex.
-                if (stop_event != nullptr) SetEvent(stop_event);
+                // A bounded wait in render_loop() is the fallback if SetEvent fails.
+                if (stop_event != nullptr && !SetEvent(stop_event)) {
+                    const DWORD signal_error = GetLastError();
+                    try {
+                        (void)detail::record_wasapi_failure_once(
+                            runtime_failed.load(std::memory_order_acquire),
+                            [&] {
+                                runtime_error = "SetEvent(WASAPI stop event) failed. Win32 error: " +
+                                    std::to_string(signal_error);
+                                runtime_failure.store(AudioBackendFailureKind::Other, std::memory_order_release);
+                            });
+                    } catch (...) {
+                        auto expected = AudioBackendFailureKind::None;
+                        (void)runtime_failure.compare_exchange_strong(
+                            expected,
+                            AudioBackendFailureKind::Other,
+                            std::memory_order_acq_rel,
+                            std::memory_order_acquire);
+                    }
+                    runtime_failed.store(true, std::memory_order_release);
+                }
                 condition.notify_all();
             }
         }
@@ -509,16 +529,30 @@ struct WasapiRenderBackend::Impl final {
         return true;
     }
 
+    [[nodiscard]] bool stop_was_requested() {
+        std::scoped_lock lock(mutex);
+        return stop_requested;
+    }
+
     void render_loop(const WorkerResources& resources) {
         HANDLE wait_handles[2] = {resources.local_stop_event, resources.local_render_event};
+        constexpr DWORD stop_poll_interval_ms = 250U;
         for (;;) {
-            const DWORD wait_result = WaitForMultipleObjects(2U, wait_handles, FALSE, INFINITE);
-            if (wait_result == WAIT_OBJECT_0) return;
+            const DWORD wait_result = WaitForMultipleObjects(
+                2U, wait_handles, FALSE, stop_poll_interval_ms);
             if (wait_result == WAIT_FAILED) {
+                const DWORD wait_error = GetLastError();
                 report_runtime_failure(
-                    "WASAPI event wait failed. Win32 error: " + std::to_string(GetLastError()));
+                    "WASAPI event wait failed. Win32 error: " + std::to_string(wait_error));
                 return;
             }
+
+            const bool stop_event_signaled = wait_result == WAIT_OBJECT_0;
+            if (detail::wasapi_should_stop_render_worker(
+                    stop_event_signaled, stop_was_requested())) {
+                return;
+            }
+            if (wait_result == WAIT_TIMEOUT) continue;
             if (wait_result != WAIT_OBJECT_0 + 1U) {
                 report_runtime_failure("WASAPI event wait returned an unexpected result.");
                 return;

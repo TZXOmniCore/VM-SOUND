@@ -1644,3 +1644,50 @@ TEST_CASE("WASAPI render buffer release policy handles every acquisition outcome
     }
 }
 
+
+TEST_CASE("WASAPI startup records the running client before publishing the result") {
+    using vmsound::audio::detail::record_wasapi_start_result;
+
+    SECTION("successful Start marks the client before notifying the control thread") {
+        bool client_started = false;
+        bool publication_observed_started = false;
+        const bool started = record_wasapi_start_result(
+            true,
+            client_started,
+            [&] { publication_observed_started = client_started; });
+
+        REQUIRE(started);
+        REQUIRE(client_started);
+        REQUIRE(publication_observed_started);
+    }
+
+    SECTION("a publication exception does not erase the obligation to Stop the client") {
+        bool client_started = false;
+        bool publication_threw = false;
+        try {
+            (void)record_wasapi_start_result(
+                true,
+                client_started,
+                [] { throw std::runtime_error("simulated publication failure"); });
+        } catch (const std::runtime_error&) {
+            publication_threw = true;
+        }
+
+        REQUIRE(publication_threw);
+        REQUIRE(client_started);
+    }
+
+    SECTION("failed Start leaves the client unstarted but still publishes the result") {
+        bool client_started = false;
+        bool publication_called = false;
+        const bool started = record_wasapi_start_result(
+            false,
+            client_started,
+            [&] { publication_called = true; });
+
+        REQUIRE_FALSE(started);
+        REQUIRE_FALSE(client_started);
+        REQUIRE(publication_called);
+    }
+}
+

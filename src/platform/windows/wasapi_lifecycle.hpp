@@ -39,6 +39,28 @@ template <typename Record>
     return true;
 }
 
+// Run a cleanup operation and contain exceptions from both the operation
+// and its diagnostic callback. Cleanup code is used from noexcept worker exits.
+template <typename Cleanup, typename OnFailure>
+[[nodiscard]] bool run_wasapi_cleanup_noexcept(
+    Cleanup&& cleanup,
+    OnFailure&& on_failure) noexcept {
+    bool succeeded = false;
+    try {
+        succeeded = std::forward<Cleanup>(cleanup)();
+    } catch (...) {
+        succeeded = false;
+    }
+    if (succeeded) return true;
+
+    try {
+        std::forward<OnFailure>(on_failure)();
+    } catch (...) {
+        // Failure reporting must never terminate worker cleanup.
+    }
+    return false;
+}
+
 enum class WasapiWaitOutcome {
     StopSignaled,
     RenderSignaled,

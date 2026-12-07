@@ -1186,6 +1186,7 @@ TEST_CASE("WASAPI wave format decoder validates endpoint descriptors without COM
         pcm16.nSamplesPerSec = 48000U;
         pcm16.wBitsPerSample = 16U;
         pcm16.nBlockAlign = 4U;
+        pcm16.nAvgBytesPerSec = 192000U;
 
         PcmSampleFormat decoded{};
         std::uint32_t channels = 0U;
@@ -1201,6 +1202,7 @@ TEST_CASE("WASAPI wave format decoder validates endpoint descriptors without COM
         float32.Format.nSamplesPerSec = 48000U;
         float32.Format.wBitsPerSample = 32U;
         float32.Format.nBlockAlign = 8U;
+        float32.Format.nAvgBytesPerSec = 384000U;
         float32.Format.cbSize = static_cast<WORD>(
             sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX));
         float32.Samples.wValidBitsPerSample = 32U;
@@ -1219,6 +1221,7 @@ TEST_CASE("WASAPI wave format decoder validates endpoint descriptors without COM
         pcm.Format.nSamplesPerSec = 48000U;
         pcm.Format.wBitsPerSample = 32U;
         pcm.Format.nBlockAlign = 8U;
+        pcm.Format.nAvgBytesPerSec = 384000U;
         pcm.Format.cbSize = static_cast<WORD>(
             sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX));
         pcm.Samples.wValidBitsPerSample = 24U;
@@ -1233,6 +1236,7 @@ TEST_CASE("WASAPI wave format decoder validates endpoint descriptors without COM
 
         pcm.Format.wBitsPerSample = 24U;
         pcm.Format.nBlockAlign = 6U;
+        pcm.Format.nAvgBytesPerSec = 288000U;
         pcm.Samples.wValidBitsPerSample = 20U;
         REQUIRE(decode_wasapi_wave_format(&pcm.Format, decoded, channels));
         REQUIRE(decoded.encoding == PcmEncoding::Signed24);
@@ -1251,9 +1255,11 @@ TEST_CASE("WASAPI wave format decoder validates endpoint descriptors without COM
         invalid.nSamplesPerSec = 48000U;
         invalid.wBitsPerSample = 16U;
         invalid.nBlockAlign = 3U;
+        invalid.nAvgBytesPerSec = 144000U;
         REQUIRE_FALSE(decode_wasapi_wave_format(&invalid, decoded, channels));
 
         invalid.nBlockAlign = 4U;
+        invalid.nAvgBytesPerSec = 192000U;
         invalid.nChannels = 0U;
         REQUIRE_FALSE(decode_wasapi_wave_format(&invalid, decoded, channels));
         invalid.nChannels = 2U;
@@ -1266,6 +1272,7 @@ TEST_CASE("WASAPI wave format decoder validates endpoint descriptors without COM
         malformed.Format.nSamplesPerSec = 48000U;
         malformed.Format.wBitsPerSample = 24U;
         malformed.Format.nBlockAlign = 6U;
+        malformed.Format.nAvgBytesPerSec = 288000U;
         malformed.Format.cbSize = 0U;
         malformed.Samples.wValidBitsPerSample = 20U;
         malformed.SubFormat = KSDATAFORMAT_SUBTYPE_PCM;
@@ -1278,6 +1285,10 @@ TEST_CASE("WASAPI wave format decoder validates endpoint descriptors without COM
         malformed.Samples.wValidBitsPerSample = 25U;
         REQUIRE_FALSE(decode_wasapi_wave_format(&malformed.Format, decoded, channels));
         malformed.Samples.wValidBitsPerSample = 20U;
+        malformed.Format.nBlockAlign = 6U;
+        malformed.Format.nAvgBytesPerSec = 287999U;
+        REQUIRE_FALSE(decode_wasapi_wave_format(&malformed.Format, decoded, channels));
+        malformed.Format.nAvgBytesPerSec = 288000U;
         malformed.Format.nBlockAlign = 5U;
         REQUIRE_FALSE(decode_wasapi_wave_format(&malformed.Format, decoded, channels));
     }

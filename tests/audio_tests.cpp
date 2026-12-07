@@ -1212,6 +1212,30 @@ TEST_CASE("WASAPI wave format decoder validates endpoint descriptors without COM
         REQUIRE(decoded.encoding == PcmEncoding::Float32);
         REQUIRE(decoded.bytes_per_sample == 4U);
         REQUIRE(decoded.valid_bits == 32U);
+
+        WAVEFORMATEX pcm24{};
+        pcm24.wFormatTag = WAVE_FORMAT_PCM;
+        pcm24.nChannels = 2U;
+        pcm24.nSamplesPerSec = 48000U;
+        pcm24.wBitsPerSample = 24U;
+        pcm24.nBlockAlign = 6U;
+        pcm24.nAvgBytesPerSec = 288000U;
+        REQUIRE(decode_wasapi_wave_format(&pcm24, decoded, channels));
+        REQUIRE(decoded.encoding == PcmEncoding::Signed24);
+        REQUIRE(decoded.bytes_per_sample == 3U);
+        REQUIRE(decoded.valid_bits == 24U);
+
+        WAVEFORMATEX pcm32{};
+        pcm32.wFormatTag = WAVE_FORMAT_PCM;
+        pcm32.nChannels = 2U;
+        pcm32.nSamplesPerSec = 48000U;
+        pcm32.wBitsPerSample = 32U;
+        pcm32.nBlockAlign = 8U;
+        pcm32.nAvgBytesPerSec = 384000U;
+        REQUIRE(decode_wasapi_wave_format(&pcm32, decoded, channels));
+        REQUIRE(decoded.encoding == PcmEncoding::Signed32);
+        REQUIRE(decoded.bytes_per_sample == 4U);
+        REQUIRE(decoded.valid_bits == 32U);
     }
 
     SECTION("preserves valid precision in extensible PCM containers") {

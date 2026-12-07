@@ -64,6 +64,21 @@ template <typename Record>
     return true;
 }
 
+// Keep the first typed failure category even when later cleanup operations
+// fail. This is separate from the worker-health flag because initialization
+// failures are diagnosed before asynchronous rendering begins.
+template <typename AtomicFailureKind, typename FailureKind>
+[[nodiscard]] bool publish_wasapi_failure_kind_once(
+    AtomicFailureKind& published,
+    FailureKind kind) noexcept {
+    auto expected = FailureKind::None;
+    return published.compare_exchange_strong(
+        expected,
+        kind,
+        std::memory_order_acq_rel,
+        std::memory_order_acquire);
+}
+
 // Run a cleanup operation and contain exceptions from both the operation
 // and its diagnostic callback. Cleanup code is used from noexcept worker exits.
 template <typename Cleanup, typename OnFailure>

@@ -1108,6 +1108,25 @@ TEST_CASE("WAV file loader reads a file outside the audio callback path") {
     REQUIRE(oversized_file.error().code == vmsound::core::ErrorCode::Validation);
 }
 
+TEST_CASE("WAV file loader rejects paths containing embedded NUL characters") {
+    using namespace vmsound::audio;
+
+    std::filesystem::path::string_type native_path;
+    native_path.push_back(static_cast<std::filesystem::path::value_type>('v'));
+    native_path.push_back(static_cast<std::filesystem::path::value_type>('m'));
+    native_path.push_back(static_cast<std::filesystem::path::value_type>('s'));
+    native_path.push_back(std::filesystem::path::value_type{});
+    native_path.push_back(static_cast<std::filesystem::path::value_type>('x'));
+
+    const std::filesystem::path embedded_nul_path(native_path);
+    const auto decoded = decode_wav_file(embedded_nul_path);
+
+    REQUIRE_FALSE(decoded);
+    REQUIRE(decoded.error().code == vmsound::core::ErrorCode::Validation);
+    REQUIRE(decoded.error().message ==
+        "WAV path must not contain embedded NUL characters.");
+}
+
 TEST_CASE("AudioApplication composes the audio runtime and supports lifecycle restart") {
     using vmsound::app::AudioApplication;
     using namespace vmsound::audio;

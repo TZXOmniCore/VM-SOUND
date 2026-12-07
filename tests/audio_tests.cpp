@@ -8,6 +8,7 @@
 #ifdef _WIN32
 #include "platform/windows/wasapi_render_backend.hpp"
 #include "platform/windows/wasapi_failure_classification.hpp"
+#include "platform/windows/wasapi_lifecycle.hpp"
 #include "platform/windows/wasapi_format.hpp"
 #endif
 
@@ -1412,6 +1413,20 @@ TEST_CASE("WASAPI wave format decoder validates endpoint descriptors without COM
         malformed.Format.nBlockAlign = 5U;
         REQUIRE_FALSE(decode_wasapi_wave_format(&malformed.Format, decoded, channels));
     }
+}
+
+TEST_CASE("WASAPI startup wait observes worker failure even without a diagnostic") {
+    using vmsound::audio::detail::wasapi_start_wait_completed;
+
+    REQUIRE_FALSE(wasapi_start_wait_completed(false, false, false));
+
+    // Emergency publication intentionally avoids allocating a diagnostic.
+    // Its atomic runtime_failed signal must still release start_backend().
+    REQUIRE(wasapi_start_wait_completed(false, false, true));
+
+    // The ordinary completion and diagnostic paths remain valid as well.
+    REQUIRE(wasapi_start_wait_completed(true, false, false));
+    REQUIRE(wasapi_start_wait_completed(false, true, false));
 }
 
 TEST_CASE("WASAPI HRESULT failure classification preserves distinct failure categories") {

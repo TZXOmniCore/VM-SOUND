@@ -361,10 +361,15 @@ struct WasapiRenderBackend::Impl final {
                 initialization_succeeded = false;
                 initialization_error = message;
             } else {
-                if (runtime_error.empty()) {
-                    runtime_error = message;
-                    runtime_failure.store(AudioBackendFailureKind::Other, std::memory_order_release);
-                }
+                // Keep the same first-failure rule as HRESULT cleanup paths.
+                // An emergency publisher may have preserved a typed category
+                // without a message; a later worker exception must not replace it.
+                (void)detail::record_wasapi_failure_once(
+                    runtime_failed.load(std::memory_order_acquire),
+                    [&] {
+                        runtime_error = message;
+                        runtime_failure.store(AudioBackendFailureKind::Other, std::memory_order_release);
+                    });
                 // Publish the same lock-free health signal used by HRESULT failures.
                 // AudioEngine::state() must expose exceptions from the worker too.
                 runtime_failed.store(true, std::memory_order_release);

@@ -4,6 +4,7 @@
 #include "platform/windows/wasapi_failure_classification.hpp"
 #include "platform/windows/wasapi_lifecycle.hpp"
 #include "platform/windows/wasapi_format.hpp"
+#include "platform/windows/wasapi_buffer_lifecycle.hpp"
 #include "audio/pcm_conversion.hpp"
 
 #include <Windows.h>
@@ -434,15 +435,24 @@ struct WasapiRenderBackend::Impl final {
         if (render_data == nullptr) {
             // A successful GetBuffer still acquires the endpoint buffer. Even
             // when a broken driver returns a null data pointer, release that
-            // acquisition as silent before leaving the render loop.
-            const HRESULT release_result = resources.render_client->ReleaseBuffer(
-                frames_available, AUDCLNT_BUFFERFLAGS_SILENT);
-            const std::string message = FAILED(release_result)
+            // acquisition exactly once as silent before leaving the render loop.
+            HRESULT release_result = S_OK;
+            const bool release_succeeded = detail::release_wasapi_buffer(
+                true,
+                false,
+                [&](detail::WasapiBufferReleaseMode mode) {
+                    const DWORD flags = mode == detail::WasapiBufferReleaseMode::Silent
+                        ? AUDCLNT_BUFFERFLAGS_SILENT
+                        : 0U;
+                    release_result = resources.render_client->ReleaseBuffer(frames_available, flags);
+                    return SUCCEEDED(release_result);
+                });
+            const std::string message = !release_succeeded
                 ? describe_hresult("IAudioRenderClient::ReleaseBuffer(null buffer)", release_result)
                 : "IAudioRenderClient::GetBuffer returned a null buffer; the acquired buffer was released silently.";
             report_runtime_failure(
                 message,
-                FAILED(release_result) ? release_result : E_POINTER);
+                !release_succeeded ? release_result : E_POINTER);
             return false;
         }
 
@@ -470,10 +480,18 @@ struct WasapiRenderBackend::Impl final {
             reinterpret_cast<std::byte*>(render_data),
             render_capacity);
 
-        const DWORD release_flags = converted ? 0U : AUDCLNT_BUFFERFLAGS_SILENT;
-        const HRESULT release_result =
-            resources.render_client->ReleaseBuffer(frames_available, release_flags);
-        if (FAILED(release_result)) {
+        HRESULT release_result = S_OK;
+        const bool release_succeeded = detail::release_wasapi_buffer(
+            true,
+            converted,
+            [&](detail::WasapiBufferReleaseMode mode) {
+                const DWORD flags = mode == detail::WasapiBufferReleaseMode::Silent
+                    ? AUDCLNT_BUFFERFLAGS_SILENT
+                    : 0U;
+                release_result = resources.render_client->ReleaseBuffer(frames_available, flags);
+                return SUCCEEDED(release_result);
+            });
+        if (!release_succeeded) {
             report_runtime_failure(
                 describe_hresult("IAudioRenderClient::ReleaseBuffer", release_result),
                 release_result);
@@ -687,22 +705,32 @@ struct WasapiRenderBackend::Impl final {
                 describe_hresult("IAudioRenderClient::GetBuffer(initial silence)", result));
             return false;
         }
+        // The priming buffer is always intentionally silent. Once GetBuffer
+        // succeeds, every path must release the acquisition exactly once.
+        HRESULT initial_release_result = S_OK;
+        const bool initial_release_succeeded = detail::release_wasapi_buffer(
+            true,
+            false,
+            [&](detail::WasapiBufferReleaseMode mode) {
+                const DWORD flags = mode == detail::WasapiBufferReleaseMode::Silent
+                    ? AUDCLNT_BUFFERFLAGS_SILENT
+                    : 0U;
+                initial_release_result = resources.render_client->ReleaseBuffer(
+                    resources.buffer_frames, flags);
+                return SUCCEEDED(initial_release_result);
+            });
         if (initial_render_data == nullptr) {
-            const HRESULT release_result = resources.render_client->ReleaseBuffer(
-                resources.buffer_frames, AUDCLNT_BUFFERFLAGS_SILENT);
-            const std::string message = FAILED(release_result)
+            const std::string message = !initial_release_succeeded
                 ? describe_hresult(
-                    "IAudioRenderClient::ReleaseBuffer(initial null buffer)", release_result)
+                    "IAudioRenderClient::ReleaseBuffer(initial null buffer)", initial_release_result)
                 : "IAudioRenderClient::GetBuffer(initial silence) returned a null buffer; "
                   "the acquired buffer was released silently.";
             report_initialization_failure(message);
             return false;
         }
-        result = resources.render_client->ReleaseBuffer(
-            resources.buffer_frames, AUDCLNT_BUFFERFLAGS_SILENT);
-        if (FAILED(result)) {
+        if (!initial_release_succeeded) {
             report_initialization_failure(
-                describe_hresult("IAudioRenderClient::ReleaseBuffer(initial silence)", result));
+                describe_hresult("IAudioRenderClient::ReleaseBuffer(initial silence)", initial_release_result));
             return false;
         }
         return true;

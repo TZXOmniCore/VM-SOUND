@@ -1270,6 +1270,18 @@ TEST_CASE("Default platform audio backend factory constructs without opening a d
 #endif
 }
 
+TEST_CASE("WASAPI initialization wait observes emergency worker failure without a diagnostic") {
+    using vmsound::audio::detail::wasapi_initialization_wait_completed;
+
+    REQUIRE_FALSE(wasapi_initialization_wait_completed(false, false));
+    REQUIRE(wasapi_initialization_wait_completed(true, false));
+
+    // The worker's emergency publisher may fail to acquire the mutex that
+    // protects initialization_completed. Its atomic runtime_failed signal
+    // must still release initialize_backend() rather than hanging forever.
+    REQUIRE(wasapi_initialization_wait_completed(false, true));
+}
+
 #ifdef _WIN32
 TEST_CASE("WASAPI backend releases its worker after an invalid endpoint") {
     using namespace vmsound::audio;
@@ -1433,18 +1445,6 @@ TEST_CASE("WASAPI wave format decoder validates endpoint descriptors without COM
         malformed.Format.nBlockAlign = 5U;
         REQUIRE_FALSE(decode_wasapi_wave_format(&malformed.Format, decoded, channels));
     }
-}
-
-TEST_CASE("WASAPI initialization wait observes emergency worker failure without a diagnostic") {
-    using vmsound::audio::detail::wasapi_initialization_wait_completed;
-
-    REQUIRE_FALSE(wasapi_initialization_wait_completed(false, false));
-    REQUIRE(wasapi_initialization_wait_completed(true, false));
-
-    // The worker's emergency publisher may fail to acquire the mutex that
-    // protects initialization_completed. Its atomic runtime_failed signal
-    // must still release initialize_backend() rather than hanging forever.
-    REQUIRE(wasapi_initialization_wait_completed(false, true));
 }
 
 TEST_CASE("WASAPI startup wait observes worker failure even without a diagnostic") {

@@ -443,7 +443,7 @@ struct WasapiRenderBackend::Impl final {
         }
 
         if (local_render_event != nullptr) {
-            DWORD close_error = ERROR_SUCCESS;
+            DWORD close_error = ERROR_GEN_FAILURE;
             (void)detail::run_wasapi_cleanup_noexcept(
                 [&]() noexcept {
                     if (CloseHandle(local_render_event)) return true;
@@ -455,7 +455,7 @@ struct WasapiRenderBackend::Impl final {
                 });
         }
         if (local_stop_event != nullptr) {
-            DWORD close_error = ERROR_SUCCESS;
+            DWORD close_error = ERROR_GEN_FAILURE;
             (void)detail::run_wasapi_cleanup_noexcept(
                 [&]() noexcept {
                     if (CloseHandle(local_stop_event)) return true;
@@ -884,7 +884,7 @@ struct WasapiRenderBackend::Impl final {
 
     void cleanup_worker_resources(WorkerResources& resources) noexcept {
         if (resources.client_started && resources.audio_client) {
-            HRESULT stop_result = S_OK;
+            HRESULT stop_result = E_UNEXPECTED;
             (void)detail::run_wasapi_cleanup_noexcept(
                 [&]() noexcept {
                     stop_result = resources.audio_client->Stop();
@@ -900,7 +900,7 @@ struct WasapiRenderBackend::Impl final {
             resources.client_started = false;
         }
         if (resources.mmcss_handle != nullptr) {
-            DWORD revert_error = ERROR_SUCCESS;
+            DWORD revert_error = ERROR_GEN_FAILURE;
             (void)detail::run_wasapi_cleanup_noexcept(
                 [&]() noexcept {
                     if (AvRevertMmThreadCharacteristics(resources.mmcss_handle)) return true;

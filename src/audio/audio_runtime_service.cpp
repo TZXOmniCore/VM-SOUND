@@ -69,6 +69,10 @@ AudioBackendFailureKind AudioRuntimeService::failure_kind() const noexcept {
     return engine_ ? engine_->failure_kind() : AudioBackendFailureKind::None;
 }
 
+bool AudioRuntimeService::device_change_pending() const noexcept {
+    return engine_ && engine_->device_change_pending();
+}
+
 AudioDeviceConfig AudioRuntimeService::active_config() const noexcept {
     return engine_ ? engine_->active_config() : config_;
 }

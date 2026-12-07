@@ -17,6 +17,8 @@ namespace vmsound::audio::detail {
         return AudioBackendFailureKind::ResourcesInvalidated;
     case AUDCLNT_E_SERVICE_NOT_RUNNING:
         return AudioBackendFailureKind::ServiceNotRunning;
+    case E_NOTFOUND:
+        return AudioBackendFailureKind::DeviceUnavailable;
     default:
         return AudioBackendFailureKind::Other;
     }

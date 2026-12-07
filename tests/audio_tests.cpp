@@ -1759,3 +1759,30 @@ TEST_CASE("WASAPI render worker exits when either stop signal is observed") {
     REQUIRE(wasapi_should_stop_render_worker(true, true));
 }
 
+
+TEST_CASE("WASAPI wait result classification separates all worker outcomes") {
+    using vmsound::audio::detail::WasapiWaitOutcome;
+    using vmsound::audio::detail::classify_wasapi_wait_result;
+
+    constexpr std::uint32_t stop_object = 0U;
+    constexpr std::uint32_t render_object = 1U;
+    constexpr std::uint32_t timeout_result = 258U;
+    constexpr std::uint32_t failed_result = 0xFFFFFFFFU;
+
+    REQUIRE(classify_wasapi_wait_result(
+        stop_object, stop_object, render_object, timeout_result, failed_result) ==
+        WasapiWaitOutcome::StopSignaled);
+    REQUIRE(classify_wasapi_wait_result(
+        render_object, stop_object, render_object, timeout_result, failed_result) ==
+        WasapiWaitOutcome::RenderSignaled);
+    REQUIRE(classify_wasapi_wait_result(
+        timeout_result, stop_object, render_object, timeout_result, failed_result) ==
+        WasapiWaitOutcome::Timeout);
+    REQUIRE(classify_wasapi_wait_result(
+        failed_result, stop_object, render_object, timeout_result, failed_result) ==
+        WasapiWaitOutcome::Failed);
+    REQUIRE(classify_wasapi_wait_result(
+        0x80U, stop_object, render_object, timeout_result, failed_result) ==
+        WasapiWaitOutcome::Unexpected);
+}
+

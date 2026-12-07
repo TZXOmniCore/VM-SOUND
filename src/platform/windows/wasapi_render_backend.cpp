@@ -424,6 +424,15 @@ struct WasapiRenderBackend::Impl final {
         }
     }
 
+    void report_win32_cleanup_failure_noexcept(const char* operation, DWORD error) noexcept {
+        try {
+            report_runtime_failure(
+                std::string(operation) + " failed. Win32 error: " + std::to_string(error));
+        } catch (...) {
+            publish_worker_failure_fallback();
+        }
+    }
+
     void close_worker_events(HANDLE local_render_event, HANDLE local_stop_event) noexcept {
         try {
             std::scoped_lock lock(mutex);
@@ -432,8 +441,31 @@ struct WasapiRenderBackend::Impl final {
         } catch (...) {
             // Handle closure must still proceed if mutex acquisition reports an error.
         }
-        if (local_render_event != nullptr) CloseHandle(local_render_event);
-        if (local_stop_event != nullptr) CloseHandle(local_stop_event);
+
+        if (local_render_event != nullptr) {
+            DWORD close_error = ERROR_SUCCESS;
+            (void)detail::run_wasapi_cleanup_noexcept(
+                [&]() noexcept {
+                    if (CloseHandle(local_render_event)) return true;
+                    close_error = GetLastError();
+                    return false;
+                },
+                [&]() noexcept {
+                    report_win32_cleanup_failure_noexcept("CloseHandle(render event)", close_error);
+                });
+        }
+        if (local_stop_event != nullptr) {
+            DWORD close_error = ERROR_SUCCESS;
+            (void)detail::run_wasapi_cleanup_noexcept(
+                [&]() noexcept {
+                    if (CloseHandle(local_stop_event)) return true;
+                    close_error = GetLastError();
+                    return false;
+                },
+                [&]() noexcept {
+                    report_win32_cleanup_failure_noexcept("CloseHandle(stop event)", close_error);
+                });
+        }
     }
 
     [[nodiscard]] bool render_one_buffer(const WorkerResources& resources) {
@@ -852,25 +884,33 @@ struct WasapiRenderBackend::Impl final {
 
     void cleanup_worker_resources(WorkerResources& resources) noexcept {
         if (resources.client_started && resources.audio_client) {
-            const HRESULT result = resources.audio_client->Stop();
-            if (FAILED(result)) {
-                try {
-                    report_runtime_failure(describe_hresult("IAudioClient::Stop", result), result);
-                } catch (...) {
-                    auto expected = AudioBackendFailureKind::None;
-                    (void)runtime_failure.compare_exchange_strong(
-                        expected,
-                        classify_wasapi_failure(result),
-                        std::memory_order_acq_rel,
-                        std::memory_order_acquire);
-                    runtime_failed.store(true, std::memory_order_release);
-                    condition.notify_all();
-                }
-            }
+            HRESULT stop_result = S_OK;
+            (void)detail::run_wasapi_cleanup_noexcept(
+                [&]() noexcept {
+                    stop_result = resources.audio_client->Stop();
+                    return SUCCEEDED(stop_result);
+                },
+                [&]() noexcept {
+                    try {
+                        report_runtime_failure(describe_hresult("IAudioClient::Stop", stop_result), stop_result);
+                    } catch (...) {
+                        publish_worker_failure_fallback();
+                    }
+                });
             resources.client_started = false;
         }
         if (resources.mmcss_handle != nullptr) {
-            AvRevertMmThreadCharacteristics(resources.mmcss_handle);
+            DWORD revert_error = ERROR_SUCCESS;
+            (void)detail::run_wasapi_cleanup_noexcept(
+                [&]() noexcept {
+                    if (AvRevertMmThreadCharacteristics(resources.mmcss_handle)) return true;
+                    revert_error = GetLastError();
+                    return false;
+                },
+                [&]() noexcept {
+                    report_win32_cleanup_failure_noexcept(
+                        "AvRevertMmThreadCharacteristics", revert_error);
+                });
             resources.mmcss_handle = nullptr;
         }
         close_worker_events(resources.local_render_event, resources.local_stop_event);

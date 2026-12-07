@@ -38,4 +38,10 @@ template <typename Record>
     return true;
 }
 
+[[nodiscard]] constexpr bool wasapi_should_stop_render_worker(
+    bool stop_event_signaled,
+    bool stop_requested) noexcept {
+    return stop_event_signaled || stop_requested;
+}
+
 } // namespace vmsound::audio::detail

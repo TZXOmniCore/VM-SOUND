@@ -204,12 +204,21 @@ struct WasapiRenderBackend::Impl final {
         bool initialization_ok = false;
         {
             std::unique_lock lock(mutex);
-            condition.wait(lock, [this] { return initialization_completed; });
-            initialization_ok = initialization_succeeded;
+            condition.wait(lock, [this] {
+                return detail::wasapi_initialization_wait_completed(
+                    initialization_completed,
+                    runtime_failed.load(std::memory_order_acquire));
+            });
+            initialization_ok = initialization_completed && initialization_succeeded;
             initialization_message = initialization_error;
         }
         if (!initialization_ok) {
             if (worker.joinable()) worker.join();
+            if (initialization_message.empty()) {
+                initialization_message = runtime_failed.load(std::memory_order_acquire)
+                    ? "WASAPI worker failed during initialization before preserving its diagnostic."
+                    : "WASAPI worker did not complete initialization.";
+            }
             return Result<void>::failure(ErrorCode::Backend, initialization_message);
         }
         return Result<void>::success();

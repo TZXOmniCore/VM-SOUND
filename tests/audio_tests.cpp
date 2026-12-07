@@ -1722,6 +1722,23 @@ TEST_CASE("WASAPI failure retention never overwrites the first published failure
         REQUIRE(failure_kind == AudioBackendFailureKind::Other);
     }
 
+    SECTION("a later worker exception cannot replace an emergency typed category") {
+        bool runtime_failed = true;
+        std::string runtime_error;
+        auto failure_kind = AudioBackendFailureKind::DeviceInvalidated;
+
+        const bool exception_recorded = record_wasapi_failure_once(
+            runtime_failed,
+            [&] {
+                runtime_error = "WASAPI worker exception";
+                failure_kind = AudioBackendFailureKind::Other;
+            });
+
+        REQUIRE_FALSE(exception_recorded);
+        REQUIRE(runtime_error.empty());
+        REQUIRE(failure_kind == AudioBackendFailureKind::DeviceInvalidated);
+    }
+
     SECTION("a later cleanup HRESULT cannot replace an earlier diagnostic or category") {
         bool runtime_failed = false;
         std::string runtime_error;

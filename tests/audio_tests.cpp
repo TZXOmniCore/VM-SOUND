@@ -135,6 +135,11 @@ public:
         if (throw_on_start) {
             throw std::runtime_error("simulated start failure");
         }
+        if (fail_on_start) {
+            return vmsound::core::Result<void>::failure(
+                vmsound::core::ErrorCode::Backend,
+                "simulated start result failure");
+        }
         return vmsound::core::Result<void>::success();
     }
 
@@ -208,6 +213,7 @@ public:
     std::array<float, 2U> shutdown_callback_output{9.0F, 9.0F};
     std::uint32_t shutdown_callback_calls{0U};
     bool throw_on_start{false};
+    bool fail_on_start{false};
     bool throw_on_stop{false};
     bool runtime_failed{false};
     vmsound::audio::AudioBackendFailureKind runtime_failure{
@@ -415,6 +421,48 @@ TEST_CASE("Audio engine shuts down partial initialization after a returned backe
     REQUIRE(engine.state() == AudioEngineState::Running);
     REQUIRE(processor.prepare_calls == 1U);
     REQUIRE(backend.start_calls == 1U);
+    REQUIRE(engine.stop());
+    REQUIRE(engine.state() == AudioEngineState::Stopped);
+    REQUIRE(backend.shutdown_count == 2);
+}
+
+TEST_CASE("Audio engine rolls back a returned backend start failure and permits retry") {
+    using namespace vmsound::audio;
+
+    FakeAudioBackend backend;
+    backend.fail_on_start = true;
+    backend.invoke_callback_during_start = true;
+    backend.invoke_callback_during_shutdown = true;
+    DoublingProcessor processor;
+    AudioEngine engine(backend, processor);
+    const AudioDeviceConfig config{48000.0, 256U, 0U, 2U};
+
+    const auto first_attempt = engine.start(config);
+    REQUIRE_FALSE(first_attempt);
+    REQUIRE(first_attempt.error().code == vmsound::core::ErrorCode::Backend);
+    REQUIRE(first_attempt.error().message == "simulated start result failure");
+    REQUIRE(engine.state() == AudioEngineState::Stopped);
+    REQUIRE(processor.prepare_calls == 1U);
+    REQUIRE(processor.calls == 1U);
+    REQUIRE(backend.processor_prepared_before_start);
+    REQUIRE(backend.start_calls == 1U);
+    REQUIRE(backend.start_callback_calls == 1U);
+    REQUIRE(backend.shutdown_callback_calls == 1U);
+    REQUIRE(backend.shutdown_callback_output[0] == 0.0F);
+    REQUIRE(backend.shutdown_callback_output[1] == 0.0F);
+    REQUIRE_FALSE(backend.initialized);
+    REQUIRE_FALSE(backend.running);
+    REQUIRE(backend.shutdown_count == 1);
+
+    // The failed start may have partially activated a backend. shutdown must
+    // quiesce it, and a fresh start must not inherit its failure state.
+    backend.fail_on_start = false;
+    backend.invoke_callback_during_start = false;
+    backend.invoke_callback_during_shutdown = false;
+    REQUIRE(engine.start(config));
+    REQUIRE(engine.state() == AudioEngineState::Running);
+    REQUIRE(backend.start_calls == 2U);
+    REQUIRE(processor.prepare_calls == 2U);
     REQUIRE(engine.stop());
     REQUIRE(engine.state() == AudioEngineState::Stopped);
     REQUIRE(backend.shutdown_count == 2);

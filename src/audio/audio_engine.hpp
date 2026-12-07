@@ -38,6 +38,11 @@ class IAudioDeviceBackend {
 public:
     virtual ~IAudioDeviceBackend() = default;
 
+    // Backend lifecycle operations are control-thread-only. In particular,
+    // stop()/shutdown() and destruction must never be initiated from the
+    // audio callback/worker thread: a backend cannot join its own worker, and
+    // returning before that worker exits would leave callback state in use.
+
     // Configure resources and retain the callback, but do not invoke it yet.
     // Callback delivery must remain quiescent until start() is called.
     [[nodiscard]] virtual core::Result<void> initialize(

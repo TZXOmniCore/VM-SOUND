@@ -5,6 +5,7 @@
 #include "platform/windows/wasapi_lifecycle.hpp"
 #include "platform/windows/wasapi_format.hpp"
 #include "platform/windows/wasapi_buffer_lifecycle.hpp"
+#include "platform/windows/wasapi_endpoint_notifications.hpp"
 #include "audio/pcm_conversion.hpp"
 
 #include <Windows.h>
@@ -103,6 +104,94 @@ struct ScopedPropVariant final {
     if (FAILED(id_result) || !owned_id) return {};
     return std::wstring(owned_id.get());
 }
+
+class WasapiEndpointNotificationClient final : public IMMNotificationClient {
+public:
+    WasapiEndpointNotificationClient(
+        std::wstring active_endpoint_id,
+        bool follows_default_endpoint,
+        std::atomic_bool& device_change_pending)
+        : active_endpoint_id_(std::move(active_endpoint_id)),
+          follows_default_endpoint_(follows_default_endpoint),
+          device_change_pending_(device_change_pending) {}
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID interface_id, void** object) override {
+        if (object == nullptr) return E_POINTER;
+        *object = nullptr;
+        if (IsEqualIID(interface_id, __uuidof(IUnknown)) ||
+            IsEqualIID(interface_id, __uuidof(IMMNotificationClient))) {
+            *object = static_cast<IMMNotificationClient*>(this);
+            (void)AddRef();
+            return S_OK;
+        }
+        return E_NOINTERFACE;
+    }
+
+    ULONG STDMETHODCALLTYPE AddRef() override {
+        return references_.fetch_add(1U, std::memory_order_relaxed) + 1U;
+    }
+
+    ULONG STDMETHODCALLTYPE Release() override {
+        const ULONG remaining = references_.fetch_sub(1U, std::memory_order_acq_rel) - 1U;
+        if (remaining == 0U) delete this;
+        return remaining;
+    }
+
+    HRESULT STDMETHODCALLTYPE OnDefaultDeviceChanged(
+        EDataFlow flow, ERole role, LPCWSTR) override {
+        if (flow == eRender && role == eConsole) {
+            signal_if_relevant(
+                detail::WasapiEndpointNotificationKind::DefaultRenderConsoleChanged, false);
+        }
+        return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE OnDeviceAdded(LPCWSTR) override { return S_OK; }
+
+    HRESULT STDMETHODCALLTYPE OnDeviceRemoved(LPCWSTR device_id) override {
+        signal_if_relevant(
+            detail::WasapiEndpointNotificationKind::ActiveEndpointRemoved,
+            matches_active_endpoint(device_id));
+        return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE OnDeviceStateChanged(LPCWSTR device_id, DWORD new_state) override {
+        if ((new_state & DEVICE_STATE_ACTIVE) == 0U) {
+            signal_if_relevant(
+                detail::WasapiEndpointNotificationKind::ActiveEndpointUnavailable,
+                matches_active_endpoint(device_id));
+        }
+        return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE OnPropertyValueChanged(LPCWSTR, const PROPERTYKEY) override {
+        return S_OK;
+    }
+
+private:
+    [[nodiscard]] bool matches_active_endpoint(LPCWSTR device_id) const noexcept {
+        return device_id != nullptr &&
+            detail::wasapi_endpoint_id_matches(
+                active_endpoint_id_, std::wstring_view(device_id));
+    }
+
+    void signal_if_relevant(
+        detail::WasapiEndpointNotificationKind kind,
+        bool active_endpoint_matches) noexcept {
+        if (detail::wasapi_endpoint_notification_affects_stream(
+                kind, follows_default_endpoint_, active_endpoint_matches)) {
+            // MMNotificationClient callbacks must not block, take locks, or
+            // release MMDevice objects. Publish only this lock-free signal.
+            device_change_pending_.store(true, std::memory_order_release);
+        }
+    }
+
+    std::atomic<ULONG> references_{1U};
+    const std::wstring active_endpoint_id_;
+    const bool follows_default_endpoint_;
+    std::atomic_bool& device_change_pending_;
+};
+
 } // namespace
 
 struct WasapiRenderBackend::Impl final {
@@ -129,11 +218,15 @@ struct WasapiRenderBackend::Impl final {
     std::string runtime_error;
     std::atomic_bool runtime_failed{false};
     std::atomic<AudioBackendFailureKind> runtime_failure{AudioBackendFailureKind::None};
+    std::atomic_bool device_change_pending{false};
 
     HANDLE render_event{nullptr};
     HANDLE stop_event{nullptr};
 
     struct WorkerResources final {
+        // Declared before the enumerator so the notifier outlives its source
+        // during reverse-order COM resource destruction.
+        ComPtr<IMMNotificationClient> notification_client;
         ComPtr<IMMDeviceEnumerator> enumerator;
         ComPtr<IMMDevice> device;
         ComPtr<IAudioClient> audio_client;
@@ -142,6 +235,8 @@ struct WasapiRenderBackend::Impl final {
         HANDLE local_stop_event{nullptr};
         HANDLE mmcss_handle{nullptr};
         bool client_started{false};
+        bool notifications_registered{false};
+        std::wstring active_endpoint_id;
         std::vector<std::byte> selected_format_storage;
         std::vector<float> planar_storage;
         std::vector<float*> output_channel_pointers;
@@ -189,6 +284,7 @@ struct WasapiRenderBackend::Impl final {
             runtime_error.clear();
             runtime_failure.store(AudioBackendFailureKind::None, std::memory_order_release);
             runtime_failed.store(false, std::memory_order_release);
+            device_change_pending.store(false, std::memory_order_release);
             render_event = nullptr;
             stop_event = nullptr;
         }
@@ -698,6 +794,42 @@ struct WasapiRenderBackend::Impl final {
             return false;
         }
 
+        // Capture the exact endpoint ID so later notifications can be filtered
+        // without COM calls, allocations or synchronization inside callbacks.
+        LPWSTR raw_endpoint_id = nullptr;
+        result = resources.device->GetId(&raw_endpoint_id);
+        std::unique_ptr<wchar_t, TaskMemStringDeleter> owned_endpoint_id(raw_endpoint_id);
+        if (FAILED(result)) {
+            report_initialization_failure(
+                describe_hresult("IMMDevice::GetId(active render endpoint)", result), result);
+            return false;
+        }
+        if (!owned_endpoint_id) {
+            report_initialization_failure(
+                "IMMDevice::GetId succeeded but returned a null endpoint ID.");
+            return false;
+        }
+        resources.active_endpoint_id.assign(owned_endpoint_id.get());
+
+        auto* notification_client = new (std::nothrow) WasapiEndpointNotificationClient(
+            resources.active_endpoint_id, endpoint_id.empty(), device_change_pending);
+        if (notification_client == nullptr) {
+            report_initialization_failure(
+                "Unable to allocate the WASAPI endpoint notification client.");
+            return false;
+        }
+        resources.notification_client.Attach(
+            static_cast<IMMNotificationClient*>(notification_client));
+        result = resources.enumerator->RegisterEndpointNotificationCallback(
+            resources.notification_client.Get());
+        if (FAILED(result)) {
+            report_initialization_failure(
+                describe_hresult("IMMDeviceEnumerator::RegisterEndpointNotificationCallback", result),
+                result);
+            return false;
+        }
+        resources.notifications_registered = true;
+
         result = resources.device->Activate(
             __uuidof(IAudioClient), CLSCTX_ALL, nullptr, &resources.audio_client);
         if (FAILED(result)) {
@@ -975,6 +1107,25 @@ struct WasapiRenderBackend::Impl final {
     }
 
     void cleanup_worker_resources(WorkerResources& resources) noexcept {
+        if (resources.notifications_registered &&
+            resources.enumerator &&
+            resources.notification_client) {
+            const HRESULT unregister_result =
+                resources.enumerator->UnregisterEndpointNotificationCallback(
+                    resources.notification_client.Get());
+            if (FAILED(unregister_result)) {
+                try {
+                    report_runtime_failure(
+                        describe_hresult(
+                            "IMMDeviceEnumerator::UnregisterEndpointNotificationCallback",
+                            unregister_result),
+                        unregister_result);
+                } catch (...) {
+                    publish_worker_failure_fallback();
+                }
+            }
+            resources.notifications_registered = false;
+        }
         if (resources.client_started && resources.audio_client) {
             HRESULT stop_result = E_UNEXPECTED;
             (void)detail::run_wasapi_cleanup_noexcept(
@@ -1146,6 +1297,10 @@ bool WasapiRenderBackend::has_runtime_error() const noexcept {
 
 AudioBackendFailureKind WasapiRenderBackend::runtime_failure_kind() const noexcept {
     return impl_->runtime_failure.load(std::memory_order_acquire);
+}
+
+bool WasapiRenderBackend::has_device_change_pending() const noexcept {
+    return impl_->device_change_pending.load(std::memory_order_acquire);
 }
 
 } // namespace vmsound::audio

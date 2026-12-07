@@ -1,5 +1,7 @@
 #pragma once
 
+#include <utility>
+
 namespace vmsound::audio::detail {
 
 // The worker can fail before publishing a diagnostic (for example, if
@@ -10,6 +12,20 @@ namespace vmsound::audio::detail {
     bool diagnostic_available,
     bool worker_failed) noexcept {
     return start_completed || diagnostic_available || worker_failed;
+}
+
+
+ 
+// Record a successful Start() before publishing its result to another thread.
+// If publishing throws, worker cleanup must still know that Stop() is required.
+template <typename Publish>
+[[nodiscard]] bool record_wasapi_start_result(
+    bool start_succeeded,
+    bool& client_started,
+    Publish&& publish) {
+    if (start_succeeded) client_started = true;
+    std::forward<Publish>(publish)();
+    return start_succeeded;
 }
 
 } // namespace vmsound::audio::detail

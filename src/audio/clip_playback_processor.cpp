@@ -238,7 +238,8 @@ core::Result<void> AudioClipPlaybackProcessor::seek_to_frame(std::size_t frame) 
     const bool can_seek =
         current == ClipPlaybackState::Playing ||
         current == ClipPlaybackState::Paused ||
-        current == ClipPlaybackState::Finishing;
+        current == ClipPlaybackState::Finishing ||
+        current == ClipPlaybackState::Finished;
     if (!can_seek) {
         return core::Result<void>::failure(
             core::ErrorCode::InvalidState, "Audio clip can only seek while playing or paused.");

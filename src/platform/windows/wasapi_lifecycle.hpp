@@ -5,6 +5,14 @@
 
 namespace vmsound::audio::detail {
 
+// A condition-variable wait can return without the predicate becoming true
+// (timeout, spurious wake-up or a notification racing a lock-free publisher).
+// Always re-evaluate the predicate before sleeping again.
+template <typename Predicate, typename Wait>
+void wait_for_wasapi_completion(Predicate&& predicate, Wait&& wait) {
+    while (!predicate()) wait();
+}
+
 // Initialization and startup waits must both observe the lock-free
 // emergency failure signal. If the worker cannot acquire the state mutex to
 // publish initialization_completed, the atomic flag is its only wake-up state.

@@ -110,6 +110,10 @@ public:
         return backend_.runtime_failure_kind();
     }
 
+    [[nodiscard]] bool device_change_pending() const noexcept {
+        return backend_.has_device_change_pending();
+    }
+
 private:
     static void audio_callback(void* user_data, const AudioCallbackData& data) noexcept;
 

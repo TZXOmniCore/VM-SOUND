@@ -5,6 +5,15 @@
 
 namespace vmsound::audio::detail {
 
+// Initialization and startup waits must both observe the lock-free
+// emergency failure signal. If the worker cannot acquire the state mutex to
+// publish initialization_completed, the atomic flag is its only wake-up state.
+[[nodiscard]] constexpr bool wasapi_initialization_wait_completed(
+    bool initialization_completed,
+    bool worker_failed) noexcept {
+    return initialization_completed || worker_failed;
+}
+
 // The worker can fail before publishing a diagnostic (for example, if
 // allocating the diagnostic itself fails). The control thread must still
 // stop waiting once the lock-free failure signal has been published.

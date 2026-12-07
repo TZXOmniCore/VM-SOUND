@@ -210,11 +210,15 @@ struct WasapiRenderBackend::Impl final {
             // fallback can race between predicate evaluation and the actual
             // condition-variable sleep. Timed rechecks close that lost-wakeup
             // window without adding work to the render callback.
-            while (!detail::wasapi_initialization_wait_completed(
-                initialization_completed,
-                runtime_failed.load(std::memory_order_acquire))) {
-                (void)condition.wait_for(lock, std::chrono::milliseconds(100));
-            }
+            detail::wait_for_wasapi_completion(
+                [this] {
+                    return detail::wasapi_initialization_wait_completed(
+                        initialization_completed,
+                        runtime_failed.load(std::memory_order_acquire));
+                },
+                [this, &lock] {
+                    (void)condition.wait_for(lock, std::chrono::milliseconds(100));
+                });
             initialization_ok = initialization_completed && initialization_succeeded;
             initialization_message = initialization_error;
         }
@@ -243,12 +247,16 @@ struct WasapiRenderBackend::Impl final {
         // The lock-free emergency failure publisher can notify without
         // owning mutex. Recheck periodically so a notification racing with
         // condition_variable::wait cannot leave the control thread asleep.
-        while (!detail::wasapi_start_wait_completed(
-            start_completed,
-            !runtime_error.empty(),
-            runtime_failed.load(std::memory_order_acquire))) {
-            (void)condition.wait_for(lock, std::chrono::milliseconds(100));
-        }
+        detail::wait_for_wasapi_completion(
+            [this] {
+                return detail::wasapi_start_wait_completed(
+                    start_completed,
+                    !runtime_error.empty(),
+                    runtime_failed.load(std::memory_order_acquire));
+            },
+            [this, &lock] {
+                (void)condition.wait_for(lock, std::chrono::milliseconds(100));
+            });
         // A render failure can race with the wake-up after IAudioClient::Start
         // succeeds. If it is already recorded when this control thread resumes,
         // do not report a successful start for a worker that has already exited.

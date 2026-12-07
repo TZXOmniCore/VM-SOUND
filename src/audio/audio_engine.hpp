@@ -31,7 +31,9 @@ enum class AudioBackendFailureKind {
     DeviceInvalidated,
     ResourcesInvalidated,
     ServiceNotRunning,
-    Other
+    Other,
+    // Appended to preserve the numeric values of the existing failure categories.
+    DeviceUnavailable
 };
 
 class IAudioDeviceBackend {

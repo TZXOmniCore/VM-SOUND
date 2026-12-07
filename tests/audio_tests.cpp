@@ -1172,15 +1172,18 @@ TEST_CASE("AudioApplication composes the audio runtime and supports lifecycle re
     REQUIRE(application->audio_state() == AudioEngineState::Running);
     REQUIRE(application->audio_failure_kind() == AudioBackendFailureKind::None);
 
+    // A topology change is a separate condition from stream failure: it is
+    // surfaced to the controller without prematurely changing engine state.
+    backend_view->device_change_pending = true;
+    REQUIRE(application->audio_device_change_pending());
+    REQUIRE(application->audio_state() == AudioEngineState::Running);
+    backend_view->device_change_pending = false;
+
     // The application facade must expose the asynchronous backend diagnostic.
     backend_view->runtime_failure = AudioBackendFailureKind::DeviceInvalidated;
     backend_view->runtime_failed = true;
     REQUIRE(application->audio_state() == AudioEngineState::Failed);
     REQUIRE(application->audio_failure_kind() == AudioBackendFailureKind::DeviceInvalidated);
-
-    // Device-change notifications are surfaced independently of stream failure.
-    backend_view->device_change_pending = true;
-    REQUIRE(application->audio_device_change_pending());
 
     // Stopping quiesces the backend but retains the last failure for diagnostics.
     const auto failed_stop = application->stop();

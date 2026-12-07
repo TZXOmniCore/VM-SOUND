@@ -1749,3 +1749,13 @@ TEST_CASE("WASAPI failure retention never overwrites the first published failure
     }
 }
 
+
+TEST_CASE("WASAPI render worker exits when either stop signal is observed") {
+    using vmsound::audio::detail::wasapi_should_stop_render_worker;
+
+    REQUIRE_FALSE(wasapi_should_stop_render_worker(false, false));
+    REQUIRE(wasapi_should_stop_render_worker(true, false));
+    REQUIRE(wasapi_should_stop_render_worker(false, true));
+    REQUIRE(wasapi_should_stop_render_worker(true, true));
+}
+

@@ -725,11 +725,18 @@ struct WasapiRenderBackend::Impl final {
 
     [[nodiscard]] bool initialize_render_stream(WorkerResources& resources) {
         resources.local_render_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-        resources.local_stop_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-        if (resources.local_render_event == nullptr || resources.local_stop_event == nullptr) {
-            const auto error = GetLastError();
+        if (resources.local_render_event == nullptr) {
+            const DWORD error = GetLastError();
             report_initialization_failure(
-                "Unable to create WASAPI event handles. Win32 error: " + std::to_string(error));
+                "Unable to create WASAPI render event. Win32 error: " + std::to_string(error));
+            return false;
+        }
+
+        resources.local_stop_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (resources.local_stop_event == nullptr) {
+            const DWORD error = GetLastError();
+            report_initialization_failure(
+                "Unable to create WASAPI stop event. Win32 error: " + std::to_string(error));
             return false;
         }
         {

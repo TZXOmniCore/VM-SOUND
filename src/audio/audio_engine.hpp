@@ -75,6 +75,10 @@ public:
     [[nodiscard]] virtual AudioBackendFailureKind runtime_failure_kind() const noexcept {
         return AudioBackendFailureKind::None;
     }
+    // Sticky notification signal raised when the active endpoint disappears,
+    // becomes unavailable, or the followed default render endpoint changes.
+    // It is reset by the next backend initialization attempt.
+    [[nodiscard]] virtual bool has_device_change_pending() const noexcept { return false; }
 };
 
 enum class AudioEngineState { Stopped, Starting, Running, Failed, Stopping };

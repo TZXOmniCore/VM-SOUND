@@ -1270,6 +1270,51 @@ TEST_CASE("Default platform audio backend factory constructs without opening a d
 #endif
 }
 
+TEST_CASE("WASAPI completion waits recheck after a missed emergency notification") {
+    using namespace vmsound::audio::detail;
+
+    SECTION("initialization wait eventually observes the lock-free failure flag") {
+        bool initialization_completed = false;
+        bool worker_failed = false;
+        int wait_calls = 0;
+
+        wait_for_wasapi_completion(
+            [&] {
+                return wasapi_initialization_wait_completed(
+                    initialization_completed, worker_failed);
+            },
+            [&] {
+                ++wait_calls;
+                // First wait models a notification lost before the waiter
+                // actually sleeps. The next timed wait exposes the atomic flag.
+                if (wait_calls == 2) worker_failed = true;
+            });
+
+        REQUIRE(worker_failed);
+        REQUIRE(wait_calls == 2);
+    }
+
+    SECTION("start wait eventually observes the lock-free failure flag") {
+        bool start_completed = false;
+        bool diagnostic_available = false;
+        bool worker_failed = false;
+        int wait_calls = 0;
+
+        wait_for_wasapi_completion(
+            [&] {
+                return wasapi_start_wait_completed(
+                    start_completed, diagnostic_available, worker_failed);
+            },
+            [&] {
+                ++wait_calls;
+                if (wait_calls == 2) worker_failed = true;
+            });
+
+        REQUIRE(worker_failed);
+        REQUIRE(wait_calls == 2);
+    }
+}
+
 TEST_CASE("WASAPI initialization wait observes emergency worker failure without a diagnostic") {
     using vmsound::audio::detail::wasapi_initialization_wait_completed;
 

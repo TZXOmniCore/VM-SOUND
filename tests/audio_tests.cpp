@@ -5,6 +5,7 @@
 #include "audio/pcm_conversion.hpp"
 #include "platform/windows/wasapi_lifecycle.hpp"
 #include "platform/windows/wasapi_buffer_lifecycle.hpp"
+#include "platform/windows/wasapi_endpoint_notifications.hpp"
 #include "audio/wav_decoder.hpp"
 #include "platform/audio_backend_factory.hpp"
 #ifdef _WIN32
@@ -95,6 +96,7 @@ public:
         user_data_ = user_data;
         runtime_failed = false;
         runtime_failure = vmsound::audio::AudioBackendFailureKind::None;
+        device_change_pending = false;
         initialized = true;
         if (throw_on_initialize) {
             throw std::runtime_error("simulated initialize failure");
@@ -191,6 +193,10 @@ public:
         return runtime_failure;
     }
 
+    [[nodiscard]] bool has_device_change_pending() const noexcept override {
+        return device_change_pending;
+    }
+
     void trigger(const vmsound::audio::AudioCallbackData& data) noexcept {
         if (callback_ != nullptr && running) {
             callback_(user_data_, data);
@@ -219,6 +225,7 @@ public:
     bool fail_on_start{false};
     bool throw_on_stop{false};
     bool runtime_failed{false};
+    bool device_change_pending{false};
     vmsound::audio::AudioBackendFailureKind runtime_failure{
         vmsound::audio::AudioBackendFailureKind::None};
     bool override_negotiated_config{false};
@@ -1149,6 +1156,7 @@ TEST_CASE("AudioApplication composes the audio runtime and supports lifecycle re
     REQUIRE(application->start());
     REQUIRE(application->state() == vmsound::core::ApplicationState::Running);
     REQUIRE(application->audio_state() == AudioEngineState::Running);
+    REQUIRE_FALSE(application->audio_device_change_pending());
     REQUIRE(backend_view->initialized);
     REQUIRE(application->audio_config().sample_rate == 44100.0);
     REQUIRE(application->audio_config().block_size == 1024U);
@@ -1170,6 +1178,10 @@ TEST_CASE("AudioApplication composes the audio runtime and supports lifecycle re
     REQUIRE(application->audio_state() == AudioEngineState::Failed);
     REQUIRE(application->audio_failure_kind() == AudioBackendFailureKind::DeviceInvalidated);
 
+    // Device-change notifications are surfaced independently of stream failure.
+    backend_view->device_change_pending = true;
+    REQUIRE(application->audio_device_change_pending());
+
     // Stopping quiesces the backend but retains the last failure for diagnostics.
     const auto failed_stop = application->stop();
     REQUIRE_FALSE(failed_stop);
@@ -1184,6 +1196,7 @@ TEST_CASE("AudioApplication composes the audio runtime and supports lifecycle re
     REQUIRE(application->start());
     REQUIRE(application->audio_state() == AudioEngineState::Running);
     REQUIRE(application->audio_failure_kind() == AudioBackendFailureKind::None);
+    REQUIRE_FALSE(application->audio_device_change_pending());
     REQUIRE(application->stop());
     REQUIRE(backend_view->shutdown_count == 3);
 }
@@ -1269,6 +1282,35 @@ TEST_CASE("Default platform audio backend factory constructs without opening a d
     REQUIRE_FALSE(result);
     REQUIRE(result.error().code == vmsound::core::ErrorCode::Backend);
 #endif
+}
+
+TEST_CASE("WASAPI endpoint notifications are filtered to the active stream") {
+    using namespace vmsound::audio::detail;
+
+    SECTION("default render role changes affect only streams following the default endpoint") {
+        REQUIRE(wasapi_endpoint_notification_affects_stream(
+            WasapiEndpointNotificationKind::DefaultRenderConsoleChanged, true, false));
+        REQUIRE_FALSE(wasapi_endpoint_notification_affects_stream(
+            WasapiEndpointNotificationKind::DefaultRenderConsoleChanged, false, false));
+    }
+
+    SECTION("endpoint removal and unavailable state affect only the active endpoint") {
+        REQUIRE(wasapi_endpoint_notification_affects_stream(
+            WasapiEndpointNotificationKind::ActiveEndpointRemoved, false, true));
+        REQUIRE(wasapi_endpoint_notification_affects_stream(
+            WasapiEndpointNotificationKind::ActiveEndpointUnavailable, true, true));
+        REQUIRE_FALSE(wasapi_endpoint_notification_affects_stream(
+            WasapiEndpointNotificationKind::ActiveEndpointRemoved, true, false));
+        REQUIRE_FALSE(wasapi_endpoint_notification_affects_stream(
+            WasapiEndpointNotificationKind::ActiveEndpointUnavailable, false, false));
+    }
+
+    SECTION("endpoint IDs are exact, non-empty matches") {
+        REQUIRE(wasapi_endpoint_id_matches(L"endpoint-A", L"endpoint-A"));
+        REQUIRE_FALSE(wasapi_endpoint_id_matches(L"endpoint-A", L"endpoint-B"));
+        REQUIRE_FALSE(wasapi_endpoint_id_matches(L"", L"endpoint-A"));
+        REQUIRE_FALSE(wasapi_endpoint_id_matches(L"endpoint-A", L""));
+    }
 }
 
 TEST_CASE("WASAPI completion waits recheck after a missed emergency notification") {

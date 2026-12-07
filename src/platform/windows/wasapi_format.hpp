@@ -8,6 +8,7 @@
 #include <ksmedia.h>
 
 #include <cstdint>
+#include <limits>
 
 namespace vmsound::audio::detail {
 
@@ -56,7 +57,7 @@ namespace vmsound::audio::detail {
 
     const auto expected_average_bytes =
         static_cast<std::uint64_t>(format->nSamplesPerSec) * expected_block_align;
-    return expected_average_bytes <= UINT32_MAX &&
+    return expected_average_bytes <= std::numeric_limits<std::uint32_t>::max() &&
         format->nAvgBytesPerSec == static_cast<std::uint32_t>(expected_average_bytes);
 }
 

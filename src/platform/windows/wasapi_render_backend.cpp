@@ -539,20 +539,23 @@ struct WasapiRenderBackend::Impl final {
         for (;;) {
             const DWORD wait_result = WaitForMultipleObjects(
                 2U, wait_handles, FALSE, stop_poll_interval_ms);
-            if (wait_result == WAIT_FAILED) {
+            const auto outcome = detail::classify_wasapi_wait_result(
+                wait_result,
+                WAIT_OBJECT_0,
+                WAIT_OBJECT_0 + 1U,
+                WAIT_TIMEOUT,
+                WAIT_FAILED);
+
+            if (outcome == detail::WasapiWaitOutcome::StopSignaled) return;
+            if (outcome == detail::WasapiWaitOutcome::Failed) {
                 const DWORD wait_error = GetLastError();
                 report_runtime_failure(
                     "WASAPI event wait failed. Win32 error: " + std::to_string(wait_error));
                 return;
             }
-
-            const bool stop_event_signaled = wait_result == WAIT_OBJECT_0;
-            if (detail::wasapi_should_stop_render_worker(
-                    stop_event_signaled, stop_was_requested())) {
-                return;
-            }
-            if (wait_result == WAIT_TIMEOUT) continue;
-            if (wait_result != WAIT_OBJECT_0 + 1U) {
+            if (stop_was_requested()) return;
+            if (outcome == detail::WasapiWaitOutcome::Timeout) continue;
+            if (outcome == detail::WasapiWaitOutcome::Unexpected) {
                 report_runtime_failure("WASAPI event wait returned an unexpected result.");
                 return;
             }

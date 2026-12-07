@@ -1546,6 +1546,7 @@ TEST_CASE("WASAPI HRESULT failure classification preserves distinct failure cate
         AudioBackendFailureKind::ResourcesInvalidated);
     REQUIRE(classify_wasapi_failure(AUDCLNT_E_SERVICE_NOT_RUNNING) ==
         AudioBackendFailureKind::ServiceNotRunning);
+    REQUIRE(classify_wasapi_failure(E_NOTFOUND) == AudioBackendFailureKind::DeviceUnavailable);
     REQUIRE(classify_wasapi_failure(E_FAIL) == AudioBackendFailureKind::Other);
 }
 #endif

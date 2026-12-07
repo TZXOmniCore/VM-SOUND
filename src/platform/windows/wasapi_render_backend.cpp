@@ -798,10 +798,10 @@ struct WasapiRenderBackend::Impl final {
         }
 
         const HRESULT result = resources.audio_client->Start();
-        report_start_result(result);
-        if (FAILED(result)) return false;
-        resources.client_started = true;
-        return true;
+        return detail::record_wasapi_start_result(
+            SUCCEEDED(result),
+            resources.client_started,
+            [this, result] { report_start_result(result); });
     }
 
     void cleanup_worker_resources(WorkerResources& resources) noexcept {

@@ -315,10 +315,15 @@ struct WasapiRenderBackend::Impl final {
         AudioBackendFailureKind kind = AudioBackendFailureKind::Other) {
         {
             std::scoped_lock lock(mutex);
-            if (runtime_error.empty()) {
-                runtime_error = message;
-                runtime_failure.store(kind, std::memory_order_release);
-            }
+            // runtime_failed is the authoritative first-failure marker.
+            // Emergency publication can set it without allocating runtime_error;
+            // a later cleanup HRESULT must not replace that original category.
+            (void)detail::record_wasapi_failure_once(
+                runtime_failed.load(std::memory_order_acquire),
+                [&] {
+                    runtime_error = message;
+                    runtime_failure.store(kind, std::memory_order_release);
+                });
             runtime_failed.store(true, std::memory_order_release);
         }
         condition.notify_all();

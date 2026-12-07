@@ -1907,6 +1907,17 @@ TEST_CASE("WASAPI failure retention never overwrites the first published failure
         REQUIRE(runtime_error == "IAudioClient::GetCurrentPadding failed");
         REQUIRE(failure_kind == AudioBackendFailureKind::ResourcesInvalidated);
     }
+
+    SECTION("a cleanup failure cannot replace a typed initialization failure") {
+        std::atomic<AudioBackendFailureKind> failure_kind{AudioBackendFailureKind::None};
+
+        REQUIRE(vmsound::audio::detail::publish_wasapi_failure_kind_once(
+            failure_kind, AudioBackendFailureKind::DeviceInvalidated));
+        REQUIRE_FALSE(vmsound::audio::detail::publish_wasapi_failure_kind_once(
+            failure_kind, AudioBackendFailureKind::Other));
+        REQUIRE(failure_kind.load(std::memory_order_acquire) ==
+            AudioBackendFailureKind::DeviceInvalidated);
+    }
 }
 
 

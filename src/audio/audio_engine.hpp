@@ -77,7 +77,7 @@ public:
     }
     // Sticky notification signal raised when the active endpoint disappears,
     // becomes unavailable, or the followed default render endpoint changes.
-    // It is reset by the next backend initialization attempt.
+    // It is reset when a valid backend initialization attempt begins.
     [[nodiscard]] virtual bool has_device_change_pending() const noexcept { return false; }
 };
 

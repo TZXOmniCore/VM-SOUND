@@ -31,6 +31,7 @@
 #include <mutex>
 #include <new>
 #include <sstream>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -829,6 +830,28 @@ struct WasapiRenderBackend::Impl final {
             return false;
         }
         resources.notifications_registered = true;
+
+        // Close the resolve/register race: an endpoint can change between
+        // GetDevice()/GetDefaultAudioEndpoint() and notification registration.
+        DWORD endpoint_state = 0U;
+        result = resources.device->GetState(&endpoint_state);
+        if (FAILED(result)) {
+            report_initialization_failure(
+                describe_hresult("IMMDevice::GetState(active render endpoint)", result), result);
+            return false;
+        }
+        if ((endpoint_state & DEVICE_STATE_ACTIVE) == 0U) {
+            device_change_pending.store(true, std::memory_order_release);
+        }
+
+        // For the default-device mode, verify that the endpoint resolved before
+        // registration is still the eConsole default after notifications are live.
+        if (endpoint_id.empty()) {
+            const auto current_default_id = default_render_device_id(resources.enumerator.Get());
+            if (current_default_id.empty() || current_default_id != resources.active_endpoint_id) {
+                device_change_pending.store(true, std::memory_order_release);
+            }
+        }
 
         result = resources.device->Activate(
             __uuidof(IAudioClient), CLSCTX_ALL, nullptr, &resources.audio_client);

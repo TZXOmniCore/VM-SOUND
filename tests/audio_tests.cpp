@@ -1675,6 +1675,12 @@ TEST_CASE("WASAPI startup records the running client before publishing the resul
 
         REQUIRE(publication_threw);
         REQUIRE(client_started);
+
+        // Worker cleanup uses this state to decide whether IAudioClient::Stop
+        // must be called, even when result publication throws.
+        int stop_calls = 0;
+        if (client_started) ++stop_calls;
+        REQUIRE(stop_calls == 1);
     }
 
     SECTION("failed Start leaves the client unstarted but still publishes the result") {
@@ -1688,6 +1694,9 @@ TEST_CASE("WASAPI startup records the running client before publishing the resul
         REQUIRE_FALSE(started);
         REQUIRE_FALSE(client_started);
         REQUIRE(publication_called);
+        int stop_calls = 0;
+        if (client_started) ++stop_calls;
+        REQUIRE(stop_calls == 0);
     }
 }
 

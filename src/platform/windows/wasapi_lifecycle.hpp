@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 #include <utility>
 
 namespace vmsound::audio::detail {
@@ -36,6 +38,27 @@ template <typename Record>
     if (failure_already_published) return false;
     std::forward<Record>(record)();
     return true;
+}
+
+enum class WasapiWaitOutcome {
+    StopSignaled,
+    RenderSignaled,
+    Timeout,
+    Failed,
+    Unexpected
+};
+
+[[nodiscard]] constexpr WasapiWaitOutcome classify_wasapi_wait_result(
+    std::uint32_t wait_result,
+    std::uint32_t stop_object,
+    std::uint32_t render_object,
+    std::uint32_t timeout_result,
+    std::uint32_t failed_result) noexcept {
+    if (wait_result == stop_object) return WasapiWaitOutcome::StopSignaled;
+    if (wait_result == render_object) return WasapiWaitOutcome::RenderSignaled;
+    if (wait_result == timeout_result) return WasapiWaitOutcome::Timeout;
+    if (wait_result == failed_result) return WasapiWaitOutcome::Failed;
+    return WasapiWaitOutcome::Unexpected;
 }
 
 [[nodiscard]] constexpr bool wasapi_should_stop_render_worker(

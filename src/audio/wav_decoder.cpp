@@ -399,6 +399,16 @@ Result<DecodedAudioClip> decode_wav_file(
         return validation_error("WAV max_channels must be between 1 and 64.");
     }
 
+    // Filesystem paths can contain embedded NUL code units even though the
+    // underlying OS APIs treat NUL as the end of the path. Reject them before
+    // opening so the file actually accessed cannot differ from the supplied
+    // path value.
+    const auto& native_path = path.native();
+    if (native_path.find(std::filesystem::path::value_type{}) !=
+        std::filesystem::path::string_type::npos) {
+        return validation_error("WAV path must not contain embedded NUL characters.");
+    }
+
 #ifdef _WIN32
     try {
         // Determine the size and read the contents through the same open

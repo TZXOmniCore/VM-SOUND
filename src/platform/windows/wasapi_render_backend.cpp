@@ -875,12 +875,15 @@ struct WasapiRenderBackend::Impl final {
                     "IAudioRenderClient::ReleaseBuffer(initial null buffer)", initial_release_result)
                 : "IAudioRenderClient::GetBuffer(initial silence) returned a null buffer; "
                   "the acquired buffer was released silently.";
-            report_initialization_failure(message);
+            report_initialization_failure(
+                message,
+                !initial_release_succeeded ? initial_release_result : E_POINTER);
             return false;
         }
         if (!initial_release_succeeded) {
             report_initialization_failure(
-                describe_hresult("IAudioRenderClient::ReleaseBuffer(initial silence)", initial_release_result), initial_release_result);
+                describe_hresult("IAudioRenderClient::ReleaseBuffer(initial silence)", initial_release_result),
+                initial_release_result);
             return false;
         }
         return true;

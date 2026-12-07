@@ -1786,3 +1786,66 @@ TEST_CASE("WASAPI wait result classification separates all worker outcomes") {
         WasapiWaitOutcome::Unexpected);
 }
 
+
+TEST_CASE("WASAPI cleanup wrapper contains failures in noexcept worker cleanup") {
+    using vmsound::audio::detail::run_wasapi_cleanup_noexcept;
+
+    SECTION("successful cleanup does not report a failure") {
+        int cleanup_calls = 0;
+        int failure_calls = 0;
+        const bool succeeded = run_wasapi_cleanup_noexcept(
+            [&] {
+                ++cleanup_calls;
+                return true;
+            },
+            [&] { ++failure_calls; });
+
+        REQUIRE(succeeded);
+        REQUIRE(cleanup_calls == 1);
+        REQUIRE(failure_calls == 0);
+    }
+
+    SECTION("failed cleanup reports exactly once and returns failure") {
+        int cleanup_calls = 0;
+        int failure_calls = 0;
+        const bool succeeded = run_wasapi_cleanup_noexcept(
+            [&] {
+                ++cleanup_calls;
+                return false;
+            },
+            [&] { ++failure_calls; });
+
+        REQUIRE_FALSE(succeeded);
+        REQUIRE(cleanup_calls == 1);
+        REQUIRE(failure_calls == 1);
+    }
+
+    SECTION("an exception from cleanup is contained and reported") {
+        int cleanup_calls = 0;
+        int failure_calls = 0;
+        const bool succeeded = run_wasapi_cleanup_noexcept(
+            [&]() -> bool {
+                ++cleanup_calls;
+                throw std::runtime_error("simulated cleanup exception");
+            },
+            [&] { ++failure_calls; });
+
+        REQUIRE_FALSE(succeeded);
+        REQUIRE(cleanup_calls == 1);
+        REQUIRE(failure_calls == 1);
+    }
+
+    SECTION("an exception from diagnostic reporting cannot escape cleanup") {
+        int failure_calls = 0;
+        const bool succeeded = run_wasapi_cleanup_noexcept(
+            [] { return false; },
+            [&] {
+                ++failure_calls;
+                throw std::runtime_error("simulated diagnostic allocation failure");
+            });
+
+        REQUIRE_FALSE(succeeded);
+        REQUIRE(failure_calls == 1);
+    }
+}
+

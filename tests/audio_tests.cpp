@@ -1700,3 +1700,52 @@ TEST_CASE("WASAPI startup records the running client before publishing the resul
     }
 }
 
+
+TEST_CASE("WASAPI failure retention never overwrites the first published failure") {
+    using vmsound::audio::AudioBackendFailureKind;
+    using vmsound::audio::detail::record_wasapi_failure_once;
+
+    SECTION("an emergency failure without a diagnostic still owns the first-failure slot") {
+        bool runtime_failed = true;
+        std::string runtime_error;
+        auto failure_kind = AudioBackendFailureKind::Other;
+
+        const bool cleanup_failure_recorded = record_wasapi_failure_once(
+            runtime_failed,
+            [&] {
+                runtime_error = "IAudioClient::Stop failed";
+                failure_kind = AudioBackendFailureKind::DeviceInvalidated;
+            });
+
+        REQUIRE_FALSE(cleanup_failure_recorded);
+        REQUIRE(runtime_error.empty());
+        REQUIRE(failure_kind == AudioBackendFailureKind::Other);
+    }
+
+    SECTION("a later cleanup HRESULT cannot replace an earlier diagnostic or category") {
+        bool runtime_failed = false;
+        std::string runtime_error;
+        auto failure_kind = AudioBackendFailureKind::None;
+
+        const bool first_failure_recorded = record_wasapi_failure_once(
+            runtime_failed,
+            [&] {
+                runtime_error = "IAudioClient::GetCurrentPadding failed";
+                failure_kind = AudioBackendFailureKind::ResourcesInvalidated;
+            });
+        runtime_failed = true;
+
+        const bool cleanup_failure_recorded = record_wasapi_failure_once(
+            runtime_failed,
+            [&] {
+                runtime_error = "IAudioClient::Stop failed";
+                failure_kind = AudioBackendFailureKind::ServiceNotRunning;
+            });
+
+        REQUIRE(first_failure_recorded);
+        REQUIRE_FALSE(cleanup_failure_recorded);
+        REQUIRE(runtime_error == "IAudioClient::GetCurrentPadding failed");
+        REQUIRE(failure_kind == AudioBackendFailureKind::ResourcesInvalidated);
+    }
+}
+

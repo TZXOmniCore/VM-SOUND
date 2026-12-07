@@ -124,7 +124,7 @@ struct WasapiRenderBackend::Impl final {
     bool start_completed{false};
     bool start_succeeded{false};
     std::string start_error;
-    bool stop_requested{false};
+    std::atomic_bool stop_requested{false};
     std::string runtime_error;
     std::atomic_bool runtime_failed{false};
     std::atomic<AudioBackendFailureKind> runtime_failure{AudioBackendFailureKind::None};
@@ -184,7 +184,7 @@ struct WasapiRenderBackend::Impl final {
             start_completed = false;
             start_succeeded = false;
             start_error.clear();
-            stop_requested = false;
+            stop_requested.store(false, std::memory_order_release);
             runtime_error.clear();
             runtime_failure.store(AudioBackendFailureKind::None, std::memory_order_release);
             runtime_failed.store(false, std::memory_order_release);
@@ -255,7 +255,7 @@ struct WasapiRenderBackend::Impl final {
         {
             std::scoped_lock lock(mutex);
             if (worker.joinable()) {
-                stop_requested = true;
+                stop_requested.store(true, std::memory_order_release);
                 // The worker clears/closes this handle under this same mutex.
                 // A bounded wait in render_loop() is the fallback if SetEvent fails.
                 if (stop_event != nullptr && !SetEvent(stop_event)) {
@@ -529,9 +529,8 @@ struct WasapiRenderBackend::Impl final {
         return true;
     }
 
-    [[nodiscard]] bool stop_was_requested() {
-        std::scoped_lock lock(mutex);
-        return stop_requested;
+    [[nodiscard]] bool stop_was_requested() const noexcept {
+        return stop_requested.load(std::memory_order_acquire);
     }
 
     void render_loop(const WorkerResources& resources) {
@@ -818,8 +817,10 @@ struct WasapiRenderBackend::Impl final {
         bool cancelled = false;
         {
             std::unique_lock lock(mutex);
-            condition.wait(lock, [this] { return start_requested || stop_requested; });
-            cancelled = stop_requested;
+            condition.wait(lock, [this] {
+                return start_requested || stop_requested.load(std::memory_order_acquire);
+            });
+            cancelled = stop_requested.load(std::memory_order_acquire);
             if (cancelled) {
                 start_completed = true;
                 start_succeeded = false;

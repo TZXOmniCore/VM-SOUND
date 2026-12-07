@@ -1313,6 +1313,35 @@ TEST_CASE("WASAPI completion waits recheck after a missed emergency notification
         REQUIRE(worker_failed);
         REQUIRE(wait_calls == 2);
     }
+
+    SECTION("worker start-request wait observes stop after a missed notification") {
+        bool start_requested = false;
+        bool stop_requested = false;
+        int wait_calls = 0;
+
+        wait_for_wasapi_completion(
+            [&] {
+                return wasapi_start_request_wait_completed(start_requested, stop_requested);
+            },
+            [&] {
+                ++wait_calls;
+                // Model stop being published between predicate evaluation and
+                // the condition-variable sleep; the next timed recheck sees it.
+                if (wait_calls == 2) stop_requested = true;
+            });
+
+        REQUIRE(stop_requested);
+        REQUIRE_FALSE(start_requested);
+        REQUIRE(wait_calls == 2);
+    }
+
+    SECTION("worker start-request wait returns immediately for an existing start request") {
+        int wait_calls = 0;
+        wait_for_wasapi_completion(
+            [] { return wasapi_start_request_wait_completed(true, false); },
+            [&] { ++wait_calls; });
+        REQUIRE(wait_calls == 0);
+    }
 }
 
 TEST_CASE("WASAPI initialization wait observes emergency worker failure without a diagnostic") {

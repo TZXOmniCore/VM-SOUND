@@ -1649,6 +1649,44 @@ TEST_CASE("Audio engine exposes asynchronous backend failure and remains stoppab
     REQUIRE(backend.shutdown_count == 1);
 }
 
+TEST_CASE("Audio engine can reinitialize after an asynchronous backend failure") {
+    using namespace vmsound::audio;
+
+    FakeAudioBackend backend;
+    DoublingProcessor processor;
+    AudioEngine engine(backend, processor);
+    const AudioDeviceConfig config{48000.0, 256U, 0U, 2U};
+
+    REQUIRE(engine.start(config));
+    REQUIRE(engine.state() == AudioEngineState::Running);
+
+    // An asynchronous worker failure changes the externally visible state,
+    // but stop() must still use the internal Running lifecycle to join it.
+    backend.runtime_failure = AudioBackendFailureKind::DeviceInvalidated;
+    backend.runtime_failed = true;
+    REQUIRE(engine.state() == AudioEngineState::Failed);
+
+    const auto failed_stop = engine.stop();
+    REQUIRE_FALSE(failed_stop);
+    REQUIRE(engine.state() == AudioEngineState::Stopped);
+    REQUIRE_FALSE(backend.initialized);
+    REQUIRE_FALSE(backend.running);
+    REQUIRE(backend.shutdown_count == 1);
+
+    // initialize() must reset the old backend failure and the engine must
+    // accept a fresh start after the previous worker has been shut down.
+    REQUIRE(engine.start(config));
+    REQUIRE(engine.state() == AudioEngineState::Running);
+    REQUIRE(engine.failure_kind() == AudioBackendFailureKind::None);
+    REQUIRE(backend.initialized);
+    REQUIRE(backend.running);
+    REQUIRE(backend.start_calls == 2);
+
+    REQUIRE(engine.stop());
+    REQUIRE(engine.state() == AudioEngineState::Stopped);
+    REQUIRE(backend.shutdown_count == 2);
+}
+
 TEST_CASE("Audio engine contains backend exceptions and restores a retryable state") {
     using namespace vmsound::audio;
 

@@ -45,6 +45,20 @@ AudioClipPlaybackProcessor::create(DecodedAudioClip clip) {
             "layout-aware multichannel downmix is not implemented.");
     }
 
+    // DecodedAudioClip is a public value type and may be constructed without
+    // passing through decode_wav(), which sanitizes non-finite Float32 input.
+    // Reject those samples here so NaN/Inf cannot propagate through the FIR
+    // accumulator or leak into backends that do not sanitize their output.
+    const bool has_only_finite_samples = std::all_of(
+        clip.interleaved_samples.begin(),
+        clip.interleaved_samples.end(),
+        [](float sample) noexcept { return std::isfinite(sample); });
+    if (!has_only_finite_samples) {
+        return core::Result<std::unique_ptr<AudioClipPlaybackProcessor>>::failure(
+            core::ErrorCode::Validation,
+            "Clip playback requires finite Float32 sample values.");
+    }
+
     try {
         auto immutable_clip =
             std::make_shared<const DecodedAudioClip>(std::move(clip));

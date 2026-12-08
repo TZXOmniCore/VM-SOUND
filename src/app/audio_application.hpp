@@ -103,6 +103,11 @@ public:
     [[nodiscard]] std::optional<bool> track_solo(
         std::string_view track_id) const noexcept;
 
+    [[nodiscard]] std::optional<float> track_peak_level(
+        std::string_view track_id) const noexcept;
+    [[nodiscard]] std::optional<float> track_rms_level(
+        std::string_view track_id) const noexcept;
+
     [[nodiscard]] std::optional<std::uint64_t> track_position_frames(
         std::string_view track_id) const noexcept;
     [[nodiscard]] std::optional<std::uint64_t> track_duration_frames(

@@ -70,7 +70,11 @@ core::Result<void> AudioGraphProcessor::remove_track(std::size_t index) {
 }
 
 core::Result<void> AudioGraphProcessor::prepare(const AudioDeviceConfig& config) {
-    prepared_ = false;
+    if (prepared_) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "Audio graph must be released before preparing it again.");
+    }
     clear_track_meters();
 
     if (!config.is_valid()) {
@@ -95,21 +99,25 @@ core::Result<void> AudioGraphProcessor::prepare(const AudioDeviceConfig& config)
 
             const auto child_prepared = track.processor->prepare(config);
             if (!child_prepared) {
-                return core::Result<void>::failure(
-                    child_prepared.error().code,
+                const std::string message =
                     "Unable to prepare audio graph track " + std::to_string(index) +
-                        ": " + child_prepared.error().message);
+                    ": " + child_prepared.error().message;
+                release();
+                return core::Result<void>::failure(child_prepared.error().code, message);
             }
         }
     } catch (const std::bad_alloc&) {
+        release();
         return core::Result<void>::failure(
             core::ErrorCode::Internal,
             "Insufficient memory to prepare audio graph track buffers.");
     } catch (const std::exception& exception) {
-        return core::Result<void>::failure(
-            core::ErrorCode::Internal,
-            std::string("Audio graph preparation failed: ") + exception.what());
+        const std::string message =
+            std::string("Audio graph preparation failed: ") + exception.what();
+        release();
+        return core::Result<void>::failure(core::ErrorCode::Internal, message);
     } catch (...) {
+        release();
         return core::Result<void>::failure(
             core::ErrorCode::Internal,
             "Audio graph preparation failed with an unknown exception.");
@@ -126,6 +134,7 @@ void AudioGraphProcessor::release() noexcept {
     prepared_config_ = AudioDeviceConfig{};
     for (std::size_t index = 0U; index < track_count_; ++index) {
         auto& track = tracks_[index];
+        track.processor->release();
         for (auto& channel_buffer : track.scratch) {
             std::vector<float>().swap(channel_buffer);
         }

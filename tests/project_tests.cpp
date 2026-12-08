@@ -155,3 +155,21 @@ TEST_CASE("Project codec rejects invalid clip region references and ranges") {
     const auto source_overflow = ProjectCodec::validate(document);
     REQUIRE_FALSE(source_overflow);
 }
+
+
+TEST_CASE("Project codec rejects track gain outside the actual mixer range") {
+    using namespace vmsound::projects;
+    auto document = make_project();
+
+    document.tracks.front().gain_db = -90.0F;
+    REQUIRE(ProjectCodec::validate(document));
+
+    document.tracks.front().gain_db = 12.0F;
+    REQUIRE(ProjectCodec::validate(document));
+
+    document.tracks.front().gain_db = -90.01F;
+    REQUIRE_FALSE(ProjectCodec::validate(document));
+
+    document.tracks.front().gain_db = 12.01F;
+    REQUIRE_FALSE(ProjectCodec::validate(document));
+}

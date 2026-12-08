@@ -38,7 +38,8 @@ Implemented in the branch:
 - `AudioEngine` calls processor preparation with the actual negotiated device format before callback delivery.
 - An atomic callback-ready gate keeps processing silent through initialization/preparation and is closed before stop/shutdown.
 - A processor `release()` lifecycle hook frees prepared DSP resources after callback join; failed preparation/start paths roll back resources, and graph teardown releases only children whose preparation was attempted.
-- `AudioClipPlaybackProcessor` is now registered in the branch and can be inserted as a graph track; it includes immutable decoded mono/stereo clip ownership, transport/seek and a precomputed sinc resampler.
+- `AudioClipPlaybackProcessor` is registered in the branch and can be inserted as a graph track; it includes immutable decoded mono/stereo clip ownership, transport/seek and a precomputed sinc resampler.
+- `AudioTimelineTrackProcessor` schedules up to 64 regions per track using project-frame positions, converts the timeline clock to the active device sample rate, sums overlaps and preserves silent gaps. Regions share immutable decoded media assets.
 - Clip playback releases its resampler table and resets transport through `release()`; graph-level tests cover clip-to-track-to-mixer output.
 - 20 graph tests, 5 new AudioEngine preparation/release/rollback/callback-gate tests, and 21 clip playback tests (including 3 graph integration/lifecycle cases).
 

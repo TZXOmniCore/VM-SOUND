@@ -50,6 +50,7 @@ AudioEngine::~AudioEngine() {
     if (state() == AudioEngineState::Running) {
         (void)stop();
     } else if (backend_initialized_) {
+        callback_ready_.store(false, std::memory_order_release);
         backend_.shutdown();
         backend_initialized_ = false;
     }
@@ -64,6 +65,7 @@ Result<void> AudioEngine::start(const AudioDeviceConfig& config) {
     if (!state_.compare_exchange_strong(expected, AudioEngineState::Starting, std::memory_order_acq_rel)) {
         return Result<void>::failure(ErrorCode::InvalidState, "Audio engine is not stopped.");
     }
+    callback_ready_.store(false, std::memory_order_release);
 
     const auto initialized = invoke_backend(
         [this, &config] {
@@ -108,9 +110,11 @@ Result<void> AudioEngine::start(const AudioDeviceConfig& config) {
     // Published before the backend may invoke the callback and immutable until
     // stop() has joined the backend's audio thread.
     active_sample_rate_ = actual_config.sample_rate;
+    callback_ready_.store(true, std::memory_order_release);
 
     const auto started = invoke_backend([this] { return backend_.start(); }, "start");
     if (!started) {
+        callback_ready_.store(false, std::memory_order_release);
         backend_.shutdown();
         backend_initialized_ = false;
         state_.store(AudioEngineState::Stopped, std::memory_order_release);
@@ -130,6 +134,10 @@ Result<void> AudioEngine::stop() {
         return Result<void>::failure(ErrorCode::InvalidState, "Audio engine cannot stop from its current state.");
     }
 
+    // Close callback delivery before asking the backend to stop. Its stop and
+    // shutdown contract must join any callback that already passed this gate.
+    callback_ready_.store(false, std::memory_order_release);
+
     // Even when stop reports/throws an error, shutdown must quiesce callbacks.
     // Backend contract: shutdown is safe after partial stop and is noexcept.
     const auto stopped = invoke_backend([this] { return backend_.stop(); }, "stop");
@@ -145,7 +153,8 @@ Result<void> AudioEngine::stop() {
 
 void AudioEngine::audio_callback(void* user_data, const AudioCallbackData& data) noexcept {
     auto* engine = static_cast<AudioEngine*>(user_data);
-    if (engine == nullptr) {
+    if (engine == nullptr ||
+        !engine->callback_ready_.load(std::memory_order_acquire)) {
         if (data.output_channels != nullptr) {
             for (std::uint32_t channel = 0; channel < data.output_channel_count; ++channel) {
                 if (data.output_channels[channel] != nullptr) {

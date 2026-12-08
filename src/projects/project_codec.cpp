@@ -49,8 +49,8 @@ Result<void> ProjectCodec::validate(const ProjectDocument& document) {
         if (auto r = validate_text(track.name, 128, "Track name"); !r) return r;
         if (!track_ids.insert(track.id).second)
             return Result<void>::failure(ErrorCode::Validation, "Track ids must be unique.");
-        if (!std::isfinite(track.gain_db) || track.gain_db < -120.0F || track.gain_db > 24.0F)
-            return Result<void>::failure(ErrorCode::Validation, "Track gain must be between -120 and +24 dB.");
+        if (!std::isfinite(track.gain_db) || track.gain_db < -90.0F || track.gain_db > 12.0F)
+            return Result<void>::failure(ErrorCode::Validation, "Track gain must be between -90 and +12 dB.");
         if (!std::isfinite(track.pan) || track.pan < -1.0F || track.pan > 1.0F)
             return Result<void>::failure(ErrorCode::Validation, "Track pan must be between -1 and +1.");
     }

@@ -6,7 +6,7 @@
 - A schema-validated `ProjectDocument`.
 - A map of immutable, already-decoded `DecodedAudioClip` assets, keyed by the project media asset ID.
 
-The media loader and factory are separate control-plane stages. `ProjectMediaAssetLoader` canonicalizes referenced WAV paths under the project root, verifies the resolved file remains inside that root (including after symlink resolution), decodes under configured file/memory/channel limits, verifies audio metadata and caches identical canonical files. It skips media assets that no timeline region references. All file operations and decoding run on the calling control or worker thread, never on the audio callback.
+The media loader and factory are separate control-plane stages. `ProjectMediaAssetLoader` canonicalizes referenced WAV paths under the project root, verifies the resolved file remains inside that root (including after symlink resolution), decodes under configured per-file limits and a configurable 2 GiB aggregate decoded-sample-payload budget, verifies audio metadata and caches identical canonical files. The aggregate budget counts each unique canonical WAV payload once. It skips media assets that no timeline region references. All file operations and decoding run on the calling control or worker thread, never on the audio callback.
 
 The factory itself does not resolve file paths, open files or decode PCM; it consumes the resulting immutable decoded-asset map.
 

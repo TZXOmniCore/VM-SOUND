@@ -71,6 +71,7 @@ core::Result<void> AudioGraphProcessor::remove_track(std::size_t index) {
 
 core::Result<void> AudioGraphProcessor::prepare(const AudioDeviceConfig& config) {
     prepared_ = false;
+    clear_track_meters();
 
     if (!config.is_valid()) {
         return core::Result<void>::failure(
@@ -130,6 +131,7 @@ void AudioGraphProcessor::release() noexcept {
         }
         track.output_channels = {nullptr, nullptr};
     }
+    clear_track_meters();
 }
 
 MixerChannel& AudioGraphProcessor::track_channel(std::size_t index) {

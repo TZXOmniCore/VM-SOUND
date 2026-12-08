@@ -215,3 +215,34 @@ TEST_CASE("Project media loader validates root and decoder limits") {
     REQUIRE_FALSE(invalid_limit);
     REQUIRE(invalid_limit.error().code == vmsound::core::ErrorCode::InvalidArgument);
 }
+
+
+TEST_CASE("Project media loader rejects symlinks that resolve outside project root") {
+    ScopedProjectDirectory directory;
+    const auto outside_path = directory.path().parent_path() /
+        (directory.path().filename().string() + "-outside.wav");
+    const auto samples = make_pcm16_mono_wav({0x4000, -0x4000});
+    write_bytes(outside_path, samples);
+
+    std::error_code symlink_error;
+    std::filesystem::create_symlink(
+        outside_path,
+        directory.path() / "Media" / "escape.wav",
+        symlink_error);
+    if (symlink_error) {
+        std::error_code ignored;
+        std::filesystem::remove(outside_path, ignored);
+        SKIP("Symbolic-link creation is unavailable in this Windows test environment.");
+    }
+
+    auto document = make_media_project();
+    document.assets.front().relative_path = "Media/escape.wav";
+    const auto loaded = vmsound::projects::ProjectMediaAssetLoader::load(
+        directory.path(), document);
+
+    std::error_code ignored;
+    std::filesystem::remove(outside_path, ignored);
+
+    REQUIRE_FALSE(loaded);
+    REQUIRE(loaded.error().code == vmsound::core::ErrorCode::Validation);
+}

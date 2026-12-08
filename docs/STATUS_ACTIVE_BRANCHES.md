@@ -1,0 +1,77 @@
+# VM SOUND — active draft branches
+
+Last updated: 2026-12-08
+
+This document distinguishes code committed to draft branches from code integrated into `main`. A GitHub commit or an open pull request is not evidence of a validated or released product feature.
+
+## Pull request #6 — Stereo Mixer Core
+
+Branch: `feature/mixer-core-main`  
+Base: `main`  
+State: Draft, open, not integrated.
+
+Implemented in the branch:
+- Fixed-capacity 32-channel stereo summing.
+- Per-channel gain, pan, mute, solo, Peak and RMS.
+- Double-precision accumulation with finite Float32 output bounding.
+- Atomic publication of coherent left/right pan coefficients.
+- Explicit invalid-input and over-capacity status results.
+- 13 Catch2 regression cases.
+
+Validation:
+- An isolated local C++20 compile/smoke check was reported for an earlier mixer revision.
+- The latest recorded Windows Actions run for the mixer branch failed. GitHub returned no job-step information and the job log endpoint returned 404, so the failure cause is undiagnosed.
+- No successful MSVC/CTest validation is established for the current branch head.
+
+## Pull request #7 — Audio Graph and Processor Preparation
+
+Branch: `feature/audio-graph-core`  
+Base: `feature/mixer-core-main`  
+State: Draft, open, not integrated.
+
+Implemented in the branch:
+- A 32-track source graph with graph-owned, preallocated planar scratch buffers and a separate preallocated stereo master stage.
+- Control-thread track add/remove with mixer-control compaction; independent master gain, pan, mute and Peak/RMS controls after track summing.
+- Block chunking, capture-input pointer offsets and per-track mixer controls.
+- Fail-closed output for invalid callback formats and missing configured capture buffers.
+- A default `IAudioProcessor::prepare()` control-thread hook.
+- `AudioEngine` calls processor preparation with the actual negotiated device format before callback delivery.
+- An atomic callback-ready gate keeps processing silent through initialization/preparation and is closed before stop/shutdown.
+- A processor `release()` lifecycle hook frees prepared DSP resources after callback join; failed preparation/start paths roll back resources, and graph teardown releases only children whose preparation was attempted.
+- `AudioClipPlaybackProcessor` is registered in the branch and can be inserted as a graph track; it includes immutable decoded mono/stereo clip ownership, transport/seek and a precomputed sinc resampler.
+- `AudioTimelineTrackProcessor` schedules up to 64 regions per track using project-frame positions, converts the timeline clock to the active device sample rate, sums overlaps and preserves silent gaps. Regions share immutable decoded media assets.
+- Clip playback releases its resampler table and resets transport through `release()`; graph-level tests cover clip-to-track-to-mixer output.
+- Project schema 2 persists region IDs, media-asset references, timeline starts, source offsets and lengths in frames. Schema 1 migrates to empty region lists without inventing clip positions.
+- `ProjectMediaAssetLoader` loads only referenced WAV assets from the project root, canonicalizes paths to reject traversal and symlink escapes, applies per-file decoder limits plus a configurable 2 GiB aggregate decoded-sample-payload budget, validates sample rate/channel/duration metadata and shares decoded storage for duplicate canonical files.
+- `ProjectAudioGraphFactory` converts a validated project plus decoded immutable assets into graph-owned runtime timeline tracks, restoring mixer controls and rejecting missing/mismatched media or more than 32 runtime tracks. It indexes asset IDs once and returns non-owning timeline bindings for control-thread transport.
+- `AudioApplication::create_for_project()` now orchestrates canonical project resolution, project deserialization, secure WAV loading, graph construction and transfer of graph ownership into `AudioRuntimeService`. The application retains the document and stable track bindings after moving the processor owner.
+- `create_default_for_project()` uses the platform backend factory for the same project-opening sequence.
+- Project transport is exposed by stable track ID through play, pause, stop and frame-seek operations; position, duration and playback-state queries are available to the control/UI layer.
+- Runtime track bindings now include the owning graph's stable MixerChannel pointer. AudioApplication exposes validated gain/pan setters, mute/solo setters and parameter getters by track ID; parameter writes use the mixer's atomic publication path and are safe while rendering.
+- Added the missing `AudioTimelineTrackProcessor::seek_to_frame()` definition. It validates preparation and timeline bounds, then publishes a lock-free seek request for the next audio process boundary.
+- 2 project-application integration tests, 20 graph tests, 5 new AudioEngine preparation/release/rollback/callback-gate tests, 21 clip playback tests, 13 timeline tests, 9 project persistence/migration tests, 6 project-to-runtime factory tests and 10 project media-loader tests.
+
+Validation:
+- The fetched AudioEngine implementation, including `release()`, was compiled as an isolated C++20 translation unit against minimal interface/support stubs with `-Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror`; a runtime harness passed callback suppression during initialization, negotiated-rate publication, preparation, normal callback delivery, resource release and shutdown.
+- The graph translation unit was syntax-compiled in an earlier isolated stub build.
+- The project runtime factory and secure media-loader translation units were also syntax-compiled with GCC 14.2 as isolated C++20 units against minimal interface stubs using `-Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror`. These isolated checks do not replace a full repository build or compile against the integrated production headers.
+- The 20 graph tests, 5 new AudioEngine tests, 21 clip playback tests, 13 timeline tests, 9 project codec/store tests, 6 project runtime factory tests and 10 project media-loader tests have not been executed. Across the ten CMake test files, 126 Catch2 cases are registered; this is a test inventory, not a passing test result.
+- The Windows CI workflow is configured to run on pull requests targeting `main`. PR #7 currently targets the mixer feature branch, so no CI run is expected for this stacked review branch.
+- The application-level project-opening and transport changes were added after the isolated checks above; those latest changes have not yet been compiled or run against the complete production headers.
+- No MSVC/CTest validation is established for this branch.
+
+## Pull request #3 — Clip Playback
+
+Branch: `feature/clip-playback`  
+Base: `main`  
+State: Open, not integrated.
+
+The branch is the source of the decoded-clip playback implementation now copied into PR #7, including transport/seek, sample-rate conversion and its playback tests. PR #7 adds the processor release hook and the clip-to-track graph integration tests.
+
+The processor-preparation and AudioEngine files still overlap. The clip playback files also exist in both draft branches, with PR #7 carrying the new release implementation and graph integration. Their merge order and final diff must be reconciled before integrating either branch; do not merge them independently without reviewing that overlap.
+
+## Current integration boundary
+
+None of the mixer, graph or clip-playback draft branches should be counted as fully integrated product features while their pull requests remain open and their current Windows validation gates are incomplete.
+
+The graph currently supports stereo source tracks and frame-addressed multi-region timeline tracks. It still has no visual editor, region fades, time-stretching, clip automation, buses, sends, sidechains, plugin host, effect rack or GUI. Those are subsequent implementation layers.

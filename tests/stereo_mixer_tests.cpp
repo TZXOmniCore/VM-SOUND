@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <stdexcept>
 
 using vmsound::audio::MixerChannelInput;
 using vmsound::audio::StereoMixer;
@@ -89,6 +90,74 @@ TEST_CASE("Stereo mixer clears the available output and meters when one output i
     REQUIRE(output[1] == 0.0F);
     REQUIRE(mixer.channel(0U).peak_level() == 0.0F);
     REQUIRE(mixer.channel(0U).rms_level() == 0.0F);
+}
+
+TEST_CASE("Muted solo strips do not silence other audible channels") {
+    StereoMixer mixer;
+    const std::array<float, 1U> first{0.25F};
+    const std::array<float, 1U> second{0.5F};
+    const MixerChannelInput inputs[]{{first.data(), nullptr, true},
+                                     {second.data(), nullptr, true}};
+    std::array<float, 1U> left{};
+    std::array<float, 1U> right{};
+
+    mixer.channel(0U).set_muted(true);
+    mixer.channel(0U).set_solo(true);
+    mixer.process(inputs, 2U, left.data(), right.data(), 1U);
+
+    constexpr float center_gain = 0.70710678F;
+    REQUIRE(std::fabs(left[0] - second[0] * center_gain) < 1.0e-6F);
+    REQUIRE(mixer.channel(0U).peak_level() == 0.0F);
+}
+
+TEST_CASE("Stereo mixer clamps numeric overflow and keeps output and meters finite") {
+    StereoMixer mixer;
+    mixer.channel(0U).set_gain_db(12.0F);
+    mixer.channel(1U).set_gain_db(12.0F);
+
+    const float maximum = std::numeric_limits<float>::max();
+    const std::array<float, 1U> source{maximum};
+    const MixerChannelInput inputs[]{{source.data(), nullptr, true},
+                                     {source.data(), nullptr, true}};
+    std::array<float, 1U> left{};
+    std::array<float, 1U> right{};
+
+    mixer.process(inputs, 2U, left.data(), right.data(), 1U);
+
+    REQUIRE(std::isfinite(left[0]));
+    REQUIRE(std::isfinite(right[0]));
+    REQUIRE(left[0] == maximum);
+    REQUIRE(right[0] == maximum);
+    REQUIRE(std::isfinite(mixer.channel(0U).peak_level()));
+    REQUIRE(std::isfinite(mixer.channel(0U).rms_level()));
+}
+
+TEST_CASE("Stereo mixer rejects invalid channel indices instead of aliasing channel 31") {
+    StereoMixer mixer;
+    REQUIRE_THROWS_AS(mixer.channel(vmsound::audio::maximum_mixer_channels),
+                      std::out_of_range);
+
+    const StereoMixer& const_mixer = mixer;
+    REQUIRE_THROWS_AS(const_mixer.channel(vmsound::audio::maximum_mixer_channels),
+                      std::out_of_range);
+}
+
+TEST_CASE("Stereo mixer normalizes non-finite control values") {
+    StereoMixer mixer;
+    mixer.channel(0U).set_gain_db(std::numeric_limits<float>::quiet_NaN());
+    mixer.channel(0U).set_pan(std::numeric_limits<float>::infinity());
+
+    REQUIRE(std::fabs(mixer.channel(0U).gain_db()) < 1.0e-5F);
+    REQUIRE(mixer.channel(0U).pan() == 0.0F);
+}
+
+TEST_CASE("Stereo mixer treats identical output pointers as an invalid request") {
+    StereoMixer mixer;
+    std::array<float, 2U> output{7.0F, 7.0F};
+    mixer.process(nullptr, 0U, output.data(), output.data(), output.size());
+
+    REQUIRE(output[0] == 0.0F);
+    REQUIRE(output[1] == 0.0F);
 }
 
 TEST_CASE("Stereo mixer handles empty inputs and rejects channel overflow safely") {

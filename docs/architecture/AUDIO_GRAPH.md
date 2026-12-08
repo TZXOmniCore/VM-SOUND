@@ -41,7 +41,7 @@ This is deliberately narrower than a complete DAW graph. Timeline regions, clip 
 - Track processor order is insertion order. There is no routing graph, dependency scheduling or cycle detection.
 - Stereo output is the only supported graph output layout.
 - The graph is a processing primitive and is not yet wired into the application host or UI.
-- `AudioClipPlaybackProcessor` can be added as a track source and is covered by an in-memory decoded-clip-to-mixer integration test. WAV import still happens on a control/worker thread before the clip is attached; file browsing, asynchronous import and region-based scheduling are not part of this graph primitive.
+- `AudioClipPlaybackProcessor` can be added as a track source and is covered by in-memory decoded-clip-to-mixer integration tests. Playback is rejected until `prepare()` has built its resampler, and `release()` resets transport and frees that table. WAV import still happens on a control/worker thread before the clip is attached; file browsing, asynchronous import and region-based scheduling are not part of this graph primitive.
 
 ## Validation gate
 

@@ -53,12 +53,12 @@ TEST_CASE("Stereo mixer implements mute and solo precedence") {
 
     mixer.channel(0U).set_muted(true);
     mixer.process(inputs, 2U, left.data(), right.data(), 2U);
-    REQUIRE(left[0] == 0.35355339F);
+    REQUIRE(std::fabs(left[0] - 0.35355339F) < 1.0e-6F);
 
     mixer.channel(0U).set_muted(false);
     mixer.channel(0U).set_solo(true);
     mixer.process(inputs, 2U, left.data(), right.data(), 2U);
-    REQUIRE(left[0] == 0.17677669F);
+    REQUIRE(std::fabs(left[0] - 0.17677669F) < 1.0e-6F);
     REQUIRE(mixer.channel(1U).peak_level() == 0.0F);
 }
 

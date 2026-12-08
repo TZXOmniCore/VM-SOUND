@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <cstdlib>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -16,6 +17,12 @@
 #include <system_error>
 #include <utility>
 #include <vector>
+
+#ifdef _WIN32
+#include <Windows.h>
+#else
+#include <unistd.h>
+#endif
 
 namespace {
 
@@ -111,9 +118,36 @@ void append_chunk(
 
 struct TemporaryProject final {
     TemporaryProject() {
-        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-        root = std::filesystem::temp_directory_path() /
-            ("vmsound-app-session-" + std::to_string(stamp));
+#ifdef _WIN32
+        std::array<wchar_t, MAX_PATH + 1U> directory{};
+        const auto directory_length = GetTempPathW(
+            static_cast<DWORD>(directory.size()), directory.data());
+        if (directory_length == 0U || directory_length >= directory.size()) {
+            throw std::runtime_error("Unable to obtain the Windows temporary directory.");
+        }
+
+        std::array<wchar_t, MAX_PATH + 1U> marker{};
+        if (GetTempFileNameW(directory.data(), L"vms", 0U, marker.data()) == 0U) {
+            throw std::runtime_error("Unable to reserve a unique Windows temporary name.");
+        }
+        root = std::filesystem::path(marker.data());
+        root += L".dir";
+        if (CreateDirectoryW(root.c_str(), nullptr) == 0) {
+            (void)DeleteFileW(marker.data());
+            throw std::runtime_error("Unable to create the Windows temporary project directory.");
+        }
+        (void)DeleteFileW(marker.data());
+#else
+        auto pattern =
+            (std::filesystem::temp_directory_path() / "vmsound-app-session-XXXXXX").string();
+        std::vector<char> writable_pattern(pattern.begin(), pattern.end());
+        writable_pattern.push_back('\\0');
+        const auto* created = ::mkdtemp(writable_pattern.data());
+        if (created == nullptr) {
+            throw std::runtime_error("Unable to create a private temporary project directory.");
+        }
+        root = std::filesystem::path(created);
+#endif
         std::filesystem::create_directories(root / "Media");
     }
 

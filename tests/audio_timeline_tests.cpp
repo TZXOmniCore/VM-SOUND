@@ -293,3 +293,26 @@ TEST_CASE("Timeline track rejects unsupported project sample rates") {
     REQUIRE_FALSE(prepare_result);
     REQUIRE(prepare_result.error().code == vmsound::core::ErrorCode::Validation);
 }
+
+
+TEST_CASE("Timeline track replay after EOF restarts from frame zero") {
+    AudioTimelineTrackProcessor timeline(48000U);
+    const auto clip = make_shared_clip({0.25F, 0.5F, -0.25F});
+    REQUIRE(timeline.add_region(clip, 0U, 0U, 3U));
+    REQUIRE(timeline.prepare(stereo_config()));
+    REQUIRE(timeline.play());
+
+    std::array<float, 3U> left{};
+    std::array<float, 3U> right{};
+    std::array<float*, 2U> outputs{left.data(), right.data()};
+    timeline.process({nullptr, outputs.data(), 0U, 2U, 3U, 48000.0});
+    REQUIRE(timeline.state() == TimelinePlaybackState::Finished);
+    REQUIRE(timeline.position_frames() == 3U);
+
+    REQUIRE(timeline.play());
+    timeline.process({nullptr, outputs.data(), 0U, 2U, 3U, 48000.0});
+    REQUIRE(left[0] == 0.25F);
+    REQUIRE(left[1] == 0.5F);
+    REQUIRE(left[2] == -0.25F);
+    REQUIRE(timeline.state() == TimelinePlaybackState::Finished);
+}

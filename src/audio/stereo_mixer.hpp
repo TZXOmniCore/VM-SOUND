@@ -88,7 +88,17 @@ public:
         std::size_t frame_count) noexcept;
 
 private:
+    friend class AudioGraphProcessor;
+
+    void begin_meter_window() noexcept;
+    void end_meter_window() noexcept;
+    void clear_meters() noexcept;
+
     std::array<MixerChannel, maximum_mixer_channels> channels_{};
+    std::array<double, maximum_mixer_channels> meter_window_peak_{};
+    std::array<double, maximum_mixer_channels> meter_window_square_sum_{};
+    std::size_t meter_window_frame_count_{0U};
+    bool meter_window_active_{false}; // Audio-thread-only; graph brackets each device callback.
 };
 
 } // namespace vmsound::audio

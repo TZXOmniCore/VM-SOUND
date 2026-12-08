@@ -37,7 +37,7 @@ Implemented in the branch:
 - A default `IAudioProcessor::prepare()` control-thread hook.
 - `AudioEngine` calls processor preparation with the actual negotiated device format before callback delivery.
 - An atomic callback-ready gate keeps processing silent through initialization/preparation and is closed before stop/shutdown.
-- 15 graph tests, 3 new AudioEngine preparation/rollback tests, and an audio graph contract document.
+- 15 graph tests, 4 new AudioEngine preparation/rollback/callback-gate tests, and an audio graph contract document.
 
 Validation:
 - Isolated C++20 syntax compilation was performed against temporary interface stubs for the graph and engine translation units. This is not a build of the full repository.

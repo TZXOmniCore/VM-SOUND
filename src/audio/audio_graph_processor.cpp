@@ -182,6 +182,16 @@ void AudioGraphProcessor::process(const AudioProcessContext& context) noexcept {
         return;
     }
 
+    for (std::uint32_t input_channel = 0U;
+         input_channel < context.input_channel_count;
+         ++input_channel) {
+        if (context.input_channels[input_channel] == nullptr) {
+            clear_outputs(context);
+            clear_track_meters();
+            return;
+        }
+    }
+
     const auto maximum_block_frames = static_cast<std::size_t>(prepared_config_.block_size);
     const auto total_frames = static_cast<std::size_t>(context.frame_count);
     if (total_frames == 0U) {

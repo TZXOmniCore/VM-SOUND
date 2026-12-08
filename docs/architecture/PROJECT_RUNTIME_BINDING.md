@@ -61,7 +61,7 @@ After the application reports successful start, callers address timeline control
 
 Transport position and transient playback state are deliberately not persisted. Timeline-region editing and project hot-swap are not implemented, so this save operation currently persists mixer controls rather than clip-layout edits.
 
-Transport and lookup operations are control-plane calls and must not be made from the audio callback. Mixer parameter setters publish atomic values and do not lock or allocate in the callback. The current application factory composes one project at creation time; live project replacement/hot-swap and timeline-region editing are not implemented yet. Saving track and master mixer controls is implemented by `save_project()`.
+Transport and lookup operations are control-plane calls and must not be made from the audio callback. Mixer parameter setters publish atomic values and do not lock or allocate in the callback. Live project replacement/hot-swap and timeline-region editing remain future work.
 
 ## Failure handling
 

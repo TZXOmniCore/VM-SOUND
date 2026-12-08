@@ -37,7 +37,7 @@ TEST_CASE("Stereo mixer applies gain and stereo balance without altering centere
     std::array<float, 2U> left{};
     std::array<float, 2U> right{};
 
-    mixer.process(inputs, 1U, left.data(), right.data(), left.size());
+    REQUIRE(mixer.process(inputs, 1U, left.data(), right.data(), left.size()) == MixerProcessResult::Processed);
 
     REQUIRE(std::fabs(left[0] - 0.4F) < 1.0e-5F);
     REQUIRE(std::fabs(right[0] - 0.1F) < 1.0e-5F);
@@ -58,7 +58,7 @@ TEST_CASE("Stereo mixer applies hard-left and hard-right pan to mono sources") {
     REQUIRE(std::fabs(right[0]) < 1.0e-6F);
 
     mixer.channel(0U).set_pan(1.0F);
-    mixer.process(input, 1U, left.data(), right.data(), 1U);
+    REQUIRE(mixer.process(input, 1U, left.data(), right.data(), 1U) == MixerProcessResult::Processed);
     REQUIRE(std::fabs(left[0]) < 1.0e-6F);
     REQUIRE(std::fabs(right[0] - 0.5F) < 1.0e-6F);
 }
@@ -77,7 +77,7 @@ TEST_CASE("Stereo mixer applies mute and solo precedence") {
 
     mixer.channel(0U).set_muted(false);
     mixer.channel(0U).set_solo(true);
-    mixer.process(inputs, 2U, left.data(), right.data(), 2U);
+    REQUIRE(mixer.process(inputs, 2U, left.data(), right.data(), 2U) == MixerProcessResult::Processed);
     REQUIRE(std::fabs(left[0] - 0.17677669F) < 1.0e-6F);
     REQUIRE(mixer.channel(1U).peak_level() == 0.0F);
 }
@@ -164,7 +164,6 @@ TEST_CASE("Stereo mixer rejects invalid channel indices instead of aliasing chan
 TEST_CASE("Stereo mixer reports malformed input arrays and skips malformed channels") {
     StereoMixer mixer;
     const std::array<float, 1U> source{0.5F};
-    const MixerChannelInput malformed_array[]{{source.data(), nullptr, true}};
     std::array<float, 1U> left{2.0F};
     std::array<float, 1U> right{2.0F};
 
@@ -198,7 +197,7 @@ TEST_CASE("Stereo mixer treats identical output pointers as an invalid request")
     REQUIRE(output[1] == 0.0F);
 }
 
-TEST_CASE("Stereo mixer handles empty inputs and caps channel overflow safely") {
+TEST_CASE("Stereo mixer handles empty inputs, accepts 32 channels and rejects 33") {
     StereoMixer mixer;
     std::array<float, 2U> left{1.0F, 1.0F};
     std::array<float, 2U> right{1.0F, 1.0F};
@@ -208,10 +207,20 @@ TEST_CASE("Stereo mixer handles empty inputs and caps channel overflow safely") 
     REQUIRE(right[1] == 0.0F);
 
     std::array<float, 1U> mono{0.25F};
-    std::array<MixerChannelInput, 33U> inputs{};
+    std::array<MixerChannelInput, 32U> inputs{};
     for (auto& input : inputs) input = {mono.data(), nullptr, true};
-    mixer.process(inputs.data(), inputs.size(), left.data(), right.data(), 1U);
-    constexpr float expected_first_32 =
-        32.0F * 0.25F * 0.70710678F;
-    REQUIRE(std::fabs(left[0] - expected_first_32) < 1.0e-5F);
+    REQUIRE(mixer.process(inputs.data(), inputs.size(), left.data(), right.data(), 1U) ==
+            MixerProcessResult::Processed);
+    constexpr float expected_32_channels = 32.0F * 0.25F * 0.70710678F;
+    REQUIRE(std::fabs(left[0] - expected_32_channels) < 1.0e-5F);
+
+    std::array<MixerChannelInput, 33U> too_many_inputs{};
+    for (auto& input : too_many_inputs) input = {mono.data(), nullptr, true};
+    left.fill(1.0F);
+    right.fill(1.0F);
+    REQUIRE(mixer.process(too_many_inputs.data(), too_many_inputs.size(),
+                          left.data(), right.data(), 1U) ==
+            MixerProcessResult::InputCountExceeded);
+    REQUIRE(left[0] == 0.0F);
+    REQUIRE(right[0] == 0.0F);
 }

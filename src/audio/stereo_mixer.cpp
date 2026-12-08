@@ -115,6 +115,27 @@ const MixerChannel& StereoMixer::channel(std::size_t index) const {
     return channels_.at(index);
 }
 
+void StereoMixer::clear_meters() noexcept {
+    meter_window_peak_.fill(0.0);
+    meter_window_square_sum_.fill(0.0);
+    meter_window_frame_count_ = 0U;
+    for (auto& channel_state : channels_) {
+        channel_state.peak_bits_.store(MixerChannel::encode_float(0.0F),
+                                       std::memory_order_relaxed);
+        channel_state.rms_bits_.store(MixerChannel::encode_float(0.0F),
+                                      std::memory_order_relaxed);
+    }
+}
+
+void StereoMixer::begin_meter_window() noexcept {
+    meter_window_active_ = true;
+    clear_meters();
+}
+
+void StereoMixer::end_meter_window() noexcept {
+    meter_window_active_ = false;
+}
+
 MixerProcessResult StereoMixer::process(
     const MixerChannelInput* inputs,
     std::size_t input_count,
@@ -131,26 +152,12 @@ MixerProcessResult StereoMixer::process(
         if (output_right != nullptr && output_right != output_left) {
             std::fill_n(output_right, frame_count, 0.0F);
         }
-        for (auto& channel_state : channels_) {
-            channel_state.peak_bits_.store(MixerChannel::encode_float(0.0F),
-                                            std::memory_order_relaxed);
-            channel_state.rms_bits_.store(MixerChannel::encode_float(0.0F),
-                                          std::memory_order_relaxed);
-        }
+        clear_meters();
         return MixerProcessResult::InvalidOutputBuffers;
     }
 
     std::fill_n(output_left, frame_count, 0.0F);
     std::fill_n(output_right, frame_count, 0.0F);
-
-    const auto clear_meters = [this]() noexcept {
-        for (auto& channel_state : channels_) {
-            channel_state.peak_bits_.store(MixerChannel::encode_float(0.0F),
-                                            std::memory_order_relaxed);
-            channel_state.rms_bits_.store(MixerChannel::encode_float(0.0F),
-                                          std::memory_order_relaxed);
-        }
-    };
 
     if (input_count > maximum_mixer_channels) {
         clear_meters();
@@ -248,21 +255,43 @@ MixerProcessResult StereoMixer::process(
         output_right[frame] = to_finite_float(mix_right);
     }
 
-    for (std::size_t index = 0U; index < maximum_mixer_channels; ++index) {
-        if (index < count && active[index]) {
-            const double rms = std::sqrt(square_sum[index] /
-                                         static_cast<double>(frame_count));
+    if (meter_window_active_) {
+        const auto remaining_frames =
+            std::numeric_limits<std::size_t>::max() - meter_window_frame_count_;
+        meter_window_frame_count_ += std::min(frame_count, remaining_frames);
+
+        for (std::size_t index = 0U; index < maximum_mixer_channels; ++index) {
+            meter_window_peak_[index] = std::max(meter_window_peak_[index], peak[index]);
+            meter_window_square_sum_[index] += square_sum[index];
+
+            const double rms = meter_window_frame_count_ > 0U
+                ? std::sqrt(meter_window_square_sum_[index] /
+                            static_cast<double>(meter_window_frame_count_))
+                : 0.0;
             channels_[index].peak_bits_.store(
-                MixerChannel::encode_float(to_finite_float(peak[index])),
+                MixerChannel::encode_float(to_finite_float(meter_window_peak_[index])),
                 std::memory_order_relaxed);
             channels_[index].rms_bits_.store(
                 MixerChannel::encode_float(to_finite_float(rms)),
                 std::memory_order_relaxed);
-        } else {
-            channels_[index].peak_bits_.store(MixerChannel::encode_float(0.0F),
-                                               std::memory_order_relaxed);
-            channels_[index].rms_bits_.store(MixerChannel::encode_float(0.0F),
-                                              std::memory_order_relaxed);
+        }
+    } else {
+        for (std::size_t index = 0U; index < maximum_mixer_channels; ++index) {
+            if (index < count && active[index]) {
+                const double rms = std::sqrt(square_sum[index] /
+                                             static_cast<double>(frame_count));
+                channels_[index].peak_bits_.store(
+                    MixerChannel::encode_float(to_finite_float(peak[index])),
+                    std::memory_order_relaxed);
+                channels_[index].rms_bits_.store(
+                    MixerChannel::encode_float(to_finite_float(rms)),
+                    std::memory_order_relaxed);
+            } else {
+                channels_[index].peak_bits_.store(MixerChannel::encode_float(0.0F),
+                                                   std::memory_order_relaxed);
+                channels_[index].rms_bits_.store(MixerChannel::encode_float(0.0F),
+                                                  std::memory_order_relaxed);
+            }
         }
     }
 

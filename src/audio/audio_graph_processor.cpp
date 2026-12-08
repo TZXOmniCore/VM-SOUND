@@ -65,6 +65,7 @@ core::Result<void> AudioGraphProcessor::remove_track(std::size_t index) {
     released_channel.set_muted(false);
     released_channel.set_solo(false);
     --track_count_;
+    clear_track_meters();
     return core::Result<void>::success();
 }
 
@@ -78,7 +79,7 @@ core::Result<void> AudioGraphProcessor::prepare(const AudioDeviceConfig& config)
     }
     if (config.output_channels != 2U) {
         return core::Result<void>::failure(
-            core::ErrorCode::UnsupportedVersion,
+            core::ErrorCode::Validation,
             "The initial audio graph supports stereo output devices only.");
     }
 

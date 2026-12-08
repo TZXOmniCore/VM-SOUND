@@ -44,7 +44,25 @@ TEST_CASE("Stereo mixer applies gain and stereo balance without altering centere
     REQUIRE(std::fabs(right[1] + 0.05F) < 1.0e-5F);
 }
 
-TEST_CASE("Stereo mixer implements mute and solo precedence") {
+TEST_CASE("Stereo mixer applies hard-left and hard-right pan to mono sources") {
+    StereoMixer mixer;
+    const std::array<float, 1U> source{0.5F};
+    const MixerChannelInput input[]{{source.data(), nullptr, true}};
+    std::array<float, 1U> left{};
+    std::array<float, 1U> right{};
+
+    mixer.channel(0U).set_pan(-1.0F);
+    mixer.process(input, 1U, left.data(), right.data(), 1U);
+    REQUIRE(std::fabs(left[0] - 0.5F) < 1.0e-6F);
+    REQUIRE(std::fabs(right[0]) < 1.0e-6F);
+
+    mixer.channel(0U).set_pan(1.0F);
+    mixer.process(input, 1U, left.data(), right.data(), 1U);
+    REQUIRE(std::fabs(left[0]) < 1.0e-6F);
+    REQUIRE(std::fabs(right[0] - 0.5F) < 1.0e-6F);
+}
+
+TEST_CASE("Stereo mixer applies mute and solo precedence") {
     StereoMixer mixer;
     const std::array<float, 2U> a{0.25F, 0.25F};
     const std::array<float, 2U> b{0.5F, 0.5F};

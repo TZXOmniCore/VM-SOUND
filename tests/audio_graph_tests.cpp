@@ -45,6 +45,9 @@ public:
     std::uint32_t prepare_calls{0U};
     std::uint32_t process_calls{0U};
     std::uint32_t prepared_block_size{0U};
+    std::uint32_t release_calls{0U};
+
+    void release() noexcept override { ++release_calls; }
 
 private:
     float left_;
@@ -58,7 +61,10 @@ public:
             core::ErrorCode::Backend, "Synthetic child preparation failure.");
     }
 
+    void release() noexcept override { ++release_calls; }
     void process(const AudioProcessContext&) noexcept override {}
+
+    std::uint32_t release_calls{0U};
 };
 
 class PassthroughProcessor final : public IAudioProcessor {
@@ -270,16 +276,34 @@ TEST_CASE("Audio graph rejects null processors and track overflow") {
     REQUIRE(overflow.error().code == vmsound::core::ErrorCode::InvalidArgument);
 }
 
-TEST_CASE("Audio graph propagates child preparation failures with track context") {
+TEST_CASE("Audio graph releases every child after a partial preparation failure") {
     AudioGraphProcessor graph;
-    REQUIRE(graph.add_track(std::make_unique<ConstantProcessor>(0.0F, 0.0F)));
-    REQUIRE(graph.add_track(std::make_unique<FailingPrepareProcessor>()));
+    auto first = std::make_unique<ConstantProcessor>(0.0F, 0.0F);
+    auto failing = std::make_unique<FailingPrepareProcessor>();
+    auto* first_view = first.get();
+    auto* failing_view = failing.get();
+    REQUIRE(graph.add_track(std::move(first)));
+    REQUIRE(graph.add_track(std::move(failing)));
 
     const auto result = graph.prepare(stereo_config());
     REQUIRE_FALSE(result);
     REQUIRE(result.error().code == vmsound::core::ErrorCode::Backend);
     REQUIRE(result.error().message.find("track 1") != std::string::npos);
     REQUIRE_FALSE(graph.is_prepared());
+    REQUIRE(first_view->release_calls == 1U);
+    REQUIRE(failing_view->release_calls == 1U);
+}
+
+TEST_CASE("Audio graph refuses a second prepare without an explicit release") {
+    AudioGraphProcessor graph;
+    REQUIRE(graph.add_track(std::make_unique<ConstantProcessor>(0.25F, 0.25F)));
+    REQUIRE(graph.prepare(stereo_config()));
+    const auto second_prepare = graph.prepare(stereo_config());
+    REQUIRE_FALSE(second_prepare);
+    REQUIRE(second_prepare.error().code == vmsound::core::ErrorCode::InvalidState);
+    REQUIRE(graph.is_prepared());
+    graph.release();
+    REQUIRE(graph.prepare(stereo_config()));
 }
 
 TEST_CASE("Audio graph rejects input channel count changes after prepare") {

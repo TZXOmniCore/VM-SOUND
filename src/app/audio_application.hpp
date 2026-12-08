@@ -77,6 +77,16 @@ public:
     [[nodiscard]] core::Result<void> set_track_solo(
         std::string_view track_id, bool solo);
 
+    [[nodiscard]] core::Result<void> set_master_gain_db(float decibels);
+    [[nodiscard]] core::Result<void> set_master_pan(float pan);
+    [[nodiscard]] core::Result<void> set_master_muted(bool muted);
+
+    [[nodiscard]] std::optional<float> master_gain_db() const noexcept;
+    [[nodiscard]] std::optional<float> master_pan() const noexcept;
+    [[nodiscard]] std::optional<bool> master_muted() const noexcept;
+    [[nodiscard]] std::optional<float> master_peak_level() const noexcept;
+    [[nodiscard]] std::optional<float> master_rms_level() const noexcept;
+
     [[nodiscard]] std::optional<float> track_gain_db(
         std::string_view track_id) const noexcept;
     [[nodiscard]] std::optional<float> track_pan(
@@ -118,6 +128,7 @@ private:
 
     core::Application application_;
     std::shared_ptr<audio::AudioRuntimeService> audio_service_;
+    audio::MixerChannel* master_mixer_{nullptr}; // Owned by the runtime graph.
 
     // Declared after the runtime service and destroyed before it. The app
     // destructor stops the engine first, so non-owning bindings are never

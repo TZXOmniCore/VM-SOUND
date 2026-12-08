@@ -476,6 +476,103 @@ core::Result<void> AudioApplication::rebuild_project_session(
     }
 }
 
+core::Result<void> AudioApplication::add_track(
+    projects::TrackDefinition track) {
+    if (application_.state() != core::ApplicationState::Stopped ||
+        audio_state() != audio::AudioEngineState::Stopped) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "Stop the application and audio engine before changing project tracks.");
+    }
+
+    auto snapshot = snapshot_project_document();
+    if (!snapshot) {
+        return core::Result<void>::failure(
+            snapshot.error().code, snapshot.error().message);
+    }
+    auto document = std::move(snapshot).value();
+    try {
+        document.tracks.push_back(std::move(track));
+    } catch (const std::exception& exception) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Internal,
+            std::string("Unable to stage a new project track: ") + exception.what());
+    }
+
+    return rebuild_project_session(std::move(document));
+}
+
+core::Result<void> AudioApplication::rename_track(
+    std::string_view track_id, std::string name) {
+    if (application_.state() != core::ApplicationState::Stopped ||
+        audio_state() != audio::AudioEngineState::Stopped) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "Stop the application and audio engine before changing project tracks.");
+    }
+
+    auto snapshot = snapshot_project_document();
+    if (!snapshot) {
+        return core::Result<void>::failure(
+            snapshot.error().code, snapshot.error().message);
+    }
+    auto document = std::move(snapshot).value();
+    const auto track = std::find_if(
+        document.tracks.begin(), document.tracks.end(),
+        [track_id](const projects::TrackDefinition& item) {
+            return item.id == track_id;
+        });
+    if (track == document.tracks.end()) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidArgument,
+            "The requested project track ID does not exist.");
+    }
+
+    track->name = std::move(name);
+    return rebuild_project_session(std::move(document));
+}
+
+core::Result<void> AudioApplication::remove_track(std::string_view track_id) {
+    if (application_.state() != core::ApplicationState::Stopped ||
+        audio_state() != audio::AudioEngineState::Stopped) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "Stop the application and audio engine before changing project tracks.");
+    }
+
+    auto snapshot = snapshot_project_document();
+    if (!snapshot) {
+        return core::Result<void>::failure(
+            snapshot.error().code, snapshot.error().message);
+    }
+    auto document = std::move(snapshot).value();
+    const auto track = std::find_if(
+        document.tracks.begin(), document.tracks.end(),
+        [track_id](const projects::TrackDefinition& item) {
+            return item.id == track_id;
+        });
+    if (track == document.tracks.end()) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidArgument,
+            "The requested project track ID does not exist.");
+    }
+
+    document.tracks.erase(track);
+    return rebuild_project_session(std::move(document));
+}
+
+std::optional<std::string> AudioApplication::track_name(
+    std::string_view track_id) const {
+    if (!project_document_) return std::nullopt;
+    const auto track = std::find_if(
+        project_document_->tracks.begin(), project_document_->tracks.end(),
+        [track_id](const projects::TrackDefinition& item) {
+            return item.id == track_id;
+        });
+    if (track == project_document_->tracks.end()) return std::nullopt;
+    return track->name;
+}
+
 core::Result<void> AudioApplication::add_timeline_region(
     std::string_view track_id,
     projects::ClipRegionDefinition region) {

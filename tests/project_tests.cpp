@@ -105,7 +105,7 @@ TEST_CASE("Project codec round-trips frame-addressed clip regions") {
     REQUIRE(region.length_frames == 48000U);
 }
 
-TEST_CASE("Project codec migrates schema 1 documents to empty schema 2 timelines") {
+TEST_CASE("Project codec migrates schema 1 documents to schema 3 with empty timelines") {
     constexpr std::string_view legacy = R"json({
       "schema_version": 1,
       "project": {"id": "legacy-project", "name": "Legacy Session"},
@@ -122,13 +122,72 @@ TEST_CASE("Project codec migrates schema 1 documents to empty schema 2 timelines
 
     const auto migrated = vmsound::projects::ProjectCodec::decode(legacy);
     REQUIRE(migrated);
-    REQUIRE(migrated.value().schema_version == 2U);
+    REQUIRE(migrated.value().schema_version == 3U);
     REQUIRE(migrated.value().tracks.size() == 1U);
     REQUIRE(migrated.value().tracks.front().regions.empty());
 
     const auto saved_again = vmsound::projects::ProjectCodec::encode(migrated.value());
     REQUIRE(saved_again);
     REQUIRE(saved_again.value().find("\"regions\"") != std::string::npos);
+}
+
+TEST_CASE("Project codec migrates schema 2 timelines to schema 3 master defaults") {
+    constexpr std::string_view schema_two = R"json({
+      "schema_version": 2,
+      "project": {"id": "schema-two-project", "name": "Schema Two Session"},
+      "settings": {"sample_rate": 48000, "tempo_bpm": 123.0},
+      "tracks": [
+        {"id": "track-1", "name": "Audio", "gain_db": -3.0,
+         "pan": 0.25, "muted": false, "solo": true,
+         "regions": [
+           {"id": "region-1", "asset_id": "asset-1",
+            "timeline_start_frame": 10, "source_start_frame": 2,
+            "length_frames": 4}
+         ]}
+      ],
+      "assets": [
+        {"id": "asset-1", "relative_path": "Media/clip.wav",
+         "source_sample_rate": 48000, "channels": 1,
+         "duration_seconds": 0.01}
+      ]
+    })json";
+
+    const auto migrated = vmsound::projects::ProjectCodec::decode(schema_two);
+    REQUIRE(migrated);
+    REQUIRE(migrated.value().schema_version == 3U);
+    REQUIRE(migrated.value().tracks.size() == 1U);
+    REQUIRE(migrated.value().tracks.front().regions.size() == 1U);
+    REQUIRE(migrated.value().tracks.front().regions.front().timeline_start_frame == 10U);
+    REQUIRE(migrated.value().tracks.front().regions.front().source_start_frame == 2U);
+    REQUIRE(migrated.value().tracks.front().regions.front().length_frames == 4U);
+    REQUIRE(migrated.value().master_mix.gain_db == 0.0F);
+    REQUIRE(migrated.value().master_mix.pan == 0.0F);
+    REQUIRE_FALSE(migrated.value().master_mix.muted);
+}
+
+TEST_CASE("Project codec round-trips and validates schema 3 master mix settings") {
+    using namespace vmsound::projects;
+    auto document = make_project();
+    document.master_mix.gain_db = -4.5F;
+    document.master_mix.pan = 0.35F;
+    document.master_mix.muted = true;
+
+    const auto encoded = ProjectCodec::encode(document);
+    REQUIRE(encoded);
+    REQUIRE(encoded.value().find("\\"master\\"") != std::string::npos);
+
+    const auto decoded = ProjectCodec::decode(encoded.value());
+    REQUIRE(decoded);
+    REQUIRE(decoded.value().schema_version == 3U);
+    REQUIRE(std::fabs(decoded.value().master_mix.gain_db + 4.5F) < 1.0e-6F);
+    REQUIRE(std::fabs(decoded.value().master_mix.pan - 0.35F) < 1.0e-6F);
+    REQUIRE(decoded.value().master_mix.muted);
+
+    document.master_mix.gain_db = 12.01F;
+    REQUIRE_FALSE(ProjectCodec::validate(document));
+    document.master_mix.gain_db = 0.0F;
+    document.master_mix.pan = -1.01F;
+    REQUIRE_FALSE(ProjectCodec::validate(document));
 }
 
 TEST_CASE("Project codec rejects invalid clip region references and ranges") {

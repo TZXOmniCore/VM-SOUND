@@ -12,6 +12,11 @@
 
 namespace vmsound::audio {
 
+static_assert(std::atomic<bool>::is_always_lock_free,
+              "Timeline transport requires lock-free boolean atomics.");
+static_assert(std::atomic<std::uint64_t>::is_always_lock_free,
+              "Timeline frame publication requires lock-free 64-bit atomics.");
+
 // A non-destructive, frame-addressed timeline source for one track.
 // Region positions/lengths are expressed in project-sample frames. Source clips
 // are shared immutable decoded assets; each region owns only its playback DSP

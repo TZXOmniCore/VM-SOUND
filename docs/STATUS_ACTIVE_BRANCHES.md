@@ -41,7 +41,8 @@ Implemented in the branch:
 - 17 graph tests, 5 new AudioEngine preparation/release/rollback/callback-gate tests, and an audio graph contract document.
 
 Validation:
-- Isolated C++20 syntax compilation was performed against temporary interface stubs for the graph and engine translation units. This is not a build of the full repository.
+- The fetched AudioEngine implementation, including `release()`, was compiled as an isolated C++20 translation unit against minimal interface/support stubs with `-Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror`; a runtime harness passed callback suppression during initialization, negotiated-rate publication, preparation, normal callback delivery, resource release and shutdown.
+- The graph translation unit was syntax-compiled in an earlier isolated stub build. These are not full repository builds and do not replace the real dependency graph or Catch2 tests.
 - The 17 graph tests and 5 new AudioEngine tests have not been executed.
 - The Windows CI workflow is configured to run on pull requests targeting `main`. PR #7 currently targets the mixer feature branch, so no CI run is expected for this stacked review branch.
 - No MSVC/CTest validation is established for this branch.

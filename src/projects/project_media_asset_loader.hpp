@@ -2,7 +2,7 @@
 
 #include "audio/wav_decoder.hpp"
 #include "core/result.hpp"
-#include "projects/project_audio_graph_factory.hpp"
+#include "projects/decoded_audio_assets.hpp"
 #include "projects/project_document.hpp"
 
 #include <filesystem>

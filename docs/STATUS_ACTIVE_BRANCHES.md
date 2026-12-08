@@ -42,15 +42,15 @@ Implemented in the branch:
 - `AudioTimelineTrackProcessor` schedules up to 64 regions per track using project-frame positions, converts the timeline clock to the active device sample rate, sums overlaps and preserves silent gaps. Regions share immutable decoded media assets.
 - Clip playback releases its resampler table and resets transport through `release()`; graph-level tests cover clip-to-track-to-mixer output.
 - Project schema 2 persists region IDs, media-asset references, timeline starts, source offsets and lengths in frames. Schema 1 migrates to empty region lists without inventing clip positions.
-- `ProjectMediaAssetLoader` resolves referenced WAV assets canonically under the project root, rejects path/symlink escapes, enforces decoder resource limits, decodes off the audio callback and shares identical file storage.
 - `ProjectMediaAssetLoader` loads only referenced WAV assets from the project root, canonicalizes paths to reject traversal and symlink escapes, applies per-file decoder limits plus a configurable 2 GiB aggregate decoded-sample-payload budget, validates sample rate/channel/duration metadata and shares decoded storage for duplicate canonical files.
 - `ProjectAudioGraphFactory` converts a validated project plus decoded immutable assets into graph-owned runtime timeline tracks, restoring mixer controls and rejecting missing/mismatched media or more than 32 runtime tracks. It indexes asset IDs once and returns non-owning timeline bindings for control-thread transport.
-- 20 graph tests, 5 new AudioEngine preparation/release/rollback/callback-gate tests, 21 clip playback tests, 13 timeline tests, 9 project persistence/migration tests, 6 project-to-runtime factory tests and 6 project media-loader tests.
+- 20 graph tests, 5 new AudioEngine preparation/release/rollback/callback-gate tests, 21 clip playback tests, 13 timeline tests, 9 project persistence/migration tests, 6 project-to-runtime factory tests and 10 project media-loader tests.
 
 Validation:
 - The fetched AudioEngine implementation, including `release()`, was compiled as an isolated C++20 translation unit against minimal interface/support stubs with `-Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror`; a runtime harness passed callback suppression during initialization, negotiated-rate publication, preparation, normal callback delivery, resource release and shutdown.
-- The graph translation unit was syntax-compiled in an earlier isolated stub build. These are not full repository builds and do not replace the real dependency graph or Catch2 tests.
-- The 20 graph tests, 5 new AudioEngine tests, 21 clip playback tests, 13 timeline tests, 9 project codec/store tests, 6 project runtime factory tests and 6 project media-loader tests have not been executed. Across the nine CMake test files, 120 Catch2 cases are registered; this is a test inventory, not a passing test result.
+- The graph translation unit was syntax-compiled in an earlier isolated stub build.
+- The project runtime factory and secure media-loader translation units were also syntax-compiled with GCC 14.2 as isolated C++20 units against minimal interface stubs using `-Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror`. These isolated checks do not replace a full repository build or compile against the integrated production headers.
+- The 20 graph tests, 5 new AudioEngine tests, 21 clip playback tests, 13 timeline tests, 9 project codec/store tests, 6 project runtime factory tests and 10 project media-loader tests have not been executed. Across the nine CMake test files, 124 Catch2 cases are registered; this is a test inventory, not a passing test result.
 - The Windows CI workflow is configured to run on pull requests targeting `main`. PR #7 currently targets the mixer feature branch, so no CI run is expected for this stacked review branch.
 - No MSVC/CTest validation is established for this branch.
 

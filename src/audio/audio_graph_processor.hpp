@@ -66,6 +66,7 @@ private:
     std::array<TrackNode, maximum_mixer_channels> tracks_{};
     StereoMixer mixer_{};
     std::size_t track_count_{0U}; // Control-thread-only topology.
+    std::size_t prepared_track_count_{0U}; // Includes a child with a failed partial prepare.
     AudioDeviceConfig prepared_config_{};
     bool prepared_{false}; // Immutable while callback delivery is active.
 };

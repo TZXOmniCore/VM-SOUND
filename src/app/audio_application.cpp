@@ -1,12 +1,41 @@
 #include "app/audio_application.hpp"
 
 #include "platform/audio_backend_factory.hpp"
+#include "projects/project_store.hpp"
 
+#include <algorithm>
 #include <exception>
 #include <string>
+#include <system_error>
 #include <utility>
 
 namespace vmsound::app {
+namespace {
+
+[[nodiscard]] core::Result<std::filesystem::path> canonical_project_file(
+    const std::filesystem::path& project_file) {
+    if (project_file.empty()) {
+        return core::Result<std::filesystem::path>::failure(
+            core::ErrorCode::InvalidArgument,
+            "A project file path is required.");
+    }
+
+    std::error_code error;
+    auto canonical = std::filesystem::canonical(project_file, error);
+    if (error) {
+        return core::Result<std::filesystem::path>::failure(
+            core::ErrorCode::Io,
+            "Unable to resolve project file: " + error.message());
+    }
+    if (!std::filesystem::is_regular_file(canonical, error) || error) {
+        return core::Result<std::filesystem::path>::failure(
+            core::ErrorCode::Io,
+            "Project path does not resolve to a regular file.");
+    }
+    return core::Result<std::filesystem::path>::success(std::move(canonical));
+}
+
+} // namespace
 
 core::Result<std::unique_ptr<AudioApplication>> AudioApplication::create(
     std::unique_ptr<audio::IAudioDeviceBackend> backend,
@@ -72,6 +101,105 @@ core::Result<std::unique_ptr<AudioApplication>> AudioApplication::create_default
     return create(std::move(backend).value(), std::move(processor), config);
 }
 
+core::Result<std::unique_ptr<AudioApplication>> AudioApplication::create_for_project(
+    std::unique_ptr<audio::IAudioDeviceBackend> backend,
+    const std::filesystem::path& project_file,
+    audio::AudioDeviceConfig config,
+    audio::WavDecodeOptions decode_options,
+    std::size_t max_total_decoded_bytes) {
+    if (!backend) {
+        return core::Result<std::unique_ptr<AudioApplication>>::failure(
+            core::ErrorCode::InvalidArgument,
+            "Opening a project requires an audio device backend.");
+    }
+    if (!config.is_valid()) {
+        return core::Result<std::unique_ptr<AudioApplication>>::failure(
+            core::ErrorCode::InvalidArgument,
+            "Audio application configuration is invalid.");
+    }
+
+    try {
+        const auto resolved_path = canonical_project_file(project_file);
+        if (!resolved_path) {
+            return core::Result<std::unique_ptr<AudioApplication>>::failure(
+                resolved_path.error().code, resolved_path.error().message);
+        }
+
+        auto document = projects::ProjectStore::load(resolved_path.value());
+        if (!document) {
+            return core::Result<std::unique_ptr<AudioApplication>>::failure(
+                document.error().code, document.error().message);
+        }
+
+        auto decoded_assets = projects::ProjectMediaAssetLoader::load(
+            resolved_path.value().parent_path(),
+            document.value(),
+            decode_options,
+            max_total_decoded_bytes);
+        if (!decoded_assets) {
+            return core::Result<std::unique_ptr<AudioApplication>>::failure(
+                decoded_assets.error().code, decoded_assets.error().message);
+        }
+
+        auto runtime_graph = projects::ProjectAudioGraphFactory::build(
+            document.value(), decoded_assets.value());
+        if (!runtime_graph) {
+            return core::Result<std::unique_ptr<AudioApplication>>::failure(
+                runtime_graph.error().code, runtime_graph.error().message);
+        }
+
+        auto graph = std::move(runtime_graph).value();
+        auto composed = create(
+            std::move(backend), std::move(graph.processor), config);
+        if (!composed) {
+            return composed;
+        }
+
+        auto application = std::move(composed).value();
+        application->project_file_ = resolved_path.value();
+        application->project_document_ = std::move(document).value();
+        application->decoded_assets_ = std::move(decoded_assets).value();
+        application->runtime_tracks_ = std::move(graph.tracks);
+
+        return core::Result<std::unique_ptr<AudioApplication>>::success(
+            std::move(application));
+    } catch (const std::exception& exception) {
+        return core::Result<std::unique_ptr<AudioApplication>>::failure(
+            core::ErrorCode::Internal,
+            std::string("Unable to open project session: ") + exception.what());
+    } catch (...) {
+        return core::Result<std::unique_ptr<AudioApplication>>::failure(
+            core::ErrorCode::Internal,
+            "Unable to open project session due to an unknown exception.");
+    }
+}
+
+core::Result<std::unique_ptr<AudioApplication>> AudioApplication::create_default_for_project(
+    const std::filesystem::path& project_file,
+    audio::AudioDeviceConfig config,
+    std::wstring endpoint_id,
+    audio::WavDecodeOptions decode_options,
+    std::size_t max_total_decoded_bytes) {
+    if (!config.is_valid()) {
+        return core::Result<std::unique_ptr<AudioApplication>>::failure(
+            core::ErrorCode::InvalidArgument,
+            "Audio application configuration is invalid.");
+    }
+
+    auto backend = platform::create_default_audio_backend(std::move(endpoint_id));
+    if (!backend) {
+        return core::Result<std::unique_ptr<AudioApplication>>::failure(
+            backend.error().code, backend.error().message);
+    }
+
+    return create_for_project(
+        std::move(backend).value(),
+        project_file,
+        config,
+        decode_options,
+        max_total_decoded_bytes);
+}
+
 AudioApplication::~AudioApplication() {
     (void)stop();
 }
@@ -82,6 +210,119 @@ core::Result<void> AudioApplication::start() {
 
 core::Result<void> AudioApplication::stop() {
     return application_.stop();
+}
+
+audio::AudioTimelineTrackProcessor* AudioApplication::find_timeline_track(
+    std::string_view track_id) noexcept {
+    const auto found = std::find_if(
+        runtime_tracks_.begin(), runtime_tracks_.end(),
+        [track_id](const projects::RuntimeTrackBinding& binding) {
+            return binding.id == track_id;
+        });
+    return found == runtime_tracks_.end() ? nullptr : found->timeline;
+}
+
+const audio::AudioTimelineTrackProcessor* AudioApplication::find_timeline_track(
+    std::string_view track_id) const noexcept {
+    const auto found = std::find_if(
+        runtime_tracks_.begin(), runtime_tracks_.end(),
+        [track_id](const projects::RuntimeTrackBinding& binding) {
+            return binding.id == track_id;
+        });
+    return found == runtime_tracks_.end() ? nullptr : found->timeline;
+}
+
+core::Result<void> AudioApplication::play_track(std::string_view track_id) {
+    if (!project_document_) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "No project session is loaded.");
+    }
+    if (audio_state() != audio::AudioEngineState::Running) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "The audio engine must be running before a track can play.");
+    }
+    auto* timeline = find_timeline_track(track_id);
+    if (timeline == nullptr) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidArgument,
+            "The requested project track ID does not exist.");
+    }
+    return timeline->play();
+}
+
+core::Result<void> AudioApplication::pause_track(std::string_view track_id) {
+    if (!project_document_) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "No project session is loaded.");
+    }
+    if (audio_state() != audio::AudioEngineState::Running) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "The audio engine must be running before a track can pause.");
+    }
+    auto* timeline = find_timeline_track(track_id);
+    if (timeline == nullptr) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidArgument,
+            "The requested project track ID does not exist.");
+    }
+    return timeline->pause();
+}
+
+core::Result<void> AudioApplication::stop_track(std::string_view track_id) {
+    if (!project_document_) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "No project session is loaded.");
+    }
+    auto* timeline = find_timeline_track(track_id);
+    if (timeline == nullptr) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidArgument,
+            "The requested project track ID does not exist.");
+    }
+    timeline->stop();
+    return core::Result<void>::success();
+}
+
+core::Result<void> AudioApplication::seek_track_to_frame(
+    std::string_view track_id, std::uint64_t frame) {
+    if (!project_document_) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "No project session is loaded.");
+    }
+    auto* timeline = find_timeline_track(track_id);
+    if (timeline == nullptr) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidArgument,
+            "The requested project track ID does not exist.");
+    }
+    return timeline->seek_to_frame(frame);
+}
+
+std::optional<std::uint64_t> AudioApplication::track_position_frames(
+    std::string_view track_id) const noexcept {
+    const auto* timeline = find_timeline_track(track_id);
+    if (timeline == nullptr) return std::nullopt;
+    return timeline->position_frames();
+}
+
+std::optional<std::uint64_t> AudioApplication::track_duration_frames(
+    std::string_view track_id) const noexcept {
+    const auto* timeline = find_timeline_track(track_id);
+    if (timeline == nullptr) return std::nullopt;
+    return timeline->duration_frames();
+}
+
+std::optional<audio::TimelinePlaybackState> AudioApplication::track_playback_state(
+    std::string_view track_id) const noexcept {
+    const auto* timeline = find_timeline_track(track_id);
+    if (timeline == nullptr) return std::nullopt;
+    return timeline->state();
 }
 
 core::ApplicationState AudioApplication::state() const noexcept {

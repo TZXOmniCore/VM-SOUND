@@ -3,6 +3,7 @@
 #include "audio/stereo_mixer.hpp"
 #include "projects/project_codec.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <exception>
 #include <new>
@@ -77,26 +78,28 @@ Result<ProjectAudioGraph> ProjectAudioGraphFactory::build(
         result.processor = std::make_unique<audio::AudioGraphProcessor>();
         result.tracks.reserve(document.tracks.size());
 
+        std::unordered_map<std::string, const MediaAssetReference*> assets_by_id;
+        assets_by_id.reserve(document.assets.size());
+        for (const auto& asset : document.assets) {
+            assets_by_id.emplace(asset.id, &asset);
+        }
+
         for (const auto& track_definition : document.tracks) {
             auto timeline = std::make_unique<audio::AudioTimelineTrackProcessor>(
                 document.settings.sample_rate);
             auto* timeline_view = timeline.get();
 
             for (const auto& region_definition : track_definition.regions) {
-                const auto asset_reference = std::find_if(
-                    document.assets.begin(),
-                    document.assets.end(),
-                    [&region_definition](const MediaAssetReference& asset) {
-                        return asset.id == region_definition.asset_id;
-                    });
-                if (asset_reference == document.assets.end()) {
+                const auto asset_iterator = assets_by_id.find(
+                    region_definition.asset_id);
+                if (asset_iterator == assets_by_id.end()) {
                     return Result<ProjectAudioGraph>::failure(
                         ErrorCode::Validation,
                         "Timeline region references an unknown asset: " +
                             region_definition.asset_id);
                 }
 
-                auto resolved_asset = resolve_asset(*asset_reference, decoded_assets);
+                auto resolved_asset = resolve_asset(*asset_iterator->second, decoded_assets);
                 if (!resolved_asset) {
                     return Result<ProjectAudioGraph>::failure(
                         resolved_asset.error().code,

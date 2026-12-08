@@ -66,6 +66,24 @@ public:
     [[nodiscard]] core::Result<void> seek_track_to_frame(
         std::string_view track_id, std::uint64_t frame);
 
+    [[nodiscard]] core::Result<void> set_track_gain_db(
+        std::string_view track_id, float decibels);
+    [[nodiscard]] core::Result<void> set_track_pan(
+        std::string_view track_id, float pan);
+    [[nodiscard]] core::Result<void> set_track_muted(
+        std::string_view track_id, bool muted);
+    [[nodiscard]] core::Result<void> set_track_solo(
+        std::string_view track_id, bool solo);
+
+    [[nodiscard]] std::optional<float> track_gain_db(
+        std::string_view track_id) const noexcept;
+    [[nodiscard]] std::optional<float> track_pan(
+        std::string_view track_id) const noexcept;
+    [[nodiscard]] std::optional<bool> track_muted(
+        std::string_view track_id) const noexcept;
+    [[nodiscard]] std::optional<bool> track_solo(
+        std::string_view track_id) const noexcept;
+
     [[nodiscard]] std::optional<std::uint64_t> track_position_frames(
         std::string_view track_id) const noexcept;
     [[nodiscard]] std::optional<std::uint64_t> track_duration_frames(
@@ -87,6 +105,10 @@ public:
 private:
     AudioApplication() = default;
 
+    [[nodiscard]] projects::RuntimeTrackBinding* find_runtime_binding(
+        std::string_view track_id) noexcept;
+    [[nodiscard]] const projects::RuntimeTrackBinding* find_runtime_binding(
+        std::string_view track_id) const noexcept;
     [[nodiscard]] audio::AudioTimelineTrackProcessor* find_timeline_track(
         std::string_view track_id) noexcept;
     [[nodiscard]] const audio::AudioTimelineTrackProcessor* find_timeline_track(

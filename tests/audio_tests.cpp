@@ -66,6 +66,15 @@ public:
         if (throw_on_initialize) {
             throw std::runtime_error("simulated initialize failure");
         }
+        if (trigger_callback_during_initialize && callback_ != nullptr) {
+            std::array<float, 1U> output{9.0F};
+            float* output_channels[]{output.data()};
+            const vmsound::audio::AudioCallbackData callback_data{
+                nullptr, output_channels, 0U, 1U, 1U};
+            callback_(user_data_, callback_data);
+            initialization_callback_output = output[0];
+            initialization_callback_triggered = true;
+        }
         return vmsound::core::Result<void>::success();
     }
 
@@ -111,6 +120,9 @@ public:
     bool throw_on_stop{false};
     bool has_negotiated_config{false};
     vmsound::audio::AudioDeviceConfig negotiated_config_value{};
+    bool trigger_callback_during_initialize{false};
+    bool initialization_callback_triggered{false};
+    float initialization_callback_output{0.0F};
 
 private:
     vmsound::audio::AudioCallback callback_{nullptr};
@@ -136,6 +148,7 @@ public:
     }
 
     void process(const vmsound::audio::AudioProcessContext& context) noexcept override {
+        ++process_calls;
         if (context.output_channels == nullptr) return;
         for (std::uint32_t channel = 0U; channel < context.output_channel_count; ++channel) {
             auto* output = context.output_channels[channel];
@@ -147,6 +160,7 @@ public:
 
     vmsound::audio::AudioDeviceConfig last_config{};
     std::uint32_t prepare_calls{0U};
+    std::uint32_t process_calls{0U};
     bool callback_was_stopped_during_prepare{false};
     bool fail_prepare{false};
 
@@ -308,6 +322,21 @@ TEST_CASE("Audio engine validates config and manages backend lifecycle") {
     REQUIRE(engine.state() == AudioEngineState::Stopped);
     REQUIRE_FALSE(backend.initialized);
     REQUIRE(backend.shutdown_count == 1);
+}
+
+TEST_CASE("Audio engine keeps callbacks silent during backend initialization") {
+    using namespace vmsound::audio;
+
+    FakeAudioBackend backend;
+    backend.trigger_callback_during_initialize = true;
+    PrepareAwareProcessor processor(backend);
+    AudioEngine engine(backend, processor);
+
+    REQUIRE(engine.start(AudioDeviceConfig{48000.0, 128U, 0U, 2U}));
+    REQUIRE(backend.initialization_callback_triggered);
+    REQUIRE(backend.initialization_callback_output == 0.0F);
+    REQUIRE(processor.process_calls == 0U);
+    REQUIRE(engine.stop());
 }
 
 TEST_CASE("Audio engine prepares processors with the negotiated device format before callback start") {

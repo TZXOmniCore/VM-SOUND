@@ -223,6 +223,24 @@ TEST_CASE("Audio graph removes tracks and preserves the shifted track controls")
     REQUIRE(std::fabs(right[0] - 0.2F) < 1.0e-5F);
 }
 
+TEST_CASE("Audio graph resets stale meters after track removal") {
+    AudioGraphProcessor graph;
+    REQUIRE(graph.add_track(std::make_unique<ConstantProcessor>(0.5F, 0.5F)));
+    REQUIRE(graph.add_track(std::make_unique<ConstantProcessor>(0.25F, 0.25F)));
+    REQUIRE(graph.prepare(stereo_config()));
+
+    std::array<float, 1U> left{};
+    std::array<float, 1U> right{};
+    std::array<float*, 2U> outputs{left.data(), right.data()};
+    graph.process({nullptr, outputs.data(), 0U, 2U, 1U, 48000.0});
+    REQUIRE(graph.track_channel(1U).peak_level() > 0.0F);
+
+    graph.release();
+    REQUIRE(graph.remove_track(0U));
+    REQUIRE(graph.track_channel(0U).peak_level() == 0.0F);
+    REQUIRE(graph.track_channel(0U).rms_level() == 0.0F);
+}
+
 TEST_CASE("Audio graph rejects remove operations while prepared and invalid indices") {
     AudioGraphProcessor graph;
     REQUIRE(graph.add_track(std::make_unique<ConstantProcessor>(0.0F, 0.0F)));
@@ -301,7 +319,7 @@ TEST_CASE("Audio graph rejects non-stereo device configurations") {
     AudioGraphProcessor graph;
     const auto result = graph.prepare(stereo_config(16U, 0U, 1U));
     REQUIRE_FALSE(result);
-    REQUIRE(result.error().code == vmsound::core::ErrorCode::UnsupportedVersion);
+    REQUIRE(result.error().code == vmsound::core::ErrorCode::Validation);
 }
 
 TEST_CASE("Audio graph clears outputs when runtime context differs from prepared format") {

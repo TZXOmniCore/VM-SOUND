@@ -4,14 +4,14 @@
 
 The initial `AudioGraphProcessor` is a source-track orchestration layer for the Windows audio engine. It owns at most 32 track processors and produces a two-channel Float32 output. Each track is an independent `IAudioProcessor` source. The graph renders tracks into private planar scratch buffers, routes those buffers through the track `StereoMixer`, then routes the track sum through a second `StereoMixer` master stage using separate preallocated planar buffers.
 
-This is deliberately narrower than a complete DAW graph. Timeline regions, clip scheduling, buses, sends, sidechains, plugin inserts, automation and graph editing are separate future layers.
+Each track may host either a single source processor or an `AudioTimelineTrackProcessor`. A timeline track schedules up to 64 decoded clip regions on the project-frame clock; regions can be disjoint or overlapping. Overlap is summed and gaps remain silent. The graph still does not provide a visual timeline editor, fades, time-stretching, clip automation or advanced edit operations. Buses, sends, sidechains, plugin inserts and graph editing remain separate layers.
 
 ## Processing sequence
 
 1. The control thread adds track processors while the graph is not prepared.
 2. `AudioEngine` initializes the backend, reads the negotiated device format, then calls the graph's `prepare(config)` on the control thread before callback delivery. The graph validates stereo output, allocates each track's left/right scratch buffers to the negotiated block size, and calls every child processor's `prepare(config)`.
 3. The audio callback provides the current device input and output buffers in `AudioProcessContext`.
-4. For each callback chunk, the graph offsets capture input pointers, clears track scratch buffers, and invokes each child processor.
+4. For each callback chunk, the graph offsets capture input pointers, clears track scratch buffers, and invokes each child processor. A timeline track maps the project-frame transport position to the device sample rate, finds regions intersecting the current block and renders each active segment from its source-frame offset.
 5. The graph submits the track buffers to the track `StereoMixer`, which applies per-track gain, pan, mute, solo and meters before summing into the preallocated master scratch buffers.
 6. The graph submits that stereo sum to the master `StereoMixer`, which applies master gain, pan, mute and its own Peak/RMS meters before writing the device output.
 7. If the callback is larger than the prepared block size, the graph processes it in bounded chunks using the same preallocated track and master scratch storage.
@@ -37,12 +37,13 @@ This is deliberately narrower than a complete DAW graph. Timeline regions, clip 
 
 ## Current limitations
 
-- No timeline, regions, clip scheduling or multi-clip track source. Each track currently hosts one source processor. Additional buses, sends, sidechains and the master-effects chain are not implemented; the current master stage only provides stereo gain, pan, mute and meters.
+- The timeline processor supports up to 64 frame-addressed regions per track, including overlaps and gaps. There is no visual editor, fades, non-unity time-stretch, loop/comp lanes or per-region automation yet.
+- Additional buses, sends, sidechains and the master-effects chain are not implemented; the current master stage only provides stereo gain, pan, mute and meters.
 - All tracks currently receive the same capture-input view; independent input routing is not implemented.
 - Track processor order is insertion order. There is no routing graph, dependency scheduling or cycle detection.
 - Stereo output is the only supported graph output layout.
 - The graph is a processing primitive and is not yet wired into the application host or UI.
-- `AudioClipPlaybackProcessor` can be added as a track source and is covered by in-memory decoded-clip-to-mixer integration tests. Playback is rejected until `prepare()` has built its resampler, and `release()` resets transport and frees that table. WAV import still happens on a control/worker thread before the clip is attached; file browsing, asynchronous import and region-based scheduling are not part of this graph primitive.
+- `AudioClipPlaybackProcessor` can be added as a track source or referenced by a timeline region. Timeline regions share immutable decoded clip assets and build per-region resampler tables during `prepare()`. WAV import still happens on a control/worker thread before the asset is attached; file browsing and asynchronous import are separate application services.
 
 ## Validation gate
 

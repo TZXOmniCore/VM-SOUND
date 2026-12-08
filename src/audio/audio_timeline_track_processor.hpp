@@ -19,8 +19,9 @@ static_assert(std::atomic<std::uint64_t>::is_always_lock_free,
 
 // A non-destructive, frame-addressed timeline source for one track.
 // Region positions/lengths are expressed in project-sample frames. Source clips
-// are shared immutable decoded assets; each region owns only its playback DSP
-// table and a prepared stereo scratch buffer.
+// are shared immutable decoded assets; regions referencing the same asset also
+// share one prepared playback/resampler instance, while scratch buffers remain
+// region-local for overlap summing.
 class AudioTimelineTrackProcessor final : public IAudioProcessor {
 public:
     static constexpr std::size_t maximum_regions = 64U;

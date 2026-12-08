@@ -247,6 +247,9 @@ TEST_CASE("AudioApplication opens a project and routes timeline transport to the
     REQUIRE_FALSE(application->set_master_pan(
         std::numeric_limits<float>::quiet_NaN()));
     REQUIRE(application->set_master_muted(false));
+    // Restore unity/centre settings before the transport audio assertions.
+    REQUIRE(application->set_master_gain_db(0.0F));
+    REQUIRE(application->set_master_pan(0.0F));
 
     const auto play_before_start = application->play_track("track-main");
     REQUIRE_FALSE(play_before_start);

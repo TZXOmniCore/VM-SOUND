@@ -94,7 +94,8 @@ using core::Result;
 Result<DecodedAudioAssetMap> ProjectMediaAssetLoader::load(
     const std::filesystem::path& project_root,
     const ProjectDocument& document,
-    audio::WavDecodeOptions options) {
+    audio::WavDecodeOptions options,
+    std::size_t max_total_decoded_bytes) {
     try {
         const auto validation = ProjectCodec::validate(document);
         if (!validation) {
@@ -107,7 +108,7 @@ Result<DecodedAudioAssetMap> ProjectMediaAssetLoader::load(
                 "A project root directory is required to load media assets.");
         }
         if (options.max_file_bytes == 0U || options.max_decoded_bytes == 0U ||
-            options.max_channels == 0U) {
+            options.max_channels == 0U || max_total_decoded_bytes == 0U) {
             return Result<DecodedAudioAssetMap>::failure(
                 ErrorCode::InvalidArgument,
                 "WAV decode resource limits must be greater than zero.");
@@ -139,6 +140,7 @@ Result<DecodedAudioAssetMap> ProjectMediaAssetLoader::load(
             std::string,
             std::shared_ptr<const audio::DecodedAudioClip>> decoded_by_path;
         decoded_by_path.reserve(referenced_asset_ids.size());
+        std::size_t total_decoded_bytes = 0U;
 
         for (const auto& reference : document.assets) {
             if (!referenced_asset_ids.contains(reference.id)) {
@@ -167,9 +169,20 @@ Result<DecodedAudioAssetMap> ProjectMediaAssetLoader::load(
                             ": " + decoded.error().message);
                 }
 
+                const auto sample_count =
+                    decoded.value().interleaved_samples.size();
+                const auto remaining_bytes =
+                    max_total_decoded_bytes - total_decoded_bytes;
+                if (sample_count > remaining_bytes / sizeof(float)) {
+                    return Result<DecodedAudioAssetMap>::failure(
+                        ErrorCode::Validation,
+                        "Project media exceeds the configured aggregate decoded-audio memory limit.");
+                }
+                const auto decoded_bytes = sample_count * sizeof(float);
                 clip = std::make_shared<const audio::DecodedAudioClip>(
                     std::move(decoded).value());
                 decoded_by_path.emplace(path_key, clip);
+                total_decoded_bytes += decoded_bytes;
             }
 
             const auto metadata_validation =

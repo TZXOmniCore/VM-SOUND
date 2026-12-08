@@ -280,6 +280,23 @@ TEST_CASE("Audio graph rejects input channel count changes after prepare") {
     REQUIRE(right[1] == 0.0F);
 }
 
+TEST_CASE("Audio graph silences output when a configured capture buffer is missing") {
+    AudioGraphProcessor graph;
+    REQUIRE(graph.add_track(std::make_unique<ConstantProcessor>(1.0F, 1.0F)));
+    REQUIRE(graph.prepare(stereo_config(16U, 1U, 2U)));
+
+    std::array<float, 2U> left{5.0F, 5.0F};
+    std::array<float, 2U> right{5.0F, 5.0F};
+    std::array<float*, 2U> outputs{left.data(), right.data()};
+    const float* inputs[]{nullptr};
+    graph.process({inputs, outputs.data(), 1U, 2U, 2U, 48000.0});
+
+    REQUIRE(left[0] == 0.0F);
+    REQUIRE(left[1] == 0.0F);
+    REQUIRE(right[0] == 0.0F);
+    REQUIRE(right[1] == 0.0F);
+}
+
 TEST_CASE("Audio graph rejects non-stereo device configurations") {
     AudioGraphProcessor graph;
     const auto result = graph.prepare(stereo_config(16U, 0U, 1U));

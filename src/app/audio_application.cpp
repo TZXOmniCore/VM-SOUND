@@ -4,6 +4,7 @@
 #include "projects/project_store.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <exception>
 #include <string>
 #include <system_error>
@@ -212,24 +213,36 @@ core::Result<void> AudioApplication::stop() {
     return application_.stop();
 }
 
-audio::AudioTimelineTrackProcessor* AudioApplication::find_timeline_track(
+projects::RuntimeTrackBinding* AudioApplication::find_runtime_binding(
     std::string_view track_id) noexcept {
     const auto found = std::find_if(
         runtime_tracks_.begin(), runtime_tracks_.end(),
         [track_id](const projects::RuntimeTrackBinding& binding) {
             return binding.id == track_id;
         });
-    return found == runtime_tracks_.end() ? nullptr : found->timeline;
+    return found == runtime_tracks_.end() ? nullptr : &*found;
 }
 
-const audio::AudioTimelineTrackProcessor* AudioApplication::find_timeline_track(
+const projects::RuntimeTrackBinding* AudioApplication::find_runtime_binding(
     std::string_view track_id) const noexcept {
     const auto found = std::find_if(
         runtime_tracks_.begin(), runtime_tracks_.end(),
         [track_id](const projects::RuntimeTrackBinding& binding) {
             return binding.id == track_id;
         });
-    return found == runtime_tracks_.end() ? nullptr : found->timeline;
+    return found == runtime_tracks_.end() ? nullptr : &*found;
+}
+
+audio::AudioTimelineTrackProcessor* AudioApplication::find_timeline_track(
+    std::string_view track_id) noexcept {
+    const auto* binding = find_runtime_binding(track_id);
+    return binding != nullptr ? binding->timeline : nullptr;
+}
+
+const audio::AudioTimelineTrackProcessor* AudioApplication::find_timeline_track(
+    std::string_view track_id) const noexcept {
+    const auto* binding = find_runtime_binding(track_id);
+    return binding != nullptr ? binding->timeline : nullptr;
 }
 
 core::Result<void> AudioApplication::play_track(std::string_view track_id) {
@@ -302,6 +315,112 @@ core::Result<void> AudioApplication::seek_track_to_frame(
             "The requested project track ID does not exist.");
     }
     return timeline->seek_to_frame(frame);
+}
+
+core::Result<void> AudioApplication::set_track_gain_db(
+    std::string_view track_id, float decibels) {
+    if (!project_document_) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "No project session is loaded.");
+    }
+    if (!std::isfinite(decibels) || decibels < -90.0F || decibels > 12.0F) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Validation,
+            "Track gain must be finite and within the mixer range [-90, +12] dB.");
+    }
+    auto* binding = find_runtime_binding(track_id);
+    if (binding == nullptr || binding->mixer == nullptr) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidArgument,
+            "The requested project track ID does not exist.");
+    }
+    binding->mixer->set_gain_db(decibels);
+    return core::Result<void>::success();
+}
+
+core::Result<void> AudioApplication::set_track_pan(
+    std::string_view track_id, float pan) {
+    if (!project_document_) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "No project session is loaded.");
+    }
+    if (!std::isfinite(pan) || pan < -1.0F || pan > 1.0F) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Validation,
+            "Track pan must be finite and within [-1, +1].");
+    }
+    auto* binding = find_runtime_binding(track_id);
+    if (binding == nullptr || binding->mixer == nullptr) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidArgument,
+            "The requested project track ID does not exist.");
+    }
+    binding->mixer->set_pan(pan);
+    return core::Result<void>::success();
+}
+
+core::Result<void> AudioApplication::set_track_muted(
+    std::string_view track_id, bool muted) {
+    if (!project_document_) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "No project session is loaded.");
+    }
+    auto* binding = find_runtime_binding(track_id);
+    if (binding == nullptr || binding->mixer == nullptr) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidArgument,
+            "The requested project track ID does not exist.");
+    }
+    binding->mixer->set_muted(muted);
+    return core::Result<void>::success();
+}
+
+core::Result<void> AudioApplication::set_track_solo(
+    std::string_view track_id, bool solo) {
+    if (!project_document_) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "No project session is loaded.");
+    }
+    auto* binding = find_runtime_binding(track_id);
+    if (binding == nullptr || binding->mixer == nullptr) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidArgument,
+            "The requested project track ID does not exist.");
+    }
+    binding->mixer->set_solo(solo);
+    return core::Result<void>::success();
+}
+
+std::optional<float> AudioApplication::track_gain_db(
+    std::string_view track_id) const noexcept {
+    const auto* binding = find_runtime_binding(track_id);
+    if (binding == nullptr || binding->mixer == nullptr) return std::nullopt;
+    return binding->mixer->gain_db();
+}
+
+std::optional<float> AudioApplication::track_pan(
+    std::string_view track_id) const noexcept {
+    const auto* binding = find_runtime_binding(track_id);
+    if (binding == nullptr || binding->mixer == nullptr) return std::nullopt;
+    return binding->mixer->pan();
+}
+
+std::optional<bool> AudioApplication::track_muted(
+    std::string_view track_id) const noexcept {
+    const auto* binding = find_runtime_binding(track_id);
+    if (binding == nullptr || binding->mixer == nullptr) return std::nullopt;
+    return binding->mixer->muted();
+}
+
+std::optional<bool> AudioApplication::track_solo(
+    std::string_view track_id) const noexcept {
+    const auto* binding = find_runtime_binding(track_id);
+    if (binding == nullptr || binding->mixer == nullptr) return std::nullopt;
+    return binding->mixer->solo();
 }
 
 std::optional<std::uint64_t> AudioApplication::track_position_frames(

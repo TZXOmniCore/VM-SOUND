@@ -27,6 +27,7 @@ public:
 
     [[nodiscard]] core::Result<std::size_t> add_track(
         std::unique_ptr<IAudioProcessor> processor);
+    [[nodiscard]] core::Result<void> remove_track(std::size_t index);
 
     // prepare() allocates per-track scratch memory and prepares all children
     // before the AudioEngine enables callback delivery. This initial graph

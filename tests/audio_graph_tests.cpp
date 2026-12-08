@@ -147,6 +147,43 @@ TEST_CASE("Audio graph applies independent track gain pan mute and solo controls
     REQUIRE(std::fabs(right[0] - 0.5F) < 1.0e-6F);
 }
 
+TEST_CASE("Audio graph applies independent master gain after track summing") {
+    AudioGraphProcessor graph;
+    REQUIRE(graph.add_track(std::make_unique<ConstantProcessor>(0.5F, 0.25F)));
+    REQUIRE(graph.prepare(stereo_config()));
+    graph.master_channel().set_gain_db(-6.0205999F);
+
+    std::array<float, 1U> left{};
+    std::array<float, 1U> right{};
+    std::array<float*, 2U> outputs{left.data(), right.data()};
+    graph.process({nullptr, outputs.data(), 0U, 2U, 1U, 48000.0});
+
+    REQUIRE(std::fabs(left[0] - 0.25F) < 1.0e-5F);
+    REQUIRE(std::fabs(right[0] - 0.125F) < 1.0e-5F);
+    REQUIRE(std::fabs(graph.master_channel().peak_level() - 0.25F) < 1.0e-5F);
+}
+
+TEST_CASE("Audio graph master mute and pan control the final stereo bus") {
+    AudioGraphProcessor graph;
+    REQUIRE(graph.add_track(std::make_unique<ConstantProcessor>(0.4F, 0.2F)));
+    REQUIRE(graph.prepare(stereo_config()));
+
+    graph.master_channel().set_pan(1.0F);
+    std::array<float, 1U> left{};
+    std::array<float, 1U> right{};
+    std::array<float*, 2U> outputs{left.data(), right.data()};
+    graph.process({nullptr, outputs.data(), 0U, 2U, 1U, 48000.0});
+
+    REQUIRE(std::fabs(left[0]) < 1.0e-6F);
+    REQUIRE(std::fabs(right[0] - 0.2F) < 1.0e-6F);
+
+    graph.master_channel().set_muted(true);
+    graph.process({nullptr, outputs.data(), 0U, 2U, 1U, 48000.0});
+    REQUIRE(left[0] == 0.0F);
+    REQUIRE(right[0] == 0.0F);
+    REQUIRE(graph.master_channel().peak_level() == 0.0F);
+}
+
 TEST_CASE("Audio graph chunks callbacks larger than the prepared block size") {
     AudioGraphProcessor graph;
     auto processor = std::make_unique<ConstantProcessor>(0.125F, -0.25F);

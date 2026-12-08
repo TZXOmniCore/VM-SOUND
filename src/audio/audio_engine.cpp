@@ -8,6 +8,22 @@ namespace vmsound::audio {
 namespace {
 
 template <typename Callable>
+[[nodiscard]] core::Result<void> invoke_processor_prepare(
+    Callable&& callable) {
+    try {
+        return callable();
+    } catch (const std::exception& exception) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Internal,
+            std::string("Audio processor preparation threw: ") + exception.what());
+    } catch (...) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Internal,
+            "Audio processor preparation threw a non-standard exception.");
+    }
+}
+
+template <typename Callable>
 [[nodiscard]] core::Result<void> invoke_backend(Callable&& callable, const char* operation) {
     try {
         return callable();
@@ -73,6 +89,20 @@ Result<void> AudioEngine::start(const AudioDeviceConfig& config) {
             ErrorCode::Backend,
             "The audio backend returned an invalid negotiated configuration."
         );
+    }
+
+    // Build processor-owned DSP state with the negotiated device format. This
+    // is control-thread work: the backend has initialized but callback delivery
+    // has not started, so allocations and filter-table construction are safe.
+    const auto prepared = invoke_processor_prepare(
+        [this, &actual_config] {
+            return processor_.prepare(actual_config);
+        });
+    if (!prepared) {
+        backend_.shutdown();
+        backend_initialized_ = false;
+        state_.store(AudioEngineState::Stopped, std::memory_order_release);
+        return Result<void>::failure(prepared.error().code, prepared.error().message);
     }
 
     // Published before the backend may invoke the callback and immutable until

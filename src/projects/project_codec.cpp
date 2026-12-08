@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <limits>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace vmsound::projects {
@@ -55,10 +56,12 @@ Result<void> ProjectCodec::validate(const ProjectDocument& document) {
     }
 
     std::unordered_set<std::string> asset_ids;
+    std::unordered_map<std::string, const MediaAssetReference*> assets_by_id;
     for (const auto& asset : document.assets) {
         if (auto r = validate_text(asset.id, 128, "Asset id"); !r) return r;
         if (!asset_ids.insert(asset.id).second)
             return Result<void>::failure(ErrorCode::Validation, "Media asset ids must be unique.");
+        assets_by_id.emplace(asset.id, &asset);
         if (asset.relative_path.size() > 1024U || !is_safe_relative_path(asset.relative_path))
             return Result<void>::failure(ErrorCode::Validation,
                 "Media asset paths must be safe relative paths without parent traversal.");
@@ -67,6 +70,62 @@ Result<void> ProjectCodec::validate(const ProjectDocument& document) {
         if (!std::isfinite(asset.duration_seconds) || asset.duration_seconds < 0.0 ||
             asset.duration_seconds > static_cast<double>(std::numeric_limits<std::uint32_t>::max()))
             return Result<void>::failure(ErrorCode::Validation, "Media asset duration is invalid.");
+    }
+
+    std::unordered_set<std::string> region_ids;
+    std::size_t total_regions = 0U;
+    for (const auto& track : document.tracks) {
+        if (track.regions.size() > 10000U)
+            return Result<void>::failure(
+                ErrorCode::Validation, "A track cannot contain more than 10000 clip regions.");
+
+        for (const auto& region : track.regions) {
+            ++total_regions;
+            if (total_regions > 100000U)
+                return Result<void>::failure(
+                    ErrorCode::Validation, "A project cannot contain more than 100000 clip regions.");
+            if (auto r = validate_text(region.id, 128U, "Clip region id"); !r) return r;
+            if (auto r = validate_text(region.asset_id, 128U, "Clip region asset id"); !r) return r;
+            if (!region_ids.insert(region.id).second)
+                return Result<void>::failure(
+                    ErrorCode::Validation, "Clip region ids must be unique across the project.");
+            if (region.length_frames == 0U ||
+                region.timeline_start_frame > kMaximumProjectTimelineFrame ||
+                region.length_frames >
+                    kMaximumProjectTimelineFrame - region.timeline_start_frame) {
+                return Result<void>::failure(
+                    ErrorCode::Validation, "Clip region timeline range is invalid.");
+            }
+
+            const auto asset_iterator = assets_by_id.find(region.asset_id);
+            if (asset_iterator == assets_by_id.end())
+                return Result<void>::failure(
+                    ErrorCode::Validation, "Clip region references an unknown media asset.");
+
+            const auto& asset = *asset_iterator->second;
+            if (asset.source_sample_rate == 0U || asset.channels == 0U ||
+                !std::isfinite(asset.duration_seconds) || asset.duration_seconds <= 0.0) {
+                return Result<void>::failure(
+                    ErrorCode::Validation,
+                    "Clip region references an asset without valid audio metadata.");
+            }
+
+            const long double available_source_frames =
+                static_cast<long double>(asset.duration_seconds) *
+                static_cast<long double>(asset.source_sample_rate);
+            const long double required_source_end =
+                static_cast<long double>(region.source_start_frame) +
+                static_cast<long double>(region.length_frames) *
+                    static_cast<long double>(asset.source_sample_rate) /
+                    static_cast<long double>(document.settings.sample_rate);
+            if (static_cast<long double>(region.source_start_frame) >=
+                    available_source_frames ||
+                required_source_end > available_source_frames + 1.0e-6L) {
+                return Result<void>::failure(
+                    ErrorCode::Validation,
+                    "Clip region source range exceeds the referenced media asset.");
+            }
+        }
     }
     return Result<void>::success();
 }
@@ -83,10 +142,21 @@ Result<std::string> ProjectCodec::encode(const ProjectDocument& document) {
             {"assets", Json::array()}
         };
         for (const auto& track : document.tracks) {
-            root["tracks"].push_back({
+            Json track_json{
                 {"id", track.id}, {"name", track.name}, {"gain_db", track.gain_db},
-                {"pan", track.pan}, {"muted", track.muted}, {"solo", track.solo}
-            });
+                {"pan", track.pan}, {"muted", track.muted}, {"solo", track.solo},
+                {"regions", Json::array()}
+            };
+            for (const auto& region : track.regions) {
+                track_json["regions"].push_back({
+                    {"id", region.id},
+                    {"asset_id", region.asset_id},
+                    {"timeline_start_frame", region.timeline_start_frame},
+                    {"source_start_frame", region.source_start_frame},
+                    {"length_frames", region.length_frames}
+                });
+            }
+            root["tracks"].push_back(std::move(track_json));
         }
         for (const auto& asset : document.assets) {
             root["assets"].push_back({
@@ -108,10 +178,18 @@ Result<ProjectDocument> ProjectCodec::decode(std::string_view json_text) {
             return Result<ProjectDocument>::failure(ErrorCode::Parse, "Project root or schema_version is missing.");
 
         ProjectDocument document;
-        document.schema_version = root.at("schema_version").get<std::uint32_t>();
-        if (document.schema_version != kCurrentProjectSchemaVersion)
-            return Result<ProjectDocument>::failure(ErrorCode::UnsupportedVersion,
+        const auto source_schema_version =
+            root.at("schema_version").get<std::uint32_t>();
+        if (source_schema_version != 1U &&
+            source_schema_version != kCurrentProjectSchemaVersion) {
+            return Result<ProjectDocument>::failure(
+                ErrorCode::UnsupportedVersion,
                 "This project was written with an unsupported schema version.");
+        }
+
+        // Schema 1 had no timeline regions. Migrating it is lossless because
+        // every legacy track receives an empty region list.
+        document.schema_version = kCurrentProjectSchemaVersion;
 
         const auto& project = root.at("project");
         const auto& settings = root.at("settings");
@@ -120,11 +198,27 @@ Result<ProjectDocument> ProjectCodec::decode(std::string_view json_text) {
         document.settings.sample_rate = settings.at("sample_rate").get<std::uint32_t>();
         document.settings.tempo_bpm = settings.at("tempo_bpm").get<double>();
         for (const auto& item : root.at("tracks")) {
-            document.tracks.push_back({
-                item.at("id").get<std::string>(), item.at("name").get<std::string>(),
-                item.at("gain_db").get<float>(), item.at("pan").get<float>(),
-                item.at("muted").get<bool>(), item.at("solo").get<bool>()
-            });
+            TrackDefinition track{
+                item.at("id").get<std::string>(),
+                item.at("name").get<std::string>(),
+                item.at("gain_db").get<float>(),
+                item.at("pan").get<float>(),
+                item.at("muted").get<bool>(),
+                item.at("solo").get<bool>(),
+                {}
+            };
+            if (item.contains("regions") && !item.at("regions").is_null()) {
+                for (const auto& region_item : item.at("regions")) {
+                    track.regions.push_back({
+                        region_item.at("id").get<std::string>(),
+                        region_item.at("asset_id").get<std::string>(),
+                        region_item.at("timeline_start_frame").get<std::uint64_t>(),
+                        region_item.at("source_start_frame").get<std::uint64_t>(),
+                        region_item.at("length_frames").get<std::uint64_t>()
+                    });
+                }
+            }
+            document.tracks.push_back(std::move(track));
         }
         for (const auto& item : root.at("assets")) {
             document.assets.push_back({

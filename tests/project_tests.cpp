@@ -29,7 +29,7 @@ TEST_CASE("Project codec round-trips a versioned document") {
     REQUIRE(encoded);
     const auto decoded = vmsound::projects::ProjectCodec::decode(encoded.value());
     REQUIRE(decoded);
-    REQUIRE(decoded.value().schema_version == 1);
+    REQUIRE(decoded.value().schema_version == vmsound::projects::kCurrentProjectSchemaVersion);
     REQUIRE(decoded.value().id == original.id);
     REQUIRE(decoded.value().name == original.name);
     REQUIRE(decoded.value().settings.sample_rate == 96000);
@@ -149,7 +149,7 @@ TEST_CASE("Project codec rejects invalid clip region references and ranges") {
 
     document = make_project();
     document.tracks.front().regions.push_back({
-        "region-1", "asset-1", 0U, 48000U, 48000U
+        "region-1", "asset-1", 0U, 580000U, 48000U
     });
     const auto source_overflow = ProjectCodec::validate(document);
     REQUIRE_FALSE(source_overflow);

@@ -47,6 +47,15 @@ public:
     [[nodiscard]] MixerChannel& track_channel(std::size_t index);
     [[nodiscard]] const MixerChannel& track_channel(std::size_t index) const;
 
+    // Master controls are independent of per-track controls and are applied
+    // after all source tracks have been summed.
+    [[nodiscard]] MixerChannel& master_channel() noexcept {
+        return master_mixer_.channel(0U);
+    }
+    [[nodiscard]] const MixerChannel& master_channel() const noexcept {
+        return master_mixer_.channel(0U);
+    }
+
     // Real-time contract: no allocation, locks, I/O, logging or exceptions.
     // Processes large callbacks in prepared block-sized chunks.
     void process(const AudioProcessContext& context) noexcept override;
@@ -64,7 +73,9 @@ private:
     void clear_track_meters() noexcept;
 
     std::array<TrackNode, maximum_mixer_channels> tracks_{};
+    std::array<std::vector<float>, 2U> master_scratch_{};
     StereoMixer mixer_{};
+    StereoMixer master_mixer_{};
     std::size_t track_count_{0U}; // Control-thread-only topology.
     std::size_t prepared_track_count_{0U}; // Includes a child with a failed partial prepare.
     AudioDeviceConfig prepared_config_{};

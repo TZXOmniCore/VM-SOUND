@@ -7,10 +7,12 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <memory>
 #include <string>
+#include <stdexcept>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -25,7 +27,6 @@ public:
         void* user_data) override {
         callback_ = callback;
         user_data_ = user_data;
-        initialized_ = true;
         return vmsound::core::Result<void>::success();
     }
 
@@ -41,7 +42,6 @@ public:
 
     void shutdown() noexcept override {
         running_ = false;
-        initialized_ = false;
     }
 
     void render(const vmsound::audio::AudioCallbackData& data) noexcept {
@@ -51,7 +51,6 @@ public:
 private:
     vmsound::audio::AudioCallback callback_{nullptr};
     void* user_data_{nullptr};
-    bool initialized_{false};
     bool running_{false};
 };
 
@@ -195,10 +194,10 @@ TEST_CASE("AudioApplication opens a project and routes timeline transport to the
     backend_view->render({nullptr, outputs.data(), 0U, 2U, 2U});
 
     // Mono is distributed with the mixer's equal-power centre pan law.
-    REQUIRE(left[0] == Approx(-0.25F).margin(1.0e-5F));
-    REQUIRE(right[0] == Approx(-0.25F).margin(1.0e-5F));
-    REQUIRE(left[1] == Approx(0.125F).margin(1.0e-5F));
-    REQUIRE(right[1] == Approx(0.125F).margin(1.0e-5F));
+    REQUIRE(std::fabs(left[0] + 0.25F) < 1.0e-5F);
+    REQUIRE(std::fabs(right[0] + 0.25F) < 1.0e-5F);
+    REQUIRE(std::fabs(left[1] - 0.125F) < 1.0e-5F);
+    REQUIRE(std::fabs(right[1] - 0.125F) < 1.0e-5F);
     REQUIRE(application->track_position_frames("track-main") == 3U);
 
     REQUIRE(application->pause_track("track-main"));

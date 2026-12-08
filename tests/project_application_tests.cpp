@@ -437,6 +437,23 @@ TEST_CASE("AudioApplication edits timeline regions transactionally and persists 
     REQUIRE(application->track_region_count("track-main") == 2U);
     REQUIRE(application->track_duration_frames("track-main") == 18U);
 
+    const auto duplicate_region = application->add_timeline_region(
+        "track-main",
+        {"region-second", "asset-main", 24U, 0U, 1U});
+    REQUIRE_FALSE(duplicate_region);
+    REQUIRE(duplicate_region.error().code == vmsound::core::ErrorCode::Validation);
+    const auto unknown_track_edit = application->add_timeline_region(
+        "missing-track",
+        {"region-unknown", "asset-main", 24U, 0U, 1U});
+    REQUIRE_FALSE(unknown_track_edit);
+    REQUIRE(unknown_track_edit.error().code == vmsound::core::ErrorCode::InvalidArgument);
+    const auto unknown_region_edit = application->update_timeline_region(
+        "track-main", "missing-region", 24U, 0U, 1U);
+    REQUIRE_FALSE(unknown_region_edit);
+    REQUIRE(unknown_region_edit.error().code == vmsound::core::ErrorCode::InvalidArgument);
+    REQUIRE(application->track_region_count("track-main") == 2U);
+    REQUIRE(application->track_duration_frames("track-main") == 18U);
+
     REQUIRE(application->remove_timeline_region("track-main", "region-main"));
     REQUIRE(application->track_region_count("track-main") == 1U);
     REQUIRE_FALSE(application->track_region("track-main", "region-main").has_value());

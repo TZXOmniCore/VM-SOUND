@@ -56,6 +56,7 @@ public:
 
     [[nodiscard]] core::Result<void> start();
     [[nodiscard]] core::Result<void> stop();
+    [[nodiscard]] core::Result<void> save_project();
 
     // Project transport and track lookup are control-plane operations. Playback
     // and pause require a running, prepared engine; seek is published lock-free

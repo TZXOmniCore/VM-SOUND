@@ -1,0 +1,316 @@
+#include "app/audio_application.hpp"
+#include "projects/project_store.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <limits>
+#include <string>
+#include <stdexcept>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+#ifdef _WIN32
+#include <Windows.h>
+#else
+#include <stdlib.h>
+#include <unistd.h>
+#endif
+
+namespace {
+
+class TestAudioBackend final : public vmsound::audio::IAudioDeviceBackend {
+public:
+    [[nodiscard]] vmsound::core::Result<void> initialize(
+        const vmsound::audio::AudioDeviceConfig&,
+        vmsound::audio::AudioCallback callback,
+        void* user_data) override {
+        callback_ = callback;
+        user_data_ = user_data;
+        return vmsound::core::Result<void>::success();
+    }
+
+    [[nodiscard]] vmsound::core::Result<void> start() override {
+        running_ = true;
+        return vmsound::core::Result<void>::success();
+    }
+
+    [[nodiscard]] vmsound::core::Result<void> stop() override {
+        running_ = false;
+        return vmsound::core::Result<void>::success();
+    }
+
+    void shutdown() noexcept override {
+        running_ = false;
+    }
+
+    void render(const vmsound::audio::AudioCallbackData& data) noexcept {
+        if (running_ && callback_ != nullptr) callback_(user_data_, data);
+    }
+
+private:
+    vmsound::audio::AudioCallback callback_{nullptr};
+    void* user_data_{nullptr};
+    bool running_{false};
+};
+
+void append_tag(std::vector<std::uint8_t>& bytes, const char* tag) {
+    for (std::size_t index = 0U; index < 4U; ++index) {
+        bytes.push_back(static_cast<std::uint8_t>(tag[index]));
+    }
+}
+
+void append_u16(std::vector<std::uint8_t>& bytes, std::uint16_t value) {
+    bytes.push_back(static_cast<std::uint8_t>(value & 0xFFU));
+    bytes.push_back(static_cast<std::uint8_t>((value >> 8U) & 0xFFU));
+}
+
+void append_u32(std::vector<std::uint8_t>& bytes, std::uint32_t value) {
+    for (std::uint32_t shift = 0U; shift < 32U; shift += 8U) {
+        bytes.push_back(static_cast<std::uint8_t>((value >> shift) & 0xFFU));
+    }
+}
+
+void append_chunk(
+    std::vector<std::uint8_t>& destination,
+    const char* tag,
+    const std::vector<std::uint8_t>& payload) {
+    append_tag(destination, tag);
+    append_u32(destination, static_cast<std::uint32_t>(payload.size()));
+    destination.insert(destination.end(), payload.begin(), payload.end());
+    if ((payload.size() & 1U) != 0U) destination.push_back(0U);
+}
+
+[[nodiscard]] std::vector<std::uint8_t> make_pcm16_mono_wav(
+    const std::array<std::int16_t, 4U>& samples) {
+    constexpr std::uint32_t sample_rate = 48000U;
+    std::vector<std::uint8_t> format;
+    append_u16(format, 1U); // PCM
+    append_u16(format, 1U); // Mono
+    append_u32(format, sample_rate);
+    append_u32(format, sample_rate * 2U);
+    append_u16(format, 2U);
+    append_u16(format, 16U);
+
+    std::vector<std::uint8_t> pcm;
+    for (const auto sample : samples) {
+        append_u16(pcm, static_cast<std::uint16_t>(sample));
+    }
+
+    std::vector<std::uint8_t> body;
+    append_tag(body, "WAVE");
+    append_chunk(body, "fmt ", format);
+    append_chunk(body, "data", pcm);
+
+    std::vector<std::uint8_t> file;
+    append_tag(file, "RIFF");
+    append_u32(file, static_cast<std::uint32_t>(body.size()));
+    file.insert(file.end(), body.begin(), body.end());
+    return file;
+}
+
+struct TemporaryProject final {
+    TemporaryProject() {
+#ifdef _WIN32
+        std::array<wchar_t, MAX_PATH + 1U> directory{};
+        const auto directory_length = GetTempPathW(
+            static_cast<DWORD>(directory.size()), directory.data());
+        if (directory_length == 0U || directory_length >= directory.size()) {
+            throw std::runtime_error("Unable to obtain the Windows temporary directory.");
+        }
+
+        std::array<wchar_t, MAX_PATH + 1U> marker{};
+        if (GetTempFileNameW(directory.data(), L"vms", 0U, marker.data()) == 0U) {
+            throw std::runtime_error("Unable to reserve a unique Windows temporary name.");
+        }
+        root = std::filesystem::path(marker.data());
+        root += L".dir";
+        if (CreateDirectoryW(root.c_str(), nullptr) == 0) {
+            (void)DeleteFileW(marker.data());
+            throw std::runtime_error("Unable to create the Windows temporary project directory.");
+        }
+        (void)DeleteFileW(marker.data());
+#else
+        auto pattern =
+            (std::filesystem::temp_directory_path() / "vmsound-app-session-XXXXXX").string();
+        std::vector<char> writable_pattern(pattern.begin(), pattern.end());
+        writable_pattern.push_back('\\0');
+        const auto* created = ::mkdtemp(writable_pattern.data());
+        if (created == nullptr) {
+            throw std::runtime_error("Unable to create a private temporary project directory.");
+        }
+        root = std::filesystem::path(created);
+#endif
+        std::filesystem::create_directories(root / "Media");
+    }
+
+    ~TemporaryProject() {
+        std::error_code ignored;
+        std::filesystem::remove_all(root, ignored);
+    }
+
+    [[nodiscard]] std::filesystem::path create_project_file() const {
+        const auto wav = make_pcm16_mono_wav({16384, -16384, 8192, -8192});
+        {
+            std::ofstream stream(root / "Media" / "tone.wav", std::ios::binary);
+            stream.write(
+                reinterpret_cast<const char*>(wav.data()),
+                static_cast<std::streamsize>(wav.size()));
+            if (!stream) throw std::runtime_error("Unable to write test WAV asset.");
+        }
+
+        vmsound::projects::ProjectDocument document;
+        document.id = "session-project";
+        document.name = "Application Session";
+        document.settings.sample_rate = 48000U;
+        document.settings.tempo_bpm = 120.0;
+        document.tracks.push_back({
+            "track-main", "Main", 0.0F, 0.0F, false, false,
+            {{"region-main", "asset-main", 0U, 0U, 4U}}
+        });
+        document.assets.push_back({
+            "asset-main", "Media/tone.wav", 48000U, 1U, 4.0 / 48000.0
+        });
+
+        const auto project_file = root / "Session.vmsproj";
+        const auto saved = vmsound::projects::ProjectStore::save(project_file, document);
+        if (!saved) throw std::runtime_error(saved.error().message);
+        return project_file;
+    }
+
+    std::filesystem::path root;
+};
+
+} // namespace
+
+TEST_CASE("AudioApplication opens a project and routes timeline transport to the audio graph") {
+    TemporaryProject temporary;
+    const auto project_file = temporary.create_project_file();
+
+    auto backend = std::make_unique<TestAudioBackend>();
+    auto* backend_view = backend.get();
+    auto opened = vmsound::app::AudioApplication::create_for_project(
+        std::move(backend),
+        project_file,
+        vmsound::audio::AudioDeviceConfig{48000.0, 16U, 0U, 2U});
+
+    REQUIRE(opened);
+    auto application = std::move(opened).value();
+    REQUIRE(application->has_project());
+    REQUIRE(application->project_file() == std::filesystem::canonical(project_file));
+    REQUIRE(application->project_track_count() == 1U);
+    REQUIRE(application->track_duration_frames("track-main") == 4U);
+    REQUIRE_FALSE(application->track_position_frames("missing-track").has_value());
+
+    const auto initial_gain = application->track_gain_db("track-main");
+    REQUIRE(initial_gain.has_value());
+    REQUIRE(std::fabs(*initial_gain) < 1.0e-4F);
+    REQUIRE(application->set_track_gain_db("track-main", -6.0F));
+    REQUIRE(std::fabs(*application->track_gain_db("track-main") + 6.0F) < 1.0e-3F);
+    const auto invalid_gain = application->set_track_gain_db("track-main", 13.0F);
+    REQUIRE_FALSE(invalid_gain);
+    REQUIRE(invalid_gain.error().code == vmsound::core::ErrorCode::Validation);
+    REQUIRE(application->set_track_gain_db("track-main", 0.0F));
+
+    REQUIRE(application->set_track_pan("track-main", -0.25F));
+    REQUIRE(std::fabs(*application->track_pan("track-main") + 0.25F) < 1.0e-6F);
+    REQUIRE_FALSE(application->set_track_pan(
+        "track-main", std::numeric_limits<float>::infinity()));
+    REQUIRE(application->set_track_pan("track-main", 0.0F));
+
+    REQUIRE(application->set_track_muted("track-main", true));
+    REQUIRE(application->track_muted("track-main") == true);
+    REQUIRE(application->set_track_muted("track-main", false));
+    REQUIRE(application->set_track_solo("track-main", true));
+    REQUIRE(application->track_solo("track-main") == true);
+    REQUIRE(application->set_track_solo("track-main", false));
+    REQUIRE_FALSE(application->set_track_solo("missing-track", true));
+
+    const auto play_before_start = application->play_track("track-main");
+    REQUIRE_FALSE(play_before_start);
+    REQUIRE(play_before_start.error().code == vmsound::core::ErrorCode::InvalidState);
+    REQUIRE_FALSE(application->play_track("missing-track"));
+
+    REQUIRE(application->start());
+    REQUIRE(application->audio_state() == vmsound::audio::AudioEngineState::Running);
+    REQUIRE(application->seek_track_to_frame("track-main", 1U));
+    REQUIRE(application->track_position_frames("track-main") == 1U);
+    REQUIRE(application->play_track("track-main"));
+    REQUIRE(application->track_playback_state("track-main") ==
+            vmsound::audio::TimelinePlaybackState::Playing);
+
+    std::array<float, 2U> left{};
+    std::array<float, 2U> right{};
+    std::array<float*, 2U> outputs{left.data(), right.data()};
+    backend_view->render({nullptr, outputs.data(), 0U, 2U, 2U});
+
+    // Mono is distributed with the mixer's equal-power centre pan law.
+    REQUIRE(std::fabs(left[0] + 0.25F) < 1.0e-5F);
+    REQUIRE(std::fabs(right[0] + 0.25F) < 1.0e-5F);
+    REQUIRE(std::fabs(left[1] - 0.125F) < 1.0e-5F);
+    REQUIRE(std::fabs(right[1] - 0.125F) < 1.0e-5F);
+    REQUIRE(application->track_position_frames("track-main") == 3U);
+
+    REQUIRE(application->pause_track("track-main"));
+    REQUIRE(application->track_playback_state("track-main") ==
+            vmsound::audio::TimelinePlaybackState::Paused);
+
+    left.fill(1.0F);
+    right.fill(1.0F);
+    backend_view->render({nullptr, outputs.data(), 0U, 2U, 2U});
+    REQUIRE(left[0] == 0.0F);
+    REQUIRE(right[0] == 0.0F);
+
+    REQUIRE(application->stop_track("track-main"));
+    REQUIRE(application->track_position_frames("track-main") == 0U);
+
+    REQUIRE(application->set_track_gain_db("track-main", -4.5F));
+    REQUIRE(application->set_track_pan("track-main", 0.25F));
+    REQUIRE(application->set_track_muted("track-main", true));
+    REQUIRE(application->set_track_solo("track-main", true));
+    REQUIRE(application->save_project());
+
+    const auto saved_document = vmsound::projects::ProjectStore::load(project_file);
+    REQUIRE(saved_document);
+    REQUIRE(std::fabs(saved_document.value().tracks.front().gain_db + 4.5F) < 1.0e-3F);
+    REQUIRE(std::fabs(saved_document.value().tracks.front().pan - 0.25F) < 1.0e-6F);
+    REQUIRE(saved_document.value().tracks.front().muted);
+    REQUIRE(saved_document.value().tracks.front().solo);
+
+    REQUIRE(application->stop());
+    REQUIRE(application->audio_state() == vmsound::audio::AudioEngineState::Stopped);
+    application.reset();
+
+    auto reopened = vmsound::app::AudioApplication::create_for_project(
+        std::make_unique<TestAudioBackend>(),
+        project_file,
+        vmsound::audio::AudioDeviceConfig{48000.0, 16U, 0U, 2U});
+    REQUIRE(reopened);
+    REQUIRE(std::fabs(*reopened.value()->track_gain_db("track-main") + 4.5F) < 1.0e-3F);
+    REQUIRE(std::fabs(*reopened.value()->track_pan("track-main") - 0.25F) < 1.0e-6F);
+    REQUIRE(reopened.value()->track_muted("track-main") == true);
+    REQUIRE(reopened.value()->track_solo("track-main") == true);
+}
+
+TEST_CASE("AudioApplication refuses to open a project with missing referenced media") {
+    TemporaryProject temporary;
+    const auto project_file = temporary.create_project_file();
+    std::error_code ignored;
+    std::filesystem::remove(temporary.root / "Media" / "tone.wav", ignored);
+
+    auto backend = std::make_unique<TestAudioBackend>();
+    const auto opened = vmsound::app::AudioApplication::create_for_project(
+        std::move(backend),
+        project_file,
+        vmsound::audio::AudioDeviceConfig{48000.0, 16U, 0U, 2U});
+
+    REQUIRE_FALSE(opened);
+    REQUIRE(opened.error().code == vmsound::core::ErrorCode::Io);
+}

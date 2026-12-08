@@ -33,11 +33,28 @@ The factory constructs an asset-ID hash index once, then resolves each region in
 - Decoded clip assets are shared as immutable storage. The same asset referenced multiple times within one timeline track reuses one playback/resampler instance, while each region retains a separate scratch buffer for overlap mixing.
 - Track topology must not be edited while the graph is prepared or the audio callback is active.
 
-## Starting the engine
+## Application-level project opening
 
-The factory deliberately does not call `prepare()`. Pass its graph processor to `AudioRuntimeService` / `AudioApplication`. `AudioEngine::start()` initializes the backend, reads the actual negotiated device format and then prepares the graph before enabling callback processing.
+`AudioApplication::create_for_project()` now composes the control-plane sequence:
+1. Resolve the project file to a canonical regular-file path.
+2. Deserialize the project with `ProjectStore::load()`.
+3. Decode referenced WAV media under the loader's per-file and aggregate budgets.
+4. Build the graph and timeline bindings with `ProjectAudioGraphFactory`.
+5. Transfer graph ownership to `AudioRuntimeService`, while retaining the project document, decoded-asset references and non-owning track bindings in the application object.
 
-After the application reports successful start, the application control layer can invoke `play()`, `pause()`, `stop()` and `seek_to_frame()` on the timeline pointers exposed by the retained track bindings. These calls are control-thread operations. Do not call them from the audio callback.
+No device is opened and no audio callback is enabled during project deserialization, path validation, media decoding or graph construction. The graph is prepared later by `AudioEngine::start()` using the actual negotiated device format.
+
+`create_default_for_project()` performs the same composition with the platform-selected backend. Both entry points fail with a structured result before returning an application when the project, referenced media or graph cannot be built.
+
+## Project transport
+
+After the application reports successful start, callers address timeline controls by stable project track ID:
+- `play_track()` and `pause_track()` require a running audio engine.
+- `stop_track()` resets that track's transport.
+- `seek_track_to_frame()` validates the prepared timeline and frame range, then publishes the target atomically. The audio thread applies the seek at a process boundary; the control call does not access audio-thread cursor state.
+- Position, duration and playback-state queries return an empty optional for an unknown track ID.
+
+These APIs are control-plane operations. They must not be called from the audio callback. The current application factory composes one project at creation time; live project replacement/hot-swap and saving runtime edits back into the document are not implemented yet.
 
 ## Failure handling
 

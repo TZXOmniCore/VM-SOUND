@@ -294,6 +294,24 @@ TEST_CASE("Audio graph releases every child after a partial preparation failure"
     REQUIRE(failing_view->release_calls == 1U);
 }
 
+TEST_CASE("Audio graph releases prepared children exactly once per preparation cycle") {
+    AudioGraphProcessor graph;
+    auto child = std::make_unique<ConstantProcessor>(0.25F, 0.25F);
+    auto* child_view = child.get();
+    REQUIRE(graph.add_track(std::move(child)));
+
+    REQUIRE(graph.prepare(stereo_config()));
+    graph.release();
+    REQUIRE(child_view->release_calls == 1U);
+
+    graph.release();
+    REQUIRE(child_view->release_calls == 1U);
+
+    REQUIRE(graph.prepare(stereo_config()));
+    graph.release();
+    REQUIRE(child_view->release_calls == 2U);
+}
+
 TEST_CASE("Audio graph refuses a second prepare without an explicit release") {
     AudioGraphProcessor graph;
     REQUIRE(graph.add_track(std::make_unique<ConstantProcessor>(0.25F, 0.25F)));

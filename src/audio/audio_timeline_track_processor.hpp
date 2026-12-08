@@ -22,6 +22,15 @@ static_assert(std::atomic<std::uint64_t>::is_always_lock_free,
 // are shared immutable decoded assets; regions referencing the same asset also
 // share one prepared playback/resampler instance, while scratch buffers remain
 // region-local for overlap summing.
+enum class TimelinePlaybackState : std::uint8_t {
+    Stopped,
+    Playing,
+    Paused,
+    Starting,
+    Finishing,
+    Finished
+};
+
 class AudioTimelineTrackProcessor final : public IAudioProcessor {
 public:
     static constexpr std::size_t maximum_regions = 64U;
@@ -60,7 +69,10 @@ public:
     }
     [[nodiscard]] bool is_prepared() const noexcept { return prepared_; }
     [[nodiscard]] bool is_playing() const noexcept {
-        return playing_.load(std::memory_order_acquire);
+        return state_.load(std::memory_order_acquire) == TimelinePlaybackState::Playing;
+    }
+    [[nodiscard]] TimelinePlaybackState state() const noexcept {
+        return state_.load(std::memory_order_acquire);
     }
 
     // Real-time contract: scans a fixed region array, uses only prepare()-allocated
@@ -99,7 +111,7 @@ private:
     std::atomic<std::uint64_t> seek_sequence_{0U};
     std::uint64_t applied_seek_sequence_{0U}; // Audio-thread-only.
     double timeline_cursor_frames_{0.0}; // Audio-thread-only.
-    std::atomic<bool> playing_{false};
+    std::atomic<TimelinePlaybackState> state_{TimelinePlaybackState::Stopped};
     bool prepared_{false}; // Immutable while callback delivery is active.
 };
 

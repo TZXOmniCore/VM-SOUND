@@ -231,6 +231,11 @@ void AudioGraphProcessor::process(const AudioProcessContext& context) noexcept {
     const MixerChannelInput master_input{
         master_scratch_[0].data(), master_scratch_[1].data(), false};
 
+    // Meter windows span the full device callback, including every internal
+    // block-sized render chunk.
+    mixer_.begin_meter_window();
+    master_mixer_.begin_meter_window();
+
     for (std::size_t frame_offset = 0U;
          frame_offset < total_frames;
          frame_offset += maximum_block_frames) {
@@ -294,6 +299,9 @@ void AudioGraphProcessor::process(const AudioProcessContext& context) noexcept {
             std::fill_n(context.output_channels[1] + frame_offset, block_frames, 0.0F);
         }
     }
+
+    mixer_.end_meter_window();
+    master_mixer_.end_meter_window();
 }
 
 } // namespace vmsound::audio

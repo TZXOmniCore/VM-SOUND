@@ -19,7 +19,7 @@ The factory does not resolve file paths, open WAV files, decode PCM or run on th
 7. Restore each track's gain, pan, mute and solo controls.
 8. Return the graph and stable runtime track bindings. The graph remains unprepared.
 
-The current track and asset lookup path is linear only while reading the project? No: the factory constructs an asset-ID hash index once, then resolves each region in expected constant time. Region storage remains in project order; overlaps are preserved and rendered additively.
+The factory constructs an asset-ID hash index once, then resolves each region in expected constant time. Region storage remains in project order; overlaps are preserved and rendered additively.
 
 ## Ownership and lifetime
 

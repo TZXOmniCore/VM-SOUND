@@ -31,6 +31,7 @@ add_library(vmsound_core
     src/audio/pcm_conversion.cpp
     src/audio/wav_decoder.cpp
     src/audio/clip_playback_processor.cpp
+    src/audio/stereo_mixer.cpp
     src/platform/audio_backend_factory.cpp
 )
 add_library(VMSound::Core ALIAS vmsound_core)
@@ -81,6 +82,7 @@ if(VMSOUND_BUILD_TESTS)
         tests/project_tests.cpp
         tests/audio_tests.cpp
         tests/clip_playback_tests.cpp
+        tests/stereo_mixer_tests.cpp
     )
     target_link_libraries(vmsound_tests PRIVATE VMSound::Core Catch2::Catch2WithMain)
     if(WIN32)

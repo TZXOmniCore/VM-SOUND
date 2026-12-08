@@ -5,6 +5,7 @@
 #include "projects/decoded_audio_assets.hpp"
 #include "projects/project_document.hpp"
 
+#include <cstddef>
 #include <filesystem>
 
 namespace vmsound::projects {
@@ -14,10 +15,14 @@ namespace vmsound::projects {
 // on the calling control/worker thread, never from the audio callback.
 class ProjectMediaAssetLoader final {
 public:
+    inline static constexpr std::size_t default_max_total_decoded_bytes =
+        2ULL * 1024ULL * 1024ULL * 1024ULL;
+
     [[nodiscard]] static core::Result<DecodedAudioAssetMap> load(
         const std::filesystem::path& project_root,
         const ProjectDocument& document,
-        audio::WavDecodeOptions options = {});
+        audio::WavDecodeOptions options = {},
+        std::size_t max_total_decoded_bytes = default_max_total_decoded_bytes);
 };
 
 } // namespace vmsound::projects

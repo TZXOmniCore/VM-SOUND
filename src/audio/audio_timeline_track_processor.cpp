@@ -487,12 +487,18 @@ void AudioTimelineTrackProcessor::process(
         if (timeline_cursor_frames_ >= static_cast<double>(duration_frames_)) {
             timeline_cursor_frames_ = static_cast<double>(duration_frames_);
             publish_position();
-            auto expected = TimelinePlaybackState::Playing;
-            (void)state_.compare_exchange_strong(
-                expected,
-                TimelinePlaybackState::Finished,
-                std::memory_order_acq_rel,
-                std::memory_order_acquire);
+            // A control-thread seek accepted during this callback takes
+            // precedence over EOF. The next callback applies it and continues
+            // from the requested timeline frame instead of publishing Finished.
+            if (seek_sequence_.load(std::memory_order_acquire) ==
+                applied_seek_sequence_) {
+                auto expected = TimelinePlaybackState::Playing;
+                (void)state_.compare_exchange_strong(
+                    expected,
+                    TimelinePlaybackState::Finished,
+                    std::memory_order_acq_rel,
+                    std::memory_order_acquire);
+            }
             break;
         }
     }

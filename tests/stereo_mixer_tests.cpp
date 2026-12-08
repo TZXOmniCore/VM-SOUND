@@ -78,6 +78,19 @@ TEST_CASE("Stereo mixer sanitizes non-finite samples and retains float headroom"
     REQUIRE(left[2] > 2.0F);
 }
 
+TEST_CASE("Stereo mixer clears the available output and meters when one output is missing") {
+    StereoMixer mixer;
+    const std::array<float, 2U> source{0.5F, 0.5F};
+    const MixerChannelInput inputs[]{{source.data(), nullptr, true}};
+    std::array<float, 2U> output{9.0F, 9.0F};
+
+    mixer.process(inputs, 1U, output.data(), nullptr, output.size());
+    REQUIRE(output[0] == 0.0F);
+    REQUIRE(output[1] == 0.0F);
+    REQUIRE(mixer.channel(0U).peak_level() == 0.0F);
+    REQUIRE(mixer.channel(0U).rms_level() == 0.0F);
+}
+
 TEST_CASE("Stereo mixer handles empty inputs and rejects channel overflow safely") {
     StereoMixer mixer;
     std::array<float, 2U> left{1.0F, 1.0F};

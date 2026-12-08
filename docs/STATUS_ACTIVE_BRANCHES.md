@@ -38,12 +38,14 @@ Implemented in the branch:
 - `AudioEngine` calls processor preparation with the actual negotiated device format before callback delivery.
 - An atomic callback-ready gate keeps processing silent through initialization/preparation and is closed before stop/shutdown.
 - A processor `release()` lifecycle hook frees prepared DSP resources after callback join; failed preparation/start paths roll back resources, and graph teardown releases only children whose preparation was attempted.
-- 17 graph tests, 5 new AudioEngine preparation/release/rollback/callback-gate tests, and an audio graph contract document.
+- `AudioClipPlaybackProcessor` is now registered in the branch and can be inserted as a graph track; it includes immutable decoded mono/stereo clip ownership, transport/seek and a precomputed sinc resampler.
+- Clip playback releases its resampler table and resets transport through `release()`; graph-level tests cover clip-to-track-to-mixer output.
+- 17 graph tests, 5 new AudioEngine preparation/release/rollback/callback-gate tests, and 20 clip playback tests (including 2 graph integration/release cases).
 
 Validation:
 - The fetched AudioEngine implementation, including `release()`, was compiled as an isolated C++20 translation unit against minimal interface/support stubs with `-Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror`; a runtime harness passed callback suppression during initialization, negotiated-rate publication, preparation, normal callback delivery, resource release and shutdown.
 - The graph translation unit was syntax-compiled in an earlier isolated stub build. These are not full repository builds and do not replace the real dependency graph or Catch2 tests.
-- The 17 graph tests and 5 new AudioEngine tests have not been executed.
+- The 17 graph tests, 5 new AudioEngine tests and 20 clip playback tests have not been executed.
 - The Windows CI workflow is configured to run on pull requests targeting `main`. PR #7 currently targets the mixer feature branch, so no CI run is expected for this stacked review branch.
 - No MSVC/CTest validation is established for this branch.
 
@@ -53,9 +55,9 @@ Branch: `feature/clip-playback`
 Base: `main`  
 State: Open, not integrated.
 
-The branch contains an immutable decoded-clip playback processor, transport/seek handling, sample-rate conversion and WAV playback validation work. It also contains its own `IAudioProcessor::prepare()` and AudioEngine lifecycle changes.
+The branch is the source of the decoded-clip playback implementation now copied into PR #7, including transport/seek, sample-rate conversion and its playback tests. PR #7 adds the processor release hook and the clip-to-track graph integration tests.
 
-The processor-preparation and AudioEngine files overlap with PR #7. Their merge order and final diff must be reconciled before both branches can be integrated; do not merge them independently without reviewing that overlap.
+The processor-preparation and AudioEngine files still overlap. The clip playback files also exist in both draft branches, with PR #7 carrying the new release implementation and graph integration. Their merge order and final diff must be reconciled before integrating either branch; do not merge them independently without reviewing that overlap.
 
 ## Current integration boundary
 

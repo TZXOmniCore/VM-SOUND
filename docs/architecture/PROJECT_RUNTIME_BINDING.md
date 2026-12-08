@@ -6,20 +6,25 @@
 - A schema-validated `ProjectDocument`.
 - A map of immutable, already-decoded `DecodedAudioClip` assets, keyed by the project media asset ID.
 
-The factory does not resolve file paths, open WAV files, decode PCM or run on the audio callback. The import/loading layer must populate the decoded asset map on a control or worker thread before calling the factory.
+The media loader and factory are separate control-plane stages. `ProjectMediaAssetLoader` canonicalizes referenced WAV paths under the project root, verifies the resolved file remains inside that root (including after symlink resolution), decodes under configured file/memory/channel limits, verifies audio metadata and caches identical canonical files. It skips media assets that no timeline region references. All file operations and decoding run on the calling control or worker thread, never on the audio callback.
+
+The factory itself does not resolve file paths, open files or decode PCM; it consumes the resulting immutable decoded-asset map.
 
 ## Construction sequence
 
-1. Validate the project schema and region references.
+1. Load the versioned project with `ProjectStore::load()`.
+2. Load referenced WAV assets with `ProjectMediaAssetLoader::load(project_root, document)`. Path traversal and symlink escapes are rejected after canonical resolution.
+3. Pass the project and decoded immutable assets to `ProjectAudioGraphFactory::build()`.
+4. Validate the project schema and region references.
 2. Reject more than 32 tracks for the current runtime graph. The project format can preserve up to 512 tracks for future engine expansion; the factory never silently truncates a session.
 3. Index media asset records by ID once, then resolve only assets referenced by regions.
 4. Verify decoded sample rate, channel count and duration against the project asset metadata. The current clip renderer accepts mono and stereo assets.
 5. Construct one `AudioTimelineTrackProcessor` for each project track, including empty tracks.
 6. Add each region using its timeline start, source start and duration in frames.
 7. Restore each track's gain, pan, mute and solo controls.
-8. Return the graph and stable runtime track bindings. The graph remains unprepared.
+9. Return the graph and stable runtime track bindings. The graph remains unprepared.
 
-The factory constructs an asset-ID hash index once, then resolves each region in expected constant time. Region storage remains in project order; overlaps are preserved and rendered additively.
+The factory constructs an asset-ID hash index once, then resolves each region in expected constant time. Region storage remains in project order; overlaps are preserved and rendered additively. The media loader also caches by canonical path, so different project asset IDs referencing the same WAV share one decoded sample allocation.
 
 ## Ownership and lifetime
 

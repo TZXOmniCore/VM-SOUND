@@ -11,6 +11,8 @@ static_assert(std::atomic<std::uint32_t>::is_always_lock_free,
               "Mixer parameter publication requires lock-free 32-bit atomics.");
 static_assert(std::atomic<bool>::is_always_lock_free,
               "Mixer switch publication requires lock-free boolean atomics.");
+static_assert(std::atomic<std::uint64_t>::is_always_lock_free,
+              "Atomic stereo pan publication requires lock-free 64-bit atomics.");
 
 inline constexpr std::size_t maximum_mixer_channels = 32U;
 
@@ -43,13 +45,14 @@ private:
 
     static std::uint32_t encode_float(float value) noexcept;
     static float decode_float(std::uint32_t value) noexcept;
+    static std::uint64_t encode_float_pair(float left, float right) noexcept;
 
     std::atomic<std::uint32_t> gain_bits_{encode_float(1.0F)};
     std::atomic<std::uint32_t> pan_bits_{encode_float(0.0F)};
-    std::atomic<std::uint32_t> mono_left_pan_bits_{encode_float(0.70710678F)};
-    std::atomic<std::uint32_t> mono_right_pan_bits_{encode_float(0.70710678F)};
-    std::atomic<std::uint32_t> stereo_left_pan_bits_{encode_float(1.0F)};
-    std::atomic<std::uint32_t> stereo_right_pan_bits_{encode_float(1.0F)};
+    std::atomic<std::uint64_t> mono_pan_gains_bits_{
+        encode_float_pair(0.70710678F, 0.70710678F)};
+    std::atomic<std::uint64_t> stereo_pan_gains_bits_{
+        encode_float_pair(1.0F, 1.0F)};
     std::atomic<std::uint32_t> peak_bits_{encode_float(0.0F)};
     std::atomic<std::uint32_t> rms_bits_{encode_float(0.0F)};
     std::atomic<bool> muted_{false};

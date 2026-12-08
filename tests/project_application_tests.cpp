@@ -395,6 +395,84 @@ TEST_CASE("AudioApplication replaces project graphs transactionally while stoppe
     REQUIRE(application->stop());
 }
 
+TEST_CASE("AudioApplication edits timeline regions transactionally and persists them") {
+    TemporaryProject temporary;
+    const auto project_file = temporary.create_project_file();
+
+    auto opened = vmsound::app::AudioApplication::create_for_project(
+        std::make_unique<TestAudioBackend>(),
+        project_file,
+        vmsound::audio::AudioDeviceConfig{48000.0, 16U, 0U, 2U});
+    REQUIRE(opened);
+    auto application = std::move(opened).value();
+
+    REQUIRE(application->track_region_count("track-main") == 1U);
+    const auto original_region = application->track_region("track-main", "region-main");
+    REQUIRE(original_region.has_value());
+    REQUIRE(original_region->timeline_start_frame == 0U);
+    REQUIRE(original_region->source_start_frame == 0U);
+    REQUIRE(original_region->length_frames == 4U);
+
+    // Reposition and trim the existing non-destructive region.
+    REQUIRE(application->update_timeline_region(
+        "track-main", "region-main", 8U, 1U, 2U));
+    REQUIRE(application->track_duration_frames("track-main") == 10U);
+    const auto updated_region = application->track_region("track-main", "region-main");
+    REQUIRE(updated_region.has_value());
+    REQUIRE(updated_region->timeline_start_frame == 8U);
+    REQUIRE(updated_region->source_start_frame == 1U);
+    REQUIRE(updated_region->length_frames == 2U);
+
+    // An invalid source range must leave the previous graph and document intact.
+    const auto invalid_edit = application->update_timeline_region(
+        "track-main", "region-main", 40U, 3U, 3U);
+    REQUIRE_FALSE(invalid_edit);
+    REQUIRE(invalid_edit.error().code == vmsound::core::ErrorCode::Validation);
+    REQUIRE(application->track_duration_frames("track-main") == 10U);
+    REQUIRE(application->track_region("track-main", "region-main")->timeline_start_frame == 8U);
+
+    REQUIRE(application->add_timeline_region(
+        "track-main",
+        {"region-second", "asset-main", 16U, 0U, 2U}));
+    REQUIRE(application->track_region_count("track-main") == 2U);
+    REQUIRE(application->track_duration_frames("track-main") == 18U);
+
+    REQUIRE(application->remove_timeline_region("track-main", "region-main"));
+    REQUIRE(application->track_region_count("track-main") == 1U);
+    REQUIRE_FALSE(application->track_region("track-main", "region-main").has_value());
+    REQUIRE(application->track_duration_frames("track-main") == 18U);
+
+    REQUIRE(application->start());
+    const auto edit_while_running = application->add_timeline_region(
+        "track-main",
+        {"region-live", "asset-main", 20U, 0U, 1U});
+    REQUIRE_FALSE(edit_while_running);
+    REQUIRE(edit_while_running.error().code == vmsound::core::ErrorCode::InvalidState);
+    REQUIRE(application->stop());
+
+    REQUIRE(application->save_project());
+    const auto saved = vmsound::projects::ProjectStore::load(project_file);
+    REQUIRE(saved);
+    REQUIRE(saved.value().tracks.front().regions.size() == 1U);
+    REQUIRE(saved.value().tracks.front().regions.front().id == "region-second");
+    REQUIRE(saved.value().tracks.front().regions.front().timeline_start_frame == 16U);
+    REQUIRE(saved.value().tracks.front().regions.front().source_start_frame == 0U);
+    REQUIRE(saved.value().tracks.front().regions.front().length_frames == 2U);
+
+    application.reset();
+    auto reopened = vmsound::app::AudioApplication::create_for_project(
+        std::make_unique<TestAudioBackend>(),
+        project_file,
+        vmsound::audio::AudioDeviceConfig{48000.0, 16U, 0U, 2U});
+    REQUIRE(reopened);
+    REQUIRE(reopened.value()->track_region_count("track-main") == 1U);
+    REQUIRE(reopened.value()->track_duration_frames("track-main") == 18U);
+    const auto persisted_region = reopened.value()->track_region(
+        "track-main", "region-second");
+    REQUIRE(persisted_region.has_value());
+    REQUIRE(persisted_region->timeline_start_frame == 16U);
+}
+
 TEST_CASE("AudioApplication refuses to open a project with missing referenced media") {
     TemporaryProject temporary;
     const auto project_file = temporary.create_project_file();

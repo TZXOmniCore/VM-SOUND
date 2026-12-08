@@ -33,25 +33,42 @@ AudioClipPlaybackProcessor::AudioClipPlaybackProcessor(
 
 core::Result<std::unique_ptr<AudioClipPlaybackProcessor>>
 AudioClipPlaybackProcessor::create(DecodedAudioClip clip) {
-    if (!clip.is_valid()) {
+    try {
+        auto immutable_clip =
+            std::make_shared<const DecodedAudioClip>(std::move(clip));
+        return create(std::move(immutable_clip));
+    } catch (const std::bad_alloc&) {
+        return core::Result<std::unique_ptr<AudioClipPlaybackProcessor>>::failure(
+            core::ErrorCode::Internal,
+            "Insufficient memory to create immutable audio clip storage.");
+    } catch (const std::exception& exception) {
+        return core::Result<std::unique_ptr<AudioClipPlaybackProcessor>>::failure(
+            core::ErrorCode::Internal,
+            std::string("Unable to create immutable audio clip storage: ") + exception.what());
+    } catch (...) {
+        return core::Result<std::unique_ptr<AudioClipPlaybackProcessor>>::failure(
+            core::ErrorCode::Internal,
+            "Unable to create immutable audio clip storage due to an unknown exception.");
+    }
+}
+
+core::Result<std::unique_ptr<AudioClipPlaybackProcessor>>
+AudioClipPlaybackProcessor::create(std::shared_ptr<const DecodedAudioClip> clip) {
+    if (clip == nullptr || !clip->is_valid()) {
         return core::Result<std::unique_ptr<AudioClipPlaybackProcessor>>::failure(
             core::ErrorCode::Validation,
-            "Clip playback requires a valid decoded audio clip.");
+            "Clip playback requires valid immutable decoded audio storage.");
     }
-    if (clip.channel_count > 2U) {
+    if (clip->channel_count > 2U) {
         return core::Result<std::unique_ptr<AudioClipPlaybackProcessor>>::failure(
             core::ErrorCode::Validation,
             "Clip playback currently supports mono and stereo clips only; "
             "layout-aware multichannel downmix is not implemented.");
     }
 
-    // DecodedAudioClip is a public value type and may be constructed without
-    // passing through decode_wav(), which sanitizes non-finite Float32 input.
-    // Reject those samples here so NaN/Inf cannot propagate through the FIR
-    // accumulator or leak into backends that do not sanitize their output.
     const bool has_only_finite_samples = std::all_of(
-        clip.interleaved_samples.begin(),
-        clip.interleaved_samples.end(),
+        clip->interleaved_samples.begin(),
+        clip->interleaved_samples.end(),
         [](float sample) noexcept { return std::isfinite(sample); });
     if (!has_only_finite_samples) {
         return core::Result<std::unique_ptr<AudioClipPlaybackProcessor>>::failure(
@@ -60,10 +77,8 @@ AudioClipPlaybackProcessor::create(DecodedAudioClip clip) {
     }
 
     try {
-        auto immutable_clip =
-            std::make_shared<const DecodedAudioClip>(std::move(clip));
         auto processor = std::unique_ptr<AudioClipPlaybackProcessor>(
-            new AudioClipPlaybackProcessor(std::move(immutable_clip)));
+            new AudioClipPlaybackProcessor(std::move(clip)));
         return core::Result<std::unique_ptr<AudioClipPlaybackProcessor>>::success(
             std::move(processor));
     } catch (const std::bad_alloc&) {
@@ -79,24 +94,6 @@ AudioClipPlaybackProcessor::create(DecodedAudioClip clip) {
             core::ErrorCode::Internal,
             "Unable to create clip playback processor due to an unknown exception.");
     }
-}
-
-
-void AudioClipPlaybackProcessor::release() noexcept {
-    // AudioEngine/AudioGraphProcessor call release() only after callback delivery
-    // has been stopped and joined. Reset both the DSP table and transport so a
-    // subsequent prepare()/play() cycle starts from a clean state.
-    state_.store(ClipPlaybackState::Stopped, std::memory_order_release);
-    position_frames_.store(0U, std::memory_order_release);
-    requested_seek_frame_.store(0U, std::memory_order_relaxed);
-    seek_sequence_.store(0U, std::memory_order_relaxed);
-    applied_seek_sequence_ = 0U;
-    cursor_frames_ = 0.0;
-
-    std::vector<float>().swap(resampler_coefficients_);
-    resampler_tap_count_ = 0U;
-    resampler_left_taps_ = 0U;
-    prepared_output_sample_rate_ = 0.0;
 }
 
 core::Result<void> AudioClipPlaybackProcessor::prepare(const AudioDeviceConfig& config) {
@@ -515,6 +512,29 @@ void AudioClipPlaybackProcessor::render_frames(
         render_frame(context, output_frame);
         cursor_frames_ += source_frames_per_output_frame;
     }
+}
+
+void AudioClipPlaybackProcessor::process_from_frame(
+    const AudioProcessContext& context,
+    double source_frame_position) noexcept {
+    clear_output(context);
+    if (context.output_channels == nullptr ||
+        context.output_channel_count == 0U ||
+        context.frame_count == 0U ||
+        !std::isfinite(source_frame_position) ||
+        source_frame_position < 0.0 ||
+        source_frame_position >= static_cast<double>(clip_->frame_count) ||
+        !is_valid_output_sample_rate(context.sample_rate) ||
+        context.sample_rate != prepared_output_sample_rate_ ||
+        resampler_tap_count_ == 0U ||
+        resampler_coefficients_.size() != resampler_phase_count * resampler_tap_count_) {
+        return;
+    }
+
+    cursor_frames_ = source_frame_position;
+    const double source_frames_per_output_frame =
+        static_cast<double>(clip_->sample_rate) / context.sample_rate;
+    render_frames(context, source_frames_per_output_frame);
 }
 
 void AudioClipPlaybackProcessor::process(const AudioProcessContext& context) noexcept {

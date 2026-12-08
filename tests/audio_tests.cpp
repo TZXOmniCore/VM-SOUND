@@ -52,43 +52,6 @@ public:
     std::uint32_t calls{0};
 };
 
-class PrepareAwareProcessor final : public vmsound::audio::IAudioProcessor {
-public:
-    explicit PrepareAwareProcessor(FakeAudioBackend& backend) noexcept
-        : backend_(backend) {}
-
-    [[nodiscard]] vmsound::core::Result<void> prepare(
-        const vmsound::audio::AudioDeviceConfig& config) override {
-        ++prepare_calls;
-        last_config = config;
-        callback_was_stopped_during_prepare = !backend_.running;
-        if (fail_prepare) {
-            return vmsound::core::Result<void>::failure(
-                vmsound::core::ErrorCode::Backend,
-                "Synthetic DSP preparation failure.");
-        }
-        return vmsound::core::Result<void>::success();
-    }
-
-    void process(const vmsound::audio::AudioProcessContext& context) noexcept override {
-        if (context.output_channels == nullptr) return;
-        for (std::uint32_t channel = 0U; channel < context.output_channel_count; ++channel) {
-            auto* output = context.output_channels[channel];
-            if (output != nullptr) {
-                std::fill_n(output, context.frame_count, 0.0F);
-            }
-        }
-    }
-
-    vmsound::audio::AudioDeviceConfig last_config{};
-    std::uint32_t prepare_calls{0U};
-    bool callback_was_stopped_during_prepare{false};
-    bool fail_prepare{false};
-
-private:
-    FakeAudioBackend& backend_;
-};
-
 class FakeAudioBackend final : public vmsound::audio::IAudioDeviceBackend {
 public:
     [[nodiscard]] vmsound::core::Result<void> initialize(
@@ -152,6 +115,44 @@ private:
     vmsound::audio::AudioCallback callback_{nullptr};
     void* user_data_{nullptr};
 };
+
+class PrepareAwareProcessor final : public vmsound::audio::IAudioProcessor {
+public:
+    explicit PrepareAwareProcessor(FakeAudioBackend& backend) noexcept
+        : backend_(backend) {}
+
+    [[nodiscard]] vmsound::core::Result<void> prepare(
+        const vmsound::audio::AudioDeviceConfig& config) override {
+        ++prepare_calls;
+        last_config = config;
+        callback_was_stopped_during_prepare = !backend_.running;
+        if (fail_prepare) {
+            return vmsound::core::Result<void>::failure(
+                vmsound::core::ErrorCode::Backend,
+                "Synthetic DSP preparation failure.");
+        }
+        return vmsound::core::Result<void>::success();
+    }
+
+    void process(const vmsound::audio::AudioProcessContext& context) noexcept override {
+        if (context.output_channels == nullptr) return;
+        for (std::uint32_t channel = 0U; channel < context.output_channel_count; ++channel) {
+            auto* output = context.output_channels[channel];
+            if (output != nullptr) {
+                std::fill_n(output, context.frame_count, 0.0F);
+            }
+        }
+    }
+
+    vmsound::audio::AudioDeviceConfig last_config{};
+    std::uint32_t prepare_calls{0U};
+    bool callback_was_stopped_during_prepare{false};
+    bool fail_prepare{false};
+
+private:
+    FakeAudioBackend& backend_;
+};
+
 
 void append_tag(std::vector<std::byte>& bytes, std::string_view tag) {
     for (const char character : tag) {

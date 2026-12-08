@@ -331,6 +331,65 @@ TEST_CASE("AudioApplication opens a project and routes timeline transport to the
     REQUIRE(reopened.value()->master_muted() == true);
 }
 
+TEST_CASE("AudioApplication replaces project graphs transactionally while stopped") {
+    TemporaryProject original_project;
+    TemporaryProject unreadable_project;
+    TemporaryProject replacement_project;
+    const auto original_file = original_project.create_project_file();
+    const auto unreadable_file = unreadable_project.create_project_file();
+    const auto replacement_file = replacement_project.create_project_file();
+
+    // Make the valid replacement use a different stable track ID.
+    auto replacement_document = vmsound::projects::ProjectStore::load(replacement_file);
+    REQUIRE(replacement_document);
+    replacement_document.value().id = "replacement-project";
+    replacement_document.value().name = "Replacement Session";
+    replacement_document.value().tracks.front().id = "track-replacement";
+    replacement_document.value().tracks.front().name = "Replacement";
+    REQUIRE(vmsound::projects::ProjectStore::save(
+        replacement_file, replacement_document.value()));
+
+    // Missing referenced media must fail before touching the active graph.
+    std::error_code ignored;
+    std::filesystem::remove(unreadable_project.root / "Media" / "tone.wav", ignored);
+
+    auto opened = vmsound::app::AudioApplication::create_for_project(
+        std::make_unique<TestAudioBackend>(),
+        original_file,
+        vmsound::audio::AudioDeviceConfig{48000.0, 16U, 0U, 2U});
+    REQUIRE(opened);
+    auto application = std::move(opened).value();
+
+    REQUIRE(application->start());
+    const auto active_replacement = application->replace_project(replacement_file);
+    REQUIRE_FALSE(active_replacement);
+    REQUIRE(active_replacement.error().code == vmsound::core::ErrorCode::InvalidState);
+    REQUIRE(application->track_duration_frames("track-main") == 4U);
+    REQUIRE(application->stop());
+
+    const auto missing_media_replacement = application->replace_project(unreadable_file);
+    REQUIRE_FALSE(missing_media_replacement);
+    REQUIRE(missing_media_replacement.error().code == vmsound::core::ErrorCode::Io);
+    REQUIRE(application->project_file() == std::filesystem::canonical(original_file));
+    REQUIRE(application->track_duration_frames("track-main") == 4U);
+    REQUIRE_FALSE(application->track_duration_frames("track-replacement").has_value());
+
+    REQUIRE(application->replace_project(replacement_file));
+    REQUIRE(application->project_file() == std::filesystem::canonical(replacement_file));
+    REQUIRE(application->project_track_count() == 1U);
+    REQUIRE_FALSE(application->track_duration_frames("track-main").has_value());
+    REQUIRE(application->track_duration_frames("track-replacement") == 4U);
+    REQUIRE(std::fabs(*application->master_gain_db()) < 1.0e-4F);
+
+    // The runtime service must be able to create a fresh engine for the
+    // replacement graph after the previous engine was stopped and destroyed.
+    REQUIRE(application->start());
+    REQUIRE(application->play_track("track-replacement"));
+    REQUIRE(application->track_playback_state("track-replacement") ==
+            vmsound::audio::TimelinePlaybackState::Playing);
+    REQUIRE(application->stop());
+}
+
 TEST_CASE("AudioApplication refuses to open a project with missing referenced media") {
     TemporaryProject temporary;
     const auto project_file = temporary.create_project_file();

@@ -213,6 +213,47 @@ core::Result<void> AudioApplication::stop() {
     return application_.stop();
 }
 
+core::Result<void> AudioApplication::save_project() {
+    if (!project_document_ || project_file_.empty()) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "No project session is loaded.");
+    }
+
+    try {
+        auto updated_document = *project_document_;
+        for (auto& track : updated_document.tracks) {
+            const auto* binding = find_runtime_binding(track.id);
+            if (binding == nullptr || binding->mixer == nullptr) {
+                return core::Result<void>::failure(
+                    core::ErrorCode::Internal,
+                    "A project track is missing its runtime mixer binding: " + track.id);
+            }
+
+            track.gain_db = std::clamp(binding->mixer->gain_db(), -90.0F, 12.0F);
+            track.pan = std::clamp(binding->mixer->pan(), -1.0F, 1.0F);
+            track.muted = binding->mixer->muted();
+            track.solo = binding->mixer->solo();
+        }
+
+        const auto saved = projects::ProjectStore::save(project_file_, updated_document);
+        if (!saved) {
+            return saved;
+        }
+
+        project_document_ = std::move(updated_document);
+        return core::Result<void>::success();
+    } catch (const std::exception& exception) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Internal,
+            std::string("Unable to save project session: ") + exception.what());
+    } catch (...) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Internal,
+            "Unable to save project session due to an unknown exception.");
+    }
+}
+
 projects::RuntimeTrackBinding* AudioApplication::find_runtime_binding(
     std::string_view track_id) noexcept {
     const auto found = std::find_if(

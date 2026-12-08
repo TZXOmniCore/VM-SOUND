@@ -194,7 +194,7 @@ TEST_CASE("Project media loader shares decoded storage for duplicate asset paths
     });
 
     const auto loaded = vmsound::projects::ProjectMediaAssetLoader::load(
-        directory.path(), document);
+        directory.path(), document, {}, 8U);
     REQUIRE(loaded);
     REQUIRE(loaded.value().size() == 2U);
     REQUIRE(loaded.value().at("asset-1") == loaded.value().at("asset-2"));
@@ -261,3 +261,20 @@ TEST_CASE("Project media loader rejects decoded duration that disagrees with ass
     REQUIRE_FALSE(loaded);
     REQUIRE(loaded.error().code == vmsound::core::ErrorCode::Validation);
 }
+
+
+TEST_CASE("Project media loader enforces aggregate decoded memory limit") {
+    ScopedProjectDirectory directory;
+    const auto samples = make_pcm16_mono_wav({0x4000, -0x4000});
+    write_bytes(directory.path() / "Media" / "clip.wav", samples);
+
+    auto document = make_media_project();
+    vmsound::audio::WavDecodeOptions per_file_options;
+    per_file_options.max_decoded_bytes = 1024U;
+
+    const auto loaded = vmsound::projects::ProjectMediaAssetLoader::load(
+        directory.path(), document, per_file_options, 4U);
+    REQUIRE_FALSE(loaded);
+    REQUIRE(loaded.error().code == vmsound::core::ErrorCode::Validation);
+}
+

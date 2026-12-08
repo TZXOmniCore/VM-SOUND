@@ -19,6 +19,11 @@ public:
         return core::Result<void>::success();
     }
 
+    // Called on the control thread after callback delivery has been stopped and
+    // joined. Must be idempotent and safe after a partially failed prepare().
+    // Implementations release resources allocated by prepare().
+    virtual void release() noexcept {}
+
     // Real-time contract: no allocation, locks, I/O, logging, exceptions or unbounded work.
     virtual void process(const AudioProcessContext& context) noexcept = 0;
 };

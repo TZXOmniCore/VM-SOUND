@@ -46,6 +46,14 @@ No device is opened and no audio callback is enabled during project deserializat
 
 `create_default_for_project()` performs the same composition with the platform-selected backend. Both entry points fail with a structured result before returning an application when the project, referenced media or graph cannot be built.
 
+## Stopped-state project replacement
+
+`AudioApplication::replace_project()` replaces the active project only when both the application and audio engine are stopped. It resolves, deserializes, decodes and constructs the complete replacement graph before modifying the current runtime.
+
+If project parsing, media loading or graph construction fails, the current project and processor remain active and unchanged. Once the new graph is ready, `AudioRuntimeService::replace_processor()` destroys the stopped `AudioEngine` (which no longer has a running callback), replaces the processor owner, and lets the next application start construct a new engine bound to the new graph.
+
+This is a safe stopped-state replacement, not a seamless live swap or crossfade. Replacing a project while audio is running returns `InvalidState`; callers must stop first.
+
 ## Project transport
 
 After the application reports successful start, callers address timeline controls by stable project track ID:
@@ -57,9 +65,9 @@ After the application reports successful start, callers address timeline control
 - Gain, pan, mute and solo getters expose the currently published mixer values; unknown IDs return an empty optional.
 - Master-bus controls are exposed separately through `set_master_gain_db()`, `set_master_pan()` and `set_master_muted()`; getters expose their current values and the master Peak/RMS meters.
 - `ProjectAudioGraph` exposes a non-owning master `MixerChannel` binding owned by its processor. `AudioApplication` retains it only while the runtime graph remains alive.
-- `save_project()` snapshots each track's current gain, pan, mute and solo values into a copy of the project document, then persists that copy through `ProjectStore::save()`. The in-memory document is updated only after the disk save succeeds.
+- `save_project()` snapshots each track's current gain, pan, mute and solo values plus master gain, pan and mute into a copy of the project document, then persists that copy through `ProjectStore::save()`. The in-memory document is updated only after the disk save succeeds.
 
-Transport position and transient playback state are deliberately not persisted. Timeline-region editing and project hot-swap are not implemented, so this save operation currently persists mixer controls rather than clip-layout edits.
+Transport position and transient playback state are deliberately not persisted. Timeline-region editing and seamless live project hot-swap are not implemented; safe project replacement is supported only while stopped.
 
 Transport and lookup operations are control-plane calls and must not be made from the audio callback. Mixer parameter setters publish atomic values and do not lock or allocate in the callback. Live project replacement/hot-swap and timeline-region editing remain future work.
 

@@ -69,7 +69,7 @@ After the application reports successful start, callers address timeline control
 
 Transport position and transient playback state are deliberately not persisted. Timeline-region editing and seamless live project hot-swap are not implemented; safe project replacement is supported only while stopped.
 
-Transport and lookup operations are control-plane calls and must not be made from the audio callback. Mixer parameter setters publish atomic values and do not lock or allocate in the callback. Live project replacement/hot-swap and timeline-region editing remain future work.
+Transport and lookup operations are control-plane calls and must not be made from the audio callback. Mixer parameter setters publish atomic values and do not lock or allocate in the callback. Seamless live project replacement/crossfades and timeline-region editing remain future work; the supported replacement path requires the application to be stopped.
 
 ## Failure handling
 

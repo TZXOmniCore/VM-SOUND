@@ -59,21 +59,21 @@ resolve_asset(
 Result<ProjectAudioGraph> ProjectAudioGraphFactory::build(
     const ProjectDocument& document,
     const DecodedAudioAssetMap& decoded_assets) {
-    const auto document_validation = ProjectCodec::validate(document);
-    if (!document_validation) {
-        return Result<ProjectAudioGraph>::failure(
-            document_validation.error().code,
-            document_validation.error().message);
-    }
-
-    if (document.tracks.size() > audio::maximum_mixer_channels) {
-        return Result<ProjectAudioGraph>::failure(
-            ErrorCode::Validation,
-            "The current real-time graph supports at most 32 tracks; "
-            "the project format may store up to 512 for future expansion.");
-    }
-
     try {
+        const auto document_validation = ProjectCodec::validate(document);
+        if (!document_validation) {
+            return Result<ProjectAudioGraph>::failure(
+                document_validation.error().code,
+                document_validation.error().message);
+        }
+
+        if (document.tracks.size() > audio::maximum_mixer_channels) {
+            return Result<ProjectAudioGraph>::failure(
+                ErrorCode::Validation,
+                "The current real-time graph supports at most 32 tracks; "
+                "the project format may store up to 512 for future expansion.");
+        }
+
         ProjectAudioGraph result;
         result.processor = std::make_unique<audio::AudioGraphProcessor>();
         result.tracks.reserve(document.tracks.size());

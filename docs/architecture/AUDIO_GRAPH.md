@@ -2,7 +2,7 @@
 
 ## Scope
 
-The initial `AudioGraphProcessor` is a source-track orchestration layer for the Windows audio engine. It owns at most 32 track processors and produces a two-channel Float32 output. Each track is an independent `IAudioProcessor` source. The graph renders tracks into private planar scratch buffers, then routes those buffers through `StereoMixer`.
+The initial `AudioGraphProcessor` is a source-track orchestration layer for the Windows audio engine. It owns at most 32 track processors and produces a two-channel Float32 output. Each track is an independent `IAudioProcessor` source. The graph renders tracks into private planar scratch buffers, routes those buffers through the track `StereoMixer`, then routes the track sum through a second `StereoMixer` master stage using separate preallocated planar buffers.
 
 This is deliberately narrower than a complete DAW graph. Timeline regions, clip scheduling, buses, sends, sidechains, plugin inserts, automation and graph editing are separate future layers.
 
@@ -12,8 +12,9 @@ This is deliberately narrower than a complete DAW graph. Timeline regions, clip 
 2. `AudioEngine` initializes the backend, reads the negotiated device format, then calls the graph's `prepare(config)` on the control thread before callback delivery. The graph validates stereo output, allocates each track's left/right scratch buffers to the negotiated block size, and calls every child processor's `prepare(config)`.
 3. The audio callback provides the current device input and output buffers in `AudioProcessContext`.
 4. For each callback chunk, the graph offsets capture input pointers, clears track scratch buffers, and invokes each child processor.
-5. The graph submits the track buffers to `StereoMixer`, which applies per-track gain, pan, mute, solo and meters before summing to the output.
-6. If the callback is larger than the prepared block size, the graph processes it in bounded chunks using the same preallocated scratch storage.
+5. The graph submits the track buffers to the track `StereoMixer`, which applies per-track gain, pan, mute, solo and meters before summing into the preallocated master scratch buffers.
+6. The graph submits that stereo sum to the master `StereoMixer`, which applies master gain, pan, mute and its own Peak/RMS meters before writing the device output.
+7. If the callback is larger than the prepared block size, the graph processes it in bounded chunks using the same preallocated track and master scratch storage.
 
 ## Thread and ownership contract
 
@@ -36,7 +37,7 @@ This is deliberately narrower than a complete DAW graph. Timeline regions, clip 
 
 ## Current limitations
 
-- No timeline, regions, clip scheduling or multi-clip track source. Each track currently hosts one source processor. Buses, sends, sidechains and the master-effects chain are also not implemented.
+- No timeline, regions, clip scheduling or multi-clip track source. Each track currently hosts one source processor. Additional buses, sends, sidechains and the master-effects chain are not implemented; the current master stage only provides stereo gain, pan, mute and meters.
 - All tracks currently receive the same capture-input view; independent input routing is not implemented.
 - Track processor order is insertion order. There is no routing graph, dependency scheduling or cycle detection.
 - Stereo output is the only supported graph output layout.

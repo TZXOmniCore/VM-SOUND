@@ -57,9 +57,10 @@ public:
     [[nodiscard]] core::Result<void> start();
     [[nodiscard]] core::Result<void> stop();
 
-    // Project transport is addressed by stable project track ID. Playback and
-    // pause require a running, prepared audio engine; seek is published
-    // lock-free to the timeline and applied by the next audio callback.
+    // Project transport and track lookup are control-plane operations. Playback
+    // and pause require a running, prepared engine; seek is published lock-free
+    // and applied by the next callback. Mixer setters use atomic channel
+    // parameters and may update a live graph without blocking the audio thread.
     [[nodiscard]] core::Result<void> play_track(std::string_view track_id);
     [[nodiscard]] core::Result<void> pause_track(std::string_view track_id);
     [[nodiscard]] core::Result<void> stop_track(std::string_view track_id);

@@ -601,6 +601,20 @@ core::Result<void> AudioApplication::set_master_muted(bool muted) {
     return core::Result<void>::success();
 }
 
+std::optional<float> AudioApplication::track_peak_level(
+    std::string_view track_id) const noexcept {
+    const auto* binding = find_runtime_binding(track_id);
+    if (binding == nullptr || binding->mixer == nullptr) return std::nullopt;
+    return binding->mixer->peak_level();
+}
+
+std::optional<float> AudioApplication::track_rms_level(
+    std::string_view track_id) const noexcept {
+    const auto* binding = find_runtime_binding(track_id);
+    if (binding == nullptr || binding->mixer == nullptr) return std::nullopt;
+    return binding->mixer->rms_level();
+}
+
 std::optional<float> AudioApplication::master_gain_db() const noexcept {
     if (master_mixer_ == nullptr) return std::nullopt;
     return master_mixer_->gain_db();

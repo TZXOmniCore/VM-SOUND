@@ -414,12 +414,12 @@ core::Result<void> AudioApplication::rebuild_project_session(
             "Stop the application and audio engine before editing timeline regions.");
     }
 
-    const auto validation = projects::ProjectCodec::validate(document);
-    if (!validation) {
-        return validation;
-    }
-
     try {
+        const auto validation = projects::ProjectCodec::validate(document);
+        if (!validation) {
+            return validation;
+        }
+
         auto decoded_assets = projects::ProjectMediaAssetLoader::load(
             project_file_.parent_path(),
             document,

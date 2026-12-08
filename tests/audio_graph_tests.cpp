@@ -1,0 +1,238 @@
+#include "audio/audio_graph_processor.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <memory>
+#include <stdexcept>
+#include <vector>
+
+using namespace vmsound::audio;
+
+namespace {
+
+class ConstantProcessor final : public IAudioProcessor {
+public:
+    ConstantProcessor(float left, float right) noexcept
+        : left_(left), right_(right) {}
+
+    core::Result<void> prepare(const AudioDeviceConfig& config) override {
+        ++prepare_calls;
+        prepared_block_size = config.block_size;
+        return core::Result<void>::success();
+    }
+
+    void process(const AudioProcessContext& context) noexcept override {
+        ++process_calls;
+        if (context.output_channels == nullptr ||
+            context.output_channel_count < 2U) {
+            return;
+        }
+        for (std::uint32_t frame = 0U; frame < context.frame_count; ++frame) {
+            if (context.output_channels[0] != nullptr) {
+                context.output_channels[0][frame] = left_;
+            }
+            if (context.output_channels[1] != nullptr) {
+                context.output_channels[1][frame] = right_;
+            }
+        }
+    }
+
+    std::uint32_t prepare_calls{0U};
+    std::uint32_t process_calls{0U};
+    std::uint32_t prepared_block_size{0U};
+
+private:
+    float left_;
+    float right_;
+};
+
+class PassthroughProcessor final : public IAudioProcessor {
+public:
+    void process(const AudioProcessContext& context) noexcept override {
+        ++process_calls;
+        if (context.input_channels == nullptr ||
+            context.input_channel_count == 0U ||
+            context.input_channels[0] == nullptr ||
+            context.output_channels == nullptr) {
+            return;
+        }
+        for (std::uint32_t frame = 0U; frame < context.frame_count; ++frame) {
+            const float sample = context.input_channels[0][frame];
+            context.output_channels[0][frame] = sample;
+            context.output_channels[1][frame] = sample;
+        }
+    }
+
+    std::uint32_t process_calls{0U};
+};
+
+[[nodiscard]] AudioDeviceConfig stereo_config(
+    std::uint32_t block_size = 16U,
+    std::uint32_t input_channels = 0U,
+    std::uint32_t output_channels = 2U) {
+    AudioDeviceConfig config{};
+    config.block_size = block_size;
+    config.input_channels = input_channels;
+    config.output_channels = output_channels;
+    return config;
+}
+
+} // namespace
+
+TEST_CASE("Audio graph prepares and sums independent stereo source tracks") {
+    AudioGraphProcessor graph;
+    REQUIRE(graph.add_track(std::make_unique<ConstantProcessor>(0.25F, -0.25F)));
+    REQUIRE(graph.add_track(std::make_unique<ConstantProcessor>(0.5F, 0.125F)));
+    REQUIRE(graph.prepare(stereo_config()));
+
+    std::array<float, 8U> left{};
+    std::array<float, 8U> right{};
+    std::array<float*, 2U> outputs{left.data(), right.data()};
+    const AudioProcessContext context{
+        nullptr, outputs.data(), 0U, 2U,
+        static_cast<std::uint32_t>(left.size()), 48000.0
+    };
+
+    graph.process(context);
+
+    for (std::size_t frame = 0U; frame < left.size(); ++frame) {
+        REQUIRE(std::fabs(left[frame] - 0.75F) < 1.0e-6F);
+        REQUIRE(std::fabs(right[frame] + 0.125F) < 1.0e-6F);
+    }
+}
+
+TEST_CASE("Audio graph applies independent track gain pan mute and solo controls") {
+    AudioGraphProcessor graph;
+    REQUIRE(graph.add_track(std::make_unique<ConstantProcessor>(0.5F, 0.5F)));
+    REQUIRE(graph.add_track(std::make_unique<ConstantProcessor>(0.25F, 0.25F)));
+    REQUIRE(graph.prepare(stereo_config()));
+
+    graph.track_channel(0U).set_pan(1.0F);
+    graph.track_channel(1U).set_muted(true);
+
+    std::array<float, 1U> left{};
+    std::array<float, 1U> right{};
+    std::array<float*, 2U> outputs{left.data(), right.data()};
+    graph.process({nullptr, outputs.data(), 0U, 2U, 1U, 48000.0});
+
+    REQUIRE(std::fabs(left[0]) < 1.0e-6F);
+    REQUIRE(std::fabs(right[0] - 0.5F) < 1.0e-6F);
+
+    graph.track_channel(1U).set_muted(false);
+    graph.track_channel(0U).set_solo(true);
+    graph.process({nullptr, outputs.data(), 0U, 2U, 1U, 48000.0});
+
+    REQUIRE(std::fabs(left[0]) < 1.0e-6F);
+    REQUIRE(std::fabs(right[0] - 0.5F) < 1.0e-6F);
+}
+
+TEST_CASE("Audio graph chunks callbacks larger than the prepared block size") {
+    AudioGraphProcessor graph;
+    auto processor = std::make_unique<ConstantProcessor>(0.125F, -0.25F);
+    auto* processor_view = processor.get();
+    REQUIRE(graph.add_track(std::move(processor)));
+    REQUIRE(graph.prepare(stereo_config(16U)));
+
+    std::array<float, 37U> left{};
+    std::array<float, 37U> right{};
+    std::array<float*, 2U> outputs{left.data(), right.data()};
+    graph.process({nullptr, outputs.data(), 0U, 2U, 37U, 48000.0});
+
+    REQUIRE(processor_view->process_calls == 3U);
+    for (std::size_t frame = 0U; frame < left.size(); ++frame) {
+        REQUIRE(std::fabs(left[frame] - 0.125F) < 1.0e-6F);
+        REQUIRE(std::fabs(right[frame] + 0.25F) < 1.0e-6F);
+    }
+}
+
+TEST_CASE("Audio graph forwards correctly offset capture input to every track") {
+    AudioGraphProcessor graph;
+    auto processor = std::make_unique<PassthroughProcessor>();
+    auto* processor_view = processor.get();
+    REQUIRE(graph.add_track(std::move(processor)));
+    REQUIRE(graph.prepare(stereo_config(16U, 1U, 2U)));
+
+    std::array<float, 20U> input{};
+    std::array<float, 20U> left{};
+    std::array<float, 20U> right{};
+    for (std::size_t i = 0U; i < input.size(); ++i) {
+        input[i] = static_cast<float>(i) * 0.01F;
+    }
+
+    const float* inputs[]{input.data()};
+    std::array<float*, 2U> outputs{left.data(), right.data()};
+    graph.process({inputs, outputs.data(), 1U, 2U, 20U, 48000.0});
+
+    REQUIRE(processor_view->process_calls == 2U);
+    for (std::size_t frame = 0U; frame < input.size(); ++frame) {
+        REQUIRE(left[frame] == input[frame]);
+        REQUIRE(right[frame] == input[frame]);
+    }
+}
+
+TEST_CASE("Audio graph blocks topology changes while prepared and allows them after release") {
+    AudioGraphProcessor graph;
+    REQUIRE(graph.add_track(std::make_unique<ConstantProcessor>(0.0F, 0.0F)));
+    REQUIRE(graph.prepare(stereo_config()));
+
+    const auto rejected = graph.add_track(
+        std::make_unique<ConstantProcessor>(0.0F, 0.0F));
+    REQUIRE_FALSE(rejected);
+    REQUIRE(rejected.error().code == vmsound::core::ErrorCode::InvalidState);
+
+    graph.release();
+    REQUIRE_FALSE(graph.is_prepared());
+    REQUIRE(graph.add_track(std::make_unique<ConstantProcessor>(0.0F, 0.0F)));
+    REQUIRE(graph.track_count() == 2U);
+}
+
+TEST_CASE("Audio graph rejects null processors and track overflow") {
+    AudioGraphProcessor graph;
+    const auto null_track = graph.add_track(nullptr);
+    REQUIRE_FALSE(null_track);
+    REQUIRE(null_track.error().code == vmsound::core::ErrorCode::InvalidArgument);
+
+    for (std::size_t i = 0U; i < maximum_mixer_channels; ++i) {
+        REQUIRE(graph.add_track(
+            std::make_unique<ConstantProcessor>(0.0F, 0.0F)));
+    }
+    const auto overflow = graph.add_track(
+        std::make_unique<ConstantProcessor>(0.0F, 0.0F));
+    REQUIRE_FALSE(overflow);
+    REQUIRE(overflow.error().code == vmsound::core::ErrorCode::InvalidArgument);
+}
+
+TEST_CASE("Audio graph rejects non-stereo device configurations") {
+    AudioGraphProcessor graph;
+    const auto result = graph.prepare(stereo_config(16U, 0U, 1U));
+    REQUIRE_FALSE(result);
+    REQUIRE(result.error().code == vmsound::core::ErrorCode::UnsupportedVersion);
+}
+
+TEST_CASE("Audio graph clears outputs when runtime context differs from prepared format") {
+    AudioGraphProcessor graph;
+    REQUIRE(graph.add_track(std::make_unique<ConstantProcessor>(1.0F, 1.0F)));
+    REQUIRE(graph.prepare(stereo_config()));
+
+    std::array<float, 4U> left{9.0F, 9.0F, 9.0F, 9.0F};
+    std::array<float, 4U> right{9.0F, 9.0F, 9.0F, 9.0F};
+    std::array<float*, 2U> outputs{left.data(), right.data()};
+    graph.process({nullptr, outputs.data(), 0U, 2U, 4U, 44100.0});
+
+    for (std::size_t frame = 0U; frame < left.size(); ++frame) {
+        REQUIRE(left[frame] == 0.0F);
+        REQUIRE(right[frame] == 0.0F);
+    }
+}
+
+TEST_CASE("Audio graph reports invalid track channel indices") {
+    AudioGraphProcessor graph;
+    REQUIRE(graph.add_track(std::make_unique<ConstantProcessor>(0.0F, 0.0F)));
+    REQUIRE_THROWS_AS(graph.track_channel(1U), std::out_of_range);
+    const AudioGraphProcessor& const_graph = graph;
+    REQUIRE_THROWS_AS(const_graph.track_channel(1U), std::out_of_range);
+}

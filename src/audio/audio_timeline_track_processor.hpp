@@ -68,7 +68,8 @@ public:
 
 private:
     struct RegionNode final {
-        std::unique_ptr<AudioClipPlaybackProcessor> playback;
+        std::shared_ptr<const DecodedAudioClip> asset;
+        std::shared_ptr<AudioClipPlaybackProcessor> playback;
         std::uint64_t timeline_start_frame{0U};
         std::uint64_t source_start_frame{0U};
         std::uint64_t timeline_length_frames{0U};

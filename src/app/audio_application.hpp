@@ -2,15 +2,25 @@
 
 #include "audio/audio_runtime_service.hpp"
 #include "core/application.hpp"
+#include "projects/decoded_audio_assets.hpp"
+#include "projects/project_audio_graph_factory.hpp"
+#include "projects/project_document.hpp"
+#include "projects/project_media_asset_loader.hpp"
 
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace vmsound::app {
 
-// Owns the application lifecycle and the initial audio service composition.
-// All lifecycle calls are control-thread operations; the audio callback never
-// enters this object.
+// Owns application lifecycle, the audio runtime and (when opened) the active
+// project graph's control-plane bindings. All project I/O and decoding happen
+// before device callbacks are enabled.
 class AudioApplication final {
 public:
     [[nodiscard]] static core::Result<std::unique_ptr<AudioApplication>> create(
@@ -23,6 +33,22 @@ public:
         audio::AudioDeviceConfig config,
         std::wstring endpoint_id = {});
 
+    [[nodiscard]] static core::Result<std::unique_ptr<AudioApplication>> create_for_project(
+        std::unique_ptr<audio::IAudioDeviceBackend> backend,
+        const std::filesystem::path& project_file,
+        audio::AudioDeviceConfig config,
+        audio::WavDecodeOptions decode_options = {},
+        std::size_t max_total_decoded_bytes =
+            projects::ProjectMediaAssetLoader::default_max_total_decoded_bytes);
+
+    [[nodiscard]] static core::Result<std::unique_ptr<AudioApplication>> create_default_for_project(
+        const std::filesystem::path& project_file,
+        audio::AudioDeviceConfig config,
+        std::wstring endpoint_id = {},
+        audio::WavDecodeOptions decode_options = {},
+        std::size_t max_total_decoded_bytes =
+            projects::ProjectMediaAssetLoader::default_max_total_decoded_bytes);
+
     ~AudioApplication();
 
     AudioApplication(const AudioApplication&) = delete;
@@ -31,14 +57,51 @@ public:
     [[nodiscard]] core::Result<void> start();
     [[nodiscard]] core::Result<void> stop();
 
+    // Project transport is addressed by stable project track ID. Playback and
+    // pause require a running, prepared audio engine; seek is published
+    // lock-free to the timeline and applied by the next audio callback.
+    [[nodiscard]] core::Result<void> play_track(std::string_view track_id);
+    [[nodiscard]] core::Result<void> pause_track(std::string_view track_id);
+    [[nodiscard]] core::Result<void> stop_track(std::string_view track_id);
+    [[nodiscard]] core::Result<void> seek_track_to_frame(
+        std::string_view track_id, std::uint64_t frame);
+
+    [[nodiscard]] std::optional<std::uint64_t> track_position_frames(
+        std::string_view track_id) const noexcept;
+    [[nodiscard]] std::optional<std::uint64_t> track_duration_frames(
+        std::string_view track_id) const noexcept;
+    [[nodiscard]] std::optional<audio::TimelinePlaybackState> track_playback_state(
+        std::string_view track_id) const noexcept;
+
+    [[nodiscard]] bool has_project() const noexcept { return project_document_.has_value(); }
+    [[nodiscard]] const std::filesystem::path& project_file() const noexcept {
+        return project_file_;
+    }
+    [[nodiscard]] std::size_t project_track_count() const noexcept {
+        return runtime_tracks_.size();
+    }
+
     [[nodiscard]] core::ApplicationState state() const noexcept;
     [[nodiscard]] audio::AudioEngineState audio_state() const noexcept;
 
 private:
     AudioApplication() = default;
 
+    [[nodiscard]] audio::AudioTimelineTrackProcessor* find_timeline_track(
+        std::string_view track_id) noexcept;
+    [[nodiscard]] const audio::AudioTimelineTrackProcessor* find_timeline_track(
+        std::string_view track_id) const noexcept;
+
     core::Application application_;
     std::shared_ptr<audio::AudioRuntimeService> audio_service_;
+
+    // Declared after the runtime service and destroyed before it. The app
+    // destructor stops the engine first, so non-owning bindings are never
+    // invalidated while a callback can still access their owning graph.
+    std::filesystem::path project_file_;
+    std::optional<projects::ProjectDocument> project_document_;
+    projects::DecodedAudioAssetMap decoded_assets_;
+    std::vector<projects::RuntimeTrackBinding> runtime_tracks_;
 };
 
 } // namespace vmsound::app

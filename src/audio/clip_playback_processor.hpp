@@ -30,6 +30,8 @@ class AudioClipPlaybackProcessor final : public IAudioProcessor {
 public:
     [[nodiscard]] static core::Result<std::unique_ptr<AudioClipPlaybackProcessor>> create(
         DecodedAudioClip clip);
+    [[nodiscard]] static core::Result<std::unique_ptr<AudioClipPlaybackProcessor>> create(
+        std::shared_ptr<const DecodedAudioClip> clip);
 
     AudioClipPlaybackProcessor(const AudioClipPlaybackProcessor&) = delete;
     AudioClipPlaybackProcessor& operator=(const AudioClipPlaybackProcessor&) = delete;
@@ -51,6 +53,16 @@ public:
     [[nodiscard]] std::size_t duration_frames() const noexcept {
         return clip_->frame_count;
     }
+    [[nodiscard]] std::uint32_t source_sample_rate() const noexcept {
+        return clip_->sample_rate;
+    }
+
+    // Renders a region segment from an absolute source-frame position without
+    // changing the user-facing transport state or published playback position.
+    // Audio-thread only; the clip must have been prepared for context.sample_rate.
+    void process_from_frame(
+        const AudioProcessContext& context,
+        double source_frame_position) noexcept;
     [[nodiscard]] double duration_seconds() const noexcept;
 
     // Real-time safe: no allocations, locks, I/O, logging or exceptions.

@@ -66,7 +66,9 @@ public:
     [[nodiscard]] MixerChannel& channel(std::size_t index);
     [[nodiscard]] const MixerChannel& channel(std::size_t index) const;
 
-    // Sums up to 32 mono/stereo sources into a stereo bus. The render path does
+    // Sums the first 32 mono/stereo sources into a stereo bus; excess inputs are
+    // ignored and must be rejected by the caller when that is not acceptable.
+    // The render path does
     // not allocate, lock, perform I/O or throw. Input sample ranges must not
     // overlap either output range, and the two output buffers must be distinct.
     // Float accumulation uses double precision; final float output is bounded

@@ -127,7 +127,7 @@ void AudioGraphProcessor::release() noexcept {
     for (std::size_t index = 0U; index < track_count_; ++index) {
         auto& track = tracks_[index];
         for (auto& channel_buffer : track.scratch) {
-            channel_buffer.clear();
+            std::vector<float>().swap(channel_buffer);
         }
         track.output_channels = {nullptr, nullptr};
     }

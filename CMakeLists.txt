@@ -25,6 +25,7 @@ add_library(vmsound_core
     src/core/application.cpp
     src/core/event_bus.cpp
     src/projects/project_codec.cpp
+    src/projects/project_audio_graph_factory.cpp
     src/projects/project_store.cpp
     src/audio/audio_engine.cpp
     src/audio/audio_runtime_service.cpp
@@ -75,6 +76,7 @@ if(VMSOUND_BUILD_TESTS)
     add_executable(vmsound_tests
         tests/core_tests.cpp
         tests/project_tests.cpp
+        tests/project_audio_graph_tests.cpp
         tests/audio_tests.cpp
         tests/stereo_mixer_tests.cpp
         tests/audio_graph_tests.cpp

@@ -52,6 +52,43 @@ public:
     std::uint32_t calls{0};
 };
 
+class PrepareAwareProcessor final : public vmsound::audio::IAudioProcessor {
+public:
+    explicit PrepareAwareProcessor(FakeAudioBackend& backend) noexcept
+        : backend_(backend) {}
+
+    [[nodiscard]] vmsound::core::Result<void> prepare(
+        const vmsound::audio::AudioDeviceConfig& config) override {
+        ++prepare_calls;
+        last_config = config;
+        callback_was_stopped_during_prepare = !backend_.running;
+        if (fail_prepare) {
+            return vmsound::core::Result<void>::failure(
+                vmsound::core::ErrorCode::Backend,
+                "Synthetic DSP preparation failure.");
+        }
+        return vmsound::core::Result<void>::success();
+    }
+
+    void process(const vmsound::audio::AudioProcessContext& context) noexcept override {
+        if (context.output_channels == nullptr) return;
+        for (std::uint32_t channel = 0U; channel < context.output_channel_count; ++channel) {
+            auto* output = context.output_channels[channel];
+            if (output != nullptr) {
+                std::fill_n(output, context.frame_count, 0.0F);
+            }
+        }
+    }
+
+    vmsound::audio::AudioDeviceConfig last_config{};
+    std::uint32_t prepare_calls{0U};
+    bool callback_was_stopped_during_prepare{false};
+    bool fail_prepare{false};
+
+private:
+    FakeAudioBackend& backend_;
+};
+
 class FakeAudioBackend final : public vmsound::audio::IAudioDeviceBackend {
 public:
     [[nodiscard]] vmsound::core::Result<void> initialize(
@@ -74,6 +111,11 @@ public:
             throw std::runtime_error("simulated start failure");
         }
         return vmsound::core::Result<void>::success();
+    }
+
+    [[nodiscard]] vmsound::audio::AudioDeviceConfig negotiated_config(
+        const vmsound::audio::AudioDeviceConfig& requested) const noexcept override {
+        return has_negotiated_config ? negotiated_config_value : requested;
     }
 
     [[nodiscard]] vmsound::core::Result<void> stop() override {
@@ -103,6 +145,8 @@ public:
     bool throw_on_initialize{false};
     bool throw_on_start{false};
     bool throw_on_stop{false};
+    bool has_negotiated_config{false};
+    vmsound::audio::AudioDeviceConfig negotiated_config_value{};
 
 private:
     vmsound::audio::AudioCallback callback_{nullptr};
@@ -261,6 +305,81 @@ TEST_CASE("Audio engine validates config and manages backend lifecycle") {
     REQUIRE(engine.stop());
     REQUIRE(engine.state() == AudioEngineState::Stopped);
     REQUIRE_FALSE(backend.initialized);
+    REQUIRE(backend.shutdown_count == 1);
+}
+
+TEST_CASE("Audio engine prepares processors with the negotiated device format before callback start") {
+    using namespace vmsound::audio;
+
+    FakeAudioBackend backend;
+    backend.has_negotiated_config = true;
+    backend.negotiated_config_value = AudioDeviceConfig{96000.0, 256U, 0U, 2U};
+
+    PrepareAwareProcessor processor(backend);
+    AudioEngine engine(backend, processor);
+
+    const AudioDeviceConfig requested{48000.0, 128U, 0U, 2U};
+    REQUIRE(engine.start(requested));
+
+    REQUIRE(processor.prepare_calls == 1U);
+    REQUIRE(processor.callback_was_stopped_during_prepare);
+    REQUIRE(processor.last_config.sample_rate == 96000.0);
+    REQUIRE(processor.last_config.block_size == 256U);
+    REQUIRE(backend.running);
+
+    REQUIRE(engine.stop());
+}
+
+TEST_CASE("Audio engine rolls back backend initialization when processor preparation fails") {
+    using namespace vmsound::audio;
+
+    FakeAudioBackend backend;
+    PrepareAwareProcessor processor(backend);
+    AudioEngine engine(backend, processor);
+    processor.fail_prepare = true;
+
+    const AudioDeviceConfig config{48000.0, 256U, 0U, 2U};
+    const auto failed_start = engine.start(config);
+
+    REQUIRE_FALSE(failed_start);
+    REQUIRE(failed_start.error().code == vmsound::core::ErrorCode::Backend);
+    REQUIRE(engine.state() == AudioEngineState::Stopped);
+    REQUIRE(processor.prepare_calls == 1U);
+    REQUIRE(processor.callback_was_stopped_during_prepare);
+    REQUIRE_FALSE(backend.initialized);
+    REQUIRE_FALSE(backend.running);
+    REQUIRE(backend.shutdown_count == 1);
+
+    processor.fail_prepare = false;
+    REQUIRE(engine.start(config));
+    REQUIRE(processor.prepare_calls == 2U);
+    REQUIRE(backend.running);
+    REQUIRE(engine.stop());
+    REQUIRE(backend.shutdown_count == 2);
+}
+
+TEST_CASE("Audio engine contains exceptions thrown by processor preparation") {
+    using namespace vmsound::audio;
+
+    class ThrowingPrepareProcessor final : public IAudioProcessor {
+    public:
+        core::Result<void> prepare(const AudioDeviceConfig&) override {
+            throw std::runtime_error("synthetic prepare exception");
+        }
+        void process(const AudioProcessContext&) noexcept override {}
+    };
+
+    FakeAudioBackend backend;
+    ThrowingPrepareProcessor processor;
+    AudioEngine engine(backend, processor);
+
+    const auto result = engine.start(AudioDeviceConfig{48000.0, 256U, 0U, 2U});
+    REQUIRE_FALSE(result);
+    REQUIRE(result.error().code == vmsound::core::ErrorCode::Internal);
+    REQUIRE(result.error().message.find("synthetic prepare exception") != std::string::npos);
+    REQUIRE(engine.state() == AudioEngineState::Stopped);
+    REQUIRE_FALSE(backend.initialized);
+    REQUIRE_FALSE(backend.running);
     REQUIRE(backend.shutdown_count == 1);
 }
 

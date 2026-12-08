@@ -54,6 +54,18 @@ If project parsing, media loading or graph construction fails, the current proje
 
 This is a safe stopped-state replacement, not a seamless live swap or crossfade. Replacing a project while audio is running returns `InvalidState`; callers must stop first.
 
+## Project track management
+
+The application exposes project-track operations by stable ID:
+- `add_track()` adds an empty or pre-populated `TrackDefinition`. Any supplied regions are validated and their referenced assets are loaded before the graph is replaced.
+- `rename_track()` changes the display name without changing the track ID or region IDs.
+- `remove_track()` removes the track and its regions from the project document.
+- `track_name()` returns the current name or an empty optional for an unknown ID.
+
+Track creation, rename and removal require the application and audio engine to be stopped. They use the same snapshot/validate/reload/build/swap pipeline as region editing, so invalid IDs, duplicate IDs, invalid names, unsupported runtime track counts or media failures leave the current graph untouched. Existing tracks' gain, pan, mute and solo values are captured from their live mixer channels before the rebuild. Track order follows project-document order, and runtime bindings continue to address tracks by stable ID rather than channel index.
+
+Removing a track does not automatically delete media-asset table entries or files; unused assets remain project metadata and are not decoded unless a timeline region references them.
+ 
 ## Timeline region editing
 
 The application exposes non-destructive region operations by stable track/region ID:

@@ -53,6 +53,7 @@ AudioEngine::~AudioEngine() {
         callback_ready_.store(false, std::memory_order_release);
         backend_.shutdown();
         backend_initialized_ = false;
+        processor_.release();
     }
 }
 
@@ -103,6 +104,7 @@ Result<void> AudioEngine::start(const AudioDeviceConfig& config) {
     if (!prepared) {
         backend_.shutdown();
         backend_initialized_ = false;
+        processor_.release();
         state_.store(AudioEngineState::Stopped, std::memory_order_release);
         return Result<void>::failure(prepared.error().code, prepared.error().message);
     }
@@ -117,6 +119,7 @@ Result<void> AudioEngine::start(const AudioDeviceConfig& config) {
         callback_ready_.store(false, std::memory_order_release);
         backend_.shutdown();
         backend_initialized_ = false;
+        processor_.release();
         state_.store(AudioEngineState::Stopped, std::memory_order_release);
         return Result<void>::failure(started.error().code, started.error().message);
     }
@@ -143,6 +146,7 @@ Result<void> AudioEngine::stop() {
     const auto stopped = invoke_backend([this] { return backend_.stop(); }, "stop");
     backend_.shutdown();
     backend_initialized_ = false;
+    processor_.release();
     state_.store(AudioEngineState::Stopped, std::memory_order_release);
 
     if (!stopped) {

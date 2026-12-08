@@ -130,3 +130,20 @@ TEST_CASE("Project audio graph factory constructs empty timeline tracks without 
     REQUIRE(built.value().processor->prepare(
         audio::AudioDeviceConfig{48000.0, 16U, 0U, 2U}));
 }
+
+
+TEST_CASE("Project audio graph factory restores track mute and solo controls") {
+    auto document = make_project_document();
+    document.tracks.front().regions.clear();
+    document.tracks.front().muted = true;
+    document.tracks.front().solo = true;
+    document.tracks.front().pan = -0.75F;
+
+    const auto built = projects::ProjectAudioGraphFactory::build(document, {});
+    REQUIRE(built);
+    const auto& channel = built.value().processor->track_channel(0U);
+    REQUIRE(channel.muted());
+    REQUIRE(channel.solo());
+    REQUIRE(std::fabs(channel.pan() + 0.75F) < 1.0e-6F);
+    REQUIRE(std::fabs(channel.gain_db() + 6.0206F) < 1.0e-3F);
+}

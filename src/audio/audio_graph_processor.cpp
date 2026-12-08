@@ -90,6 +90,10 @@ core::Result<void> AudioGraphProcessor::prepare(const AudioDeviceConfig& config)
     }
 
     try {
+        for (auto& channel_buffer : master_scratch_) {
+            channel_buffer.assign(config.block_size, 0.0F);
+        }
+
         for (std::size_t index = 0U; index < track_count_; ++index) {
             auto& track = tracks_[index];
             for (auto& channel_buffer : track.scratch) {
@@ -146,6 +150,9 @@ void AudioGraphProcessor::release() noexcept {
         }
         track.output_channels = {nullptr, nullptr};
     }
+    for (auto& channel_buffer : master_scratch_) {
+        std::vector<float>().swap(channel_buffer);
+    }
     prepared_track_count_ = 0U;
     clear_track_meters();
 }
@@ -183,6 +190,7 @@ void AudioGraphProcessor::clear_track_meters() noexcept {
     float unused_left = 0.0F;
     float unused_right = 0.0F;
     (void)mixer_.process(nullptr, 0U, &unused_left, &unused_right, 0U);
+    (void)master_mixer_.process(nullptr, 0U, &unused_left, &unused_right, 0U);
 }
 
 void AudioGraphProcessor::process(const AudioProcessContext& context) noexcept {
@@ -220,6 +228,8 @@ void AudioGraphProcessor::process(const AudioProcessContext& context) noexcept {
 
     std::array<const float*, maximum_input_channels> block_inputs{};
     std::array<MixerChannelInput, maximum_mixer_channels> mixer_inputs{};
+    const MixerChannelInput master_input{
+        master_scratch_[0].data(), master_scratch_[1].data(), false};
 
     for (std::size_t frame_offset = 0U;
          frame_offset < total_frames;
@@ -263,11 +273,23 @@ void AudioGraphProcessor::process(const AudioProcessContext& context) noexcept {
         const auto mixer_result = mixer_.process(
             mixer_inputs.data(),
             track_count_,
+            master_scratch_[0].data(),
+            master_scratch_[1].data(),
+            block_frames);
+
+        if (mixer_result != MixerProcessResult::Processed) {
+            std::fill_n(master_scratch_[0].data(), block_frames, 0.0F);
+            std::fill_n(master_scratch_[1].data(), block_frames, 0.0F);
+        }
+
+        const auto master_result = master_mixer_.process(
+            &master_input,
+            1U,
             context.output_channels[0] + frame_offset,
             context.output_channels[1] + frame_offset,
             block_frames);
 
-        if (mixer_result != MixerProcessResult::Processed) {
+        if (master_result != MixerProcessResult::Processed) {
             std::fill_n(context.output_channels[0] + frame_offset, block_frames, 0.0F);
             std::fill_n(context.output_channels[1] + frame_offset, block_frames, 0.0F);
         }

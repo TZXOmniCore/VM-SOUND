@@ -43,6 +43,7 @@ Implemented in the branch:
 - Clip playback releases its resampler table and resets transport through `release()`; graph-level tests cover clip-to-track-to-mixer output.
 - Project schema 2 persists region IDs, media-asset references, timeline starts, source offsets and lengths in frames. Schema 1 migrates to empty region lists without inventing clip positions.
 - `ProjectMediaAssetLoader` resolves referenced WAV assets canonically under the project root, rejects path/symlink escapes, enforces decoder resource limits, decodes off the audio callback and shares identical file storage.
+- `ProjectMediaAssetLoader` loads only referenced WAV assets from the project root, canonicalizes paths to reject traversal and symlink escapes, applies decoder limits and shares decoded storage for duplicate canonical files.
 - `ProjectAudioGraphFactory` converts a validated project plus decoded immutable assets into graph-owned runtime timeline tracks, restoring mixer controls and rejecting missing/mismatched media or more than 32 runtime tracks. It indexes asset IDs once and returns non-owning timeline bindings for control-thread transport.
 - 20 graph tests, 5 new AudioEngine preparation/release/rollback/callback-gate tests, 21 clip playback tests, 13 timeline tests, 9 project persistence/migration tests, 6 project-to-runtime factory tests and 6 project media-loader tests.
 

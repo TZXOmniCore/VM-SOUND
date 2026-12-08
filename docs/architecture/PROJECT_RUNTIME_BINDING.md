@@ -63,6 +63,7 @@ After the application reports successful start, callers address timeline control
 - Position, duration and playback-state queries return an empty optional for an unknown track ID.
 - `set_track_gain_db()`, `set_track_pan()`, `set_track_muted()` and `set_track_solo()` address the graph's stable `MixerChannel` binding by track ID. Gain is validated to [-90, +12] dB and pan to [-1, +1] before the channel's atomic parameter is updated.
 - Gain, pan, mute and solo getters expose the currently published mixer values; unknown IDs return an empty optional.
+- `track_peak_level()` and `track_rms_level()` return the runtime meters for the requested track, or an empty optional for an unknown ID. Meter reads are atomic snapshots published by the mixer.
 - Master-bus controls are exposed separately through `set_master_gain_db()`, `set_master_pan()` and `set_master_muted()`; getters expose their current values and the master Peak/RMS meters.
 - `ProjectAudioGraph` exposes a non-owning master `MixerChannel` binding owned by its processor. `AudioApplication` retains it only while the runtime graph remains alive.
 - `save_project()` snapshots each track's current gain, pan, mute and solo values plus master gain, pan and mute into a copy of the project document, then persists that copy through `ProjectStore::save()`. The in-memory document is updated only after the disk save succeeds.

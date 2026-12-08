@@ -67,6 +67,23 @@ public:
     std::uint32_t release_calls{0U};
 };
 
+class FirstBlockThenSilenceProcessor final : public IAudioProcessor {
+public:
+    void process(const AudioProcessContext& context) noexcept override {
+        const float value = process_calls == 0U ? 1.0F : 0.0F;
+        ++process_calls;
+        if (context.output_channels == nullptr || context.output_channel_count < 2U) {
+            return;
+        }
+        for (std::uint32_t frame = 0U; frame < context.frame_count; ++frame) {
+            context.output_channels[0][frame] = value;
+            context.output_channels[1][frame] = value;
+        }
+    }
+
+    std::uint32_t process_calls{0U};
+};
+
 class PassthroughProcessor final : public IAudioProcessor {
 public:
     void process(const AudioProcessContext& context) noexcept override {
@@ -201,6 +218,24 @@ TEST_CASE("Audio graph chunks callbacks larger than the prepared block size") {
         REQUIRE(std::fabs(left[frame] - 0.125F) < 1.0e-6F);
         REQUIRE(std::fabs(right[frame] + 0.25F) < 1.0e-6F);
     }
+}
+
+TEST_CASE("Audio graph meters aggregate all chunks in one device callback") {
+    AudioGraphProcessor graph;
+    REQUIRE(graph.add_track(std::make_unique<FirstBlockThenSilenceProcessor>()));
+    REQUIRE(graph.prepare(stereo_config(16U)));
+
+    std::array<float, 32U> left{};
+    std::array<float, 32U> right{};
+    std::array<float*, 2U> outputs{left.data(), right.data()};
+    graph.process({nullptr, outputs.data(), 0U, 2U, 32U, 48000.0});
+
+    REQUIRE(left[0] == 1.0F);
+    REQUIRE(left[16] == 0.0F);
+    REQUIRE(std::fabs(graph.track_channel(0U).peak_level() - 1.0F) < 1.0e-6F);
+    REQUIRE(std::fabs(graph.master_channel().peak_level() - 1.0F) < 1.0e-6F);
+    REQUIRE(std::fabs(graph.track_channel(0U).rms_level() - std::sqrt(0.5F)) < 1.0e-6F);
+    REQUIRE(std::fabs(graph.master_channel().rms_level() - std::sqrt(0.5F)) < 1.0e-6F);
 }
 
 TEST_CASE("Audio graph forwards correctly offset capture input to every track") {

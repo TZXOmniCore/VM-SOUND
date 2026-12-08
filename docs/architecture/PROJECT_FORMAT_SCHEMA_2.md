@@ -24,6 +24,7 @@ Regions are non-destructive references. Overlapping regions on one track are sum
 - 10,000 media asset references.
 - 10,000 regions per track and 100,000 regions per project.
 - Region identifiers are unique across the project.
+- Track gain is constrained to the runtime mixer's supported range of −90 dB to +12 dB; pan is constrained to −1 through +1.
 - Region duration must be non-zero.
 - Region start plus length must remain within the supported (2^{52})-frame coordinate range.
 - Every region must reference an existing asset with valid native sample-rate, channel-count and duration metadata.

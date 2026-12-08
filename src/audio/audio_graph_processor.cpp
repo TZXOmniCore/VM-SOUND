@@ -1,0 +1,219 @@
+#include "audio/audio_graph_processor.hpp"
+
+#include <algorithm>
+#include <exception>
+#include <new>
+#include <string>
+#include <utility>
+
+namespace vmsound::audio {
+
+core::Result<std::size_t> AudioGraphProcessor::add_track(
+    std::unique_ptr<IAudioProcessor> processor) {
+    if (prepared_) {
+        return core::Result<std::size_t>::failure(
+            core::ErrorCode::InvalidState,
+            "Audio graph topology cannot change while the graph is prepared. "
+            "Stop the audio engine and call release() first.");
+    }
+    if (processor == nullptr) {
+        return core::Result<std::size_t>::failure(
+            core::ErrorCode::InvalidArgument,
+            "An audio graph track requires a valid processor.");
+    }
+    if (track_count_ >= maximum_mixer_channels) {
+        return core::Result<std::size_t>::failure(
+            core::ErrorCode::InvalidArgument,
+            "The initial stereo graph supports at most 32 tracks.");
+    }
+
+    const auto index = track_count_;
+    tracks_[index].processor = std::move(processor);
+    ++track_count_;
+    return core::Result<std::size_t>::success(index);
+}
+
+core::Result<void> AudioGraphProcessor::prepare(const AudioDeviceConfig& config) {
+    prepared_ = false;
+
+    if (!config.is_valid()) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidArgument,
+            "Audio graph received an invalid device configuration.");
+    }
+    if (config.output_channels != 2U) {
+        return core::Result<void>::failure(
+            core::ErrorCode::UnsupportedVersion,
+            "The initial audio graph supports stereo output devices only.");
+    }
+
+    try {
+        for (std::size_t index = 0U; index < track_count_; ++index) {
+            auto& track = tracks_[index];
+            for (auto& channel_buffer : track.scratch) {
+                channel_buffer.assign(config.block_size, 0.0F);
+            }
+            track.output_channels[0] = track.scratch[0].data();
+            track.output_channels[1] = track.scratch[1].data();
+
+            const auto child_prepared = track.processor->prepare(config);
+            if (!child_prepared) {
+                return core::Result<void>::failure(
+                    child_prepared.error().code,
+                    "Unable to prepare audio graph track " + std::to_string(index) +
+                        ": " + child_prepared.error().message);
+            }
+        }
+    } catch (const std::bad_alloc&) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Internal,
+            "Insufficient memory to prepare audio graph track buffers.");
+    } catch (const std::exception& exception) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Internal,
+            std::string("Audio graph preparation failed: ") + exception.what());
+    } catch (...) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Internal,
+            "Audio graph preparation failed with an unknown exception.");
+    }
+
+    prepared_config_ = config;
+    prepared_ = true;
+    return core::Result<void>::success();
+}
+
+void AudioGraphProcessor::release() noexcept {
+    // The owner must guarantee callback quiescence before this method is called.
+    prepared_ = false;
+    prepared_config_ = AudioDeviceConfig{};
+    for (std::size_t index = 0U; index < track_count_; ++index) {
+        auto& track = tracks_[index];
+        for (auto& channel_buffer : track.scratch) {
+            channel_buffer.clear();
+        }
+        track.output_channels = {nullptr, nullptr};
+    }
+}
+
+MixerChannel& AudioGraphProcessor::track_channel(std::size_t index) {
+    if (index >= track_count_) {
+        throw std::out_of_range("Audio graph track index is out of range.");
+    }
+    return mixer_.channel(index);
+}
+
+const MixerChannel& AudioGraphProcessor::track_channel(std::size_t index) const {
+    if (index >= track_count_) {
+        throw std::out_of_range("Audio graph track index is out of range.");
+    }
+    return mixer_.channel(index);
+}
+
+void AudioGraphProcessor::clear_outputs(const AudioProcessContext& context) const noexcept {
+    if (context.output_channels == nullptr) {
+        return;
+    }
+
+    const auto output_count = std::min<std::uint32_t>(context.output_channel_count, 64U);
+    for (std::uint32_t channel = 0U; channel < output_count; ++channel) {
+        auto* output = context.output_channels[channel];
+        if (output != nullptr) {
+            std::fill_n(output, context.frame_count, 0.0F);
+        }
+    }
+}
+
+void AudioGraphProcessor::clear_track_meters() noexcept {
+    for (std::size_t index = 0U; index < maximum_mixer_channels; ++index) {
+        mixer_.channel(index).set_muted(mixer_.channel(index).muted());
+        // A silent graph callback must not expose stale meter values. Meter
+        // publication is owned by StereoMixer::process(), so render a zero-frame
+        // empty mix to reset the meters without touching sample buffers.
+    }
+
+    // A zero-frame process clears all mixer meters and performs no buffer access.
+    float unused_left = 0.0F;
+    float unused_right = 0.0F;
+    (void)mixer_.process(nullptr, 0U, &unused_left, &unused_right, 0U);
+}
+
+void AudioGraphProcessor::process(const AudioProcessContext& context) noexcept {
+    if (!prepared_ ||
+        context.output_channels == nullptr ||
+        context.output_channel_count != 2U ||
+        context.output_channels[0] == nullptr ||
+        context.output_channels[1] == nullptr ||
+        context.output_channels[0] == context.output_channels[1] ||
+        context.sample_rate != prepared_config_.sample_rate ||
+        context.input_channel_count > maximum_input_channels ||
+        (context.input_channel_count > 0U && context.input_channels == nullptr)) {
+        clear_outputs(context);
+        clear_track_meters();
+        return;
+    }
+
+    const auto maximum_block_frames = static_cast<std::size_t>(prepared_config_.block_size);
+    const auto total_frames = static_cast<std::size_t>(context.frame_count);
+    if (total_frames == 0U) {
+        clear_track_meters();
+        return;
+    }
+
+    std::array<const float*, maximum_input_channels> block_inputs{};
+    std::array<MixerChannelInput, maximum_mixer_channels> mixer_inputs{};
+
+    for (std::size_t frame_offset = 0U;
+         frame_offset < total_frames;
+         frame_offset += maximum_block_frames) {
+        const auto block_frames = std::min(
+            maximum_block_frames, total_frames - frame_offset);
+
+        for (std::uint32_t input_channel = 0U;
+             input_channel < context.input_channel_count;
+             ++input_channel) {
+            const auto* input = context.input_channels[input_channel];
+            block_inputs[input_channel] = input != nullptr
+                ? input + frame_offset
+                : nullptr;
+        }
+
+        for (std::size_t track_index = 0U;
+             track_index < track_count_;
+             ++track_index) {
+            auto& track = tracks_[track_index];
+            std::fill_n(track.output_channels[0], block_frames, 0.0F);
+            std::fill_n(track.output_channels[1], block_frames, 0.0F);
+
+            const AudioProcessContext track_context{
+                context.input_channel_count > 0U ? block_inputs.data() : nullptr,
+                track.output_channels.data(),
+                context.input_channel_count,
+                2U,
+                static_cast<std::uint32_t>(block_frames),
+                context.sample_rate
+            };
+            track.processor->process(track_context);
+
+            mixer_inputs[track_index] = {
+                track.output_channels[0],
+                track.output_channels[1],
+                false
+            };
+        }
+
+        const auto mixer_result = mixer_.process(
+            mixer_inputs.data(),
+            track_count_,
+            context.output_channels[0] + frame_offset,
+            context.output_channels[1] + frame_offset,
+            block_frames);
+
+        if (mixer_result != MixerProcessResult::Processed) {
+            std::fill_n(context.output_channels[0] + frame_offset, block_frames, 0.0F);
+            std::fill_n(context.output_channels[1] + frame_offset, block_frames, 0.0F);
+        }
+    }
+}
+
+} // namespace vmsound::audio

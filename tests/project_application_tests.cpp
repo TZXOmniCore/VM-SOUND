@@ -270,8 +270,33 @@ TEST_CASE("AudioApplication opens a project and routes timeline transport to the
 
     REQUIRE(application->stop_track("track-main"));
     REQUIRE(application->track_position_frames("track-main") == 0U);
+
+    REQUIRE(application->set_track_gain_db("track-main", -4.5F));
+    REQUIRE(application->set_track_pan("track-main", 0.25F));
+    REQUIRE(application->set_track_muted("track-main", true));
+    REQUIRE(application->set_track_solo("track-main", true));
+    REQUIRE(application->save_project());
+
+    const auto saved_document = vmsound::projects::ProjectStore::load(project_file);
+    REQUIRE(saved_document);
+    REQUIRE(std::fabs(saved_document.value().tracks.front().gain_db + 4.5F) < 1.0e-3F);
+    REQUIRE(std::fabs(saved_document.value().tracks.front().pan - 0.25F) < 1.0e-6F);
+    REQUIRE(saved_document.value().tracks.front().muted);
+    REQUIRE(saved_document.value().tracks.front().solo);
+
     REQUIRE(application->stop());
     REQUIRE(application->audio_state() == vmsound::audio::AudioEngineState::Stopped);
+    application.reset();
+
+    auto reopened = vmsound::app::AudioApplication::create_for_project(
+        std::make_unique<TestAudioBackend>(),
+        project_file,
+        vmsound::audio::AudioDeviceConfig{48000.0, 16U, 0U, 2U});
+    REQUIRE(reopened);
+    REQUIRE(std::fabs(*reopened.value()->track_gain_db("track-main") + 4.5F) < 1.0e-3F);
+    REQUIRE(std::fabs(*reopened.value()->track_pan("track-main") - 0.25F) < 1.0e-6F);
+    REQUIRE(reopened.value()->track_muted("track-main") == true);
+    REQUIRE(reopened.value()->track_solo("track-main") == true);
 }
 
 TEST_CASE("AudioApplication refuses to open a project with missing referenced media") {

@@ -57,6 +57,13 @@ public:
     [[nodiscard]] core::Result<void> start();
     [[nodiscard]] core::Result<void> stop();
     [[nodiscard]] core::Result<void> save_project();
+    // Builds a replacement session off the callback thread and swaps it
+    // only while the application and audio engine are stopped.
+    [[nodiscard]] core::Result<void> replace_project(
+        const std::filesystem::path& project_file,
+        audio::WavDecodeOptions decode_options = {},
+        std::size_t max_total_decoded_bytes =
+            projects::ProjectMediaAssetLoader::default_max_total_decoded_bytes);
 
     // Project transport and track lookup are control-plane operations. Playback
     // and pause require a running, prepared engine; seek is published lock-free

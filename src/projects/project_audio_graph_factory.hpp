@@ -4,18 +4,13 @@
 #include "audio/audio_timeline_track_processor.hpp"
 #include "core/result.hpp"
 #include "projects/project_document.hpp"
+#include "projects/decoded_audio_assets.hpp"
 
 #include <memory>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 namespace vmsound::projects {
-
-// Decoded media is prepared by an importer/worker before building the runtime.
-// The factory never opens files and never performs decoding.
-using DecodedAudioAssetMap =
-    std::unordered_map<std::string, std::shared_ptr<const audio::DecodedAudioClip>>;
 
 struct RuntimeTrackBinding final {
     std::string id;

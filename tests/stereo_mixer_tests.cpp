@@ -178,7 +178,7 @@ TEST_CASE("Stereo mixer treats identical output pointers as an invalid request")
     REQUIRE(output[1] == 0.0F);
 }
 
-TEST_CASE("Stereo mixer handles empty inputs and rejects channel overflow safely") {
+TEST_CASE("Stereo mixer handles empty inputs and caps channel overflow safely") {
     StereoMixer mixer;
     std::array<float, 2U> left{1.0F, 1.0F};
     std::array<float, 2U> right{1.0F, 1.0F};
@@ -191,6 +191,7 @@ TEST_CASE("Stereo mixer handles empty inputs and rejects channel overflow safely
     std::array<MixerChannelInput, 33U> inputs{};
     for (auto& input : inputs) input = {mono.data(), nullptr, true};
     mixer.process(inputs.data(), inputs.size(), left.data(), right.data(), 1U);
-    REQUIRE(left[0] < 32.0F);
-    REQUIRE(left[0] > 0.0F);
+    constexpr float expected_first_32 =
+        32.0F * 0.25F * 0.70710678F;
+    REQUIRE(std::fabs(left[0] - expected_first_32) < 1.0e-5F);
 }

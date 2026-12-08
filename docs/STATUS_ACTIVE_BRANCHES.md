@@ -41,12 +41,13 @@ Implemented in the branch:
 - `AudioClipPlaybackProcessor` is registered in the branch and can be inserted as a graph track; it includes immutable decoded mono/stereo clip ownership, transport/seek and a precomputed sinc resampler.
 - `AudioTimelineTrackProcessor` schedules up to 64 regions per track using project-frame positions, converts the timeline clock to the active device sample rate, sums overlaps and preserves silent gaps. Regions share immutable decoded media assets.
 - Clip playback releases its resampler table and resets transport through `release()`; graph-level tests cover clip-to-track-to-mixer output.
-- 20 graph tests, 5 new AudioEngine preparation/release/rollback/callback-gate tests, and 21 clip playback tests (including 3 graph integration/lifecycle cases).
+- Project schema 2 persists region IDs, media-asset references, timeline starts, source offsets and lengths in frames. Schema 1 migrates to empty region lists without inventing clip positions.
+- 20 graph tests, 5 new AudioEngine preparation/release/rollback/callback-gate tests, 21 clip playback tests, 12 timeline tests and 8 project persistence/migration tests.
 
 Validation:
 - The fetched AudioEngine implementation, including `release()`, was compiled as an isolated C++20 translation unit against minimal interface/support stubs with `-Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror`; a runtime harness passed callback suppression during initialization, negotiated-rate publication, preparation, normal callback delivery, resource release and shutdown.
 - The graph translation unit was syntax-compiled in an earlier isolated stub build. These are not full repository builds and do not replace the real dependency graph or Catch2 tests.
-- The 20 graph tests, 5 new AudioEngine tests and 21 clip playback tests have not been executed.
+- The 20 graph tests, 5 new AudioEngine tests, 21 clip playback tests, 12 timeline tests and 8 project tests have not been executed. Across the seven CMake test files, 106 Catch2 cases are registered; this is a test inventory, not a passing test result.
 - The Windows CI workflow is configured to run on pull requests targeting `main`. PR #7 currently targets the mixer feature branch, so no CI run is expected for this stacked review branch.
 - No MSVC/CTest validation is established for this branch.
 
@@ -64,4 +65,4 @@ The processor-preparation and AudioEngine files still overlap. The clip playback
 
 None of the mixer, graph or clip-playback draft branches should be counted as fully integrated product features while their pull requests remain open and their current Windows validation gates are incomplete.
 
-The graph currently supports stereo source tracks only. It is not a timeline, region scheduler, bus/send/sidechain graph, plugin host, effect rack, editor or GUI. Those are subsequent implementation layers.
+The graph currently supports stereo source tracks and frame-addressed multi-region timeline tracks. It still has no visual editor, region fades, time-stretching, clip automation, buses, sends, sidechains, plugin host, effect rack or GUI. Those are subsequent implementation layers.

@@ -368,6 +368,31 @@ TEST_CASE("Audio engine prepares processors with the negotiated device format be
     REQUIRE(processor.release_calls == 1U);
 }
 
+TEST_CASE("Audio engine releases prepared resources when backend start fails") {
+    using namespace vmsound::audio;
+
+    FakeAudioBackend backend;
+    backend.throw_on_start = true;
+    PrepareAwareProcessor processor(backend);
+    AudioEngine engine(backend, processor);
+
+    const AudioDeviceConfig config{48000.0, 256U, 0U, 2U};
+    const auto failed_start = engine.start(config);
+    REQUIRE_FALSE(failed_start);
+    REQUIRE(failed_start.error().code == vmsound::core::ErrorCode::Backend);
+    REQUIRE(engine.state() == AudioEngineState::Stopped);
+    REQUIRE(processor.prepare_calls == 1U);
+    REQUIRE(processor.release_calls == 1U);
+    REQUIRE_FALSE(backend.initialized);
+    REQUIRE_FALSE(backend.running);
+
+    backend.throw_on_start = false;
+    REQUIRE(engine.start(config));
+    REQUIRE(engine.stop());
+    REQUIRE(processor.prepare_calls == 2U);
+    REQUIRE(processor.release_calls == 2U);
+}
+
 TEST_CASE("Audio engine rolls back backend initialization when processor preparation fails") {
     using namespace vmsound::audio;
 

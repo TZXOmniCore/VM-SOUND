@@ -279,6 +279,11 @@ TEST_CASE("AudioApplication opens a project and routes timeline transport to the
     REQUIRE(*application->master_peak_level() > 0.0F);
     REQUIRE(application->master_rms_level().has_value());
     REQUIRE(*application->master_rms_level() > 0.0F);
+    REQUIRE(application->track_peak_level("track-main").has_value());
+    REQUIRE(*application->track_peak_level("track-main") > 0.0F);
+    REQUIRE(application->track_rms_level("track-main").has_value());
+    REQUIRE(*application->track_rms_level("track-main") > 0.0F);
+    REQUIRE_FALSE(application->track_peak_level("missing-track").has_value());
 
     REQUIRE(application->pause_track("track-main"));
     REQUIRE(application->track_playback_state("track-main") ==

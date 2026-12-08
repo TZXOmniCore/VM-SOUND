@@ -81,3 +81,76 @@ TEST_CASE("ProjectStore rejects missing files") {
     REQUIRE_FALSE(missing);
     REQUIRE(missing.error().code == vmsound::core::ErrorCode::Io);
 }
+
+
+TEST_CASE("Project codec round-trips frame-addressed clip regions") {
+    using namespace vmsound::projects;
+    auto document = make_project();
+    document.tracks.front().regions.push_back({
+        "region-1", "asset-1", 96000U, 24000U, 48000U
+    });
+    const auto encoded = ProjectCodec::encode(document);
+    REQUIRE(encoded);
+
+    const auto decoded = ProjectCodec::decode(encoded.value());
+    REQUIRE(decoded);
+    REQUIRE(decoded.value().schema_version == kCurrentProjectSchemaVersion);
+    REQUIRE(decoded.value().tracks.front().regions.size() == 1U);
+    const auto& region = decoded.value().tracks.front().regions.front();
+    REQUIRE(region.id == "region-1");
+    REQUIRE(region.asset_id == "asset-1");
+    REQUIRE(region.timeline_start_frame == 96000U);
+    REQUIRE(region.source_start_frame == 24000U);
+    REQUIRE(region.length_frames == 48000U);
+}
+
+TEST_CASE("Project codec migrates schema 1 documents to empty schema 2 timelines") {
+    constexpr std::string_view legacy = R"json({
+      "schema_version": 1,
+      "project": {"id": "legacy-project", "name": "Legacy Session"},
+      "settings": {"sample_rate": 48000, "tempo_bpm": 120.0},
+      "tracks": [
+        {"id": "track-1", "name": "Audio", "gain_db": 0.0,
+         "pan": 0.0, "muted": false, "solo": false}
+      ],
+      "assets": [
+        {"id": "asset-1", "relative_path": "Media/clip.wav",
+         "source_sample_rate": 48000, "channels": 1, "duration_seconds": 2.0}
+      ]
+    })json";
+
+    const auto migrated = vmsound::projects::ProjectCodec::decode(legacy);
+    REQUIRE(migrated);
+    REQUIRE(migrated.value().schema_version == 2U);
+    REQUIRE(migrated.value().tracks.size() == 1U);
+    REQUIRE(migrated.value().tracks.front().regions.empty());
+
+    const auto saved_again = vmsound::projects::ProjectCodec::encode(migrated.value());
+    REQUIRE(saved_again);
+    REQUIRE(saved_again.value().find("\"regions\"") != std::string::npos);
+}
+
+TEST_CASE("Project codec rejects invalid clip region references and ranges") {
+    using namespace vmsound::projects;
+    auto document = make_project();
+    document.tracks.front().regions.push_back({
+        "region-1", "missing-asset", 0U, 0U, 100U
+    });
+    const auto missing_asset = ProjectCodec::validate(document);
+    REQUIRE_FALSE(missing_asset);
+    REQUIRE(missing_asset.error().code == vmsound::core::ErrorCode::Validation);
+
+    document = make_project();
+    document.tracks.front().regions.push_back({
+        "region-1", "asset-1", kMaximumProjectTimelineFrame, 0U, 1U
+    });
+    const auto timeline_overflow = ProjectCodec::validate(document);
+    REQUIRE_FALSE(timeline_overflow);
+
+    document = make_project();
+    document.tracks.front().regions.push_back({
+        "region-1", "asset-1", 0U, 48000U, 48000U
+    });
+    const auto source_overflow = ProjectCodec::validate(document);
+    REQUIRE_FALSE(source_overflow);
+}

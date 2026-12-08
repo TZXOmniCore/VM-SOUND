@@ -31,6 +31,9 @@ enum class TimelinePlaybackState : std::uint8_t {
     Finished
 };
 
+static_assert(std::atomic<TimelinePlaybackState>::is_always_lock_free,
+              "Timeline playback state requires lock-free enum atomics.");
+
 class AudioTimelineTrackProcessor final : public IAudioProcessor {
 public:
     static constexpr std::size_t maximum_regions = 64U;

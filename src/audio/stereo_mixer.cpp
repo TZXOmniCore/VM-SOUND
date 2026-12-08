@@ -35,8 +35,6 @@ constexpr float decibels_to_nepers = 0.1151292546497022842F;
     return static_cast<float>(std::clamp(value, -maximum, maximum));
 }
 
-void reset_meters(std::array<MixerChannel, maximum_mixer_channels>& channels) noexcept;
-
 } // namespace
 
 std::uint32_t MixerChannel::encode_float(float value) noexcept {
@@ -54,7 +52,22 @@ void MixerChannel::set_gain_db(float decibels) noexcept {
 }
 
 void MixerChannel::set_pan(float pan_value) noexcept {
-    pan_bits_.store(encode_float(clamp_pan(pan_value)), std::memory_order_relaxed);
+    const float bounded = clamp_pan(pan_value);
+    constexpr float half_pi = std::numbers::pi_v<float> * 0.5F;
+    const float mono_angle = (bounded + 1.0F) * 0.25F * std::numbers::pi_v<float>;
+
+    // Trigonometric work stays on the control thread, not the audio callback.
+    pan_bits_.store(encode_float(bounded), std::memory_order_relaxed);
+    mono_left_pan_bits_.store(encode_float(std::cos(mono_angle)),
+                              std::memory_order_relaxed);
+    mono_right_pan_bits_.store(encode_float(std::sin(mono_angle)),
+                               std::memory_order_relaxed);
+    stereo_left_pan_bits_.store(
+        encode_float(bounded > 0.0F ? std::cos(bounded * half_pi) : 1.0F),
+        std::memory_order_relaxed);
+    stereo_right_pan_bits_.store(
+        encode_float(bounded < 0.0F ? std::cos(-bounded * half_pi) : 1.0F),
+        std::memory_order_relaxed);
 }
 
 void MixerChannel::set_muted(bool muted_value) noexcept {
@@ -160,7 +173,6 @@ void StereoMixer::process(
                            (valid_input[index] && !muted[index] && solo[index]);
     }
 
-    constexpr float half_pi = std::numbers::pi_v<float> * 0.5F;
     for (std::size_t index = 0U; index < count; ++index) {
         active[index] = valid_input[index] && !muted[index] &&
                         (!any_audible_solo || solo[index]);
@@ -170,18 +182,16 @@ void StereoMixer::process(
 
         const float gain = MixerChannel::decode_float(
             channels_[index].gain_bits_.load(std::memory_order_relaxed));
-        const float pan = MixerChannel::decode_float(
-            channels_[index].pan_bits_.load(std::memory_order_relaxed));
         const bool mono = inputs[index].mono;
+        const float left_pan_gain = MixerChannel::decode_float(
+            (mono ? channels_[index].mono_left_pan_bits_
+                  : channels_[index].stereo_left_pan_bits_)
+                .load(std::memory_order_relaxed));
+        const float right_pan_gain = MixerChannel::decode_float(
+            (mono ? channels_[index].mono_right_pan_bits_
+                  : channels_[index].stereo_right_pan_bits_)
+                .load(std::memory_order_relaxed));
 
-        // Mono uses constant-power panning. Stereo uses balance attenuation so
-        // a centered stereo source retains its original image and level.
-        const float left_pan_gain = mono
-            ? std::cos((pan + 1.0F) * 0.25F * std::numbers::pi_v<float>)
-            : (pan > 0.0F ? std::cos(pan * half_pi) : 1.0F);
-        const float right_pan_gain = mono
-            ? std::sin((pan + 1.0F) * 0.25F * std::numbers::pi_v<float>)
-            : (pan < 0.0F ? std::cos(-pan * half_pi) : 1.0F);
         left_gain[index] = gain * left_pan_gain;
         right_gain[index] = gain * right_pan_gain;
     }

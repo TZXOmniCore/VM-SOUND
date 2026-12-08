@@ -210,14 +210,14 @@ core::Result<void> AudioTimelineTrackProcessor::prepare(
     requested_seek_frame_.store(0U, std::memory_order_relaxed);
     seek_sequence_.store(0U, std::memory_order_relaxed);
     applied_seek_sequence_ = 0U;
-    playing_.store(false, std::memory_order_release);
+    state_.store(TimelinePlaybackState::Stopped, std::memory_order_release);
     prepared_ = true;
     return core::Result<void>::success();
 }
 
 void AudioTimelineTrackProcessor::release() noexcept {
     prepared_ = false;
-    playing_.store(false, std::memory_order_release);
+    state_.store(TimelinePlaybackState::Stopped, std::memory_order_release);
     prepared_config_ = AudioDeviceConfig{};
 
     for (std::size_t index = 0U; index < region_count_; ++index) {
@@ -257,17 +257,56 @@ core::Result<void> AudioTimelineTrackProcessor::play() {
             core::ErrorCode::InvalidState,
             "Timeline track has no playable regions.");
     }
-    if (position_frames_.load(std::memory_order_acquire) >= duration_frames_) {
-        request_seek(0U);
+
+    auto observed = state_.load(std::memory_order_acquire);
+    for (;;) {
+        if (observed == TimelinePlaybackState::Playing) {
+            return core::Result<void>::failure(
+                core::ErrorCode::InvalidState,
+                "Timeline track is already playing.");
+        }
+        if (observed == TimelinePlaybackState::Starting ||
+            observed == TimelinePlaybackState::Finishing) {
+            return core::Result<void>::failure(
+                core::ErrorCode::InvalidState,
+                "Timeline transport is changing state; retry after the transition.");
+        }
+        if (observed == TimelinePlaybackState::Paused) {
+            if (state_.compare_exchange_weak(
+                    observed,
+                    TimelinePlaybackState::Playing,
+                    std::memory_order_acq_rel,
+                    std::memory_order_acquire)) {
+                return core::Result<void>::success();
+            }
+            continue;
+        }
+
+        if (observed == TimelinePlaybackState::Stopped ||
+            observed == TimelinePlaybackState::Finished) {
+            if (!state_.compare_exchange_weak(
+                    observed,
+                    TimelinePlaybackState::Starting,
+                    std::memory_order_acq_rel,
+                    std::memory_order_acquire)) {
+                continue;
+            }
+            if (position_frames_.load(std::memory_order_acquire) >= duration_frames_) {
+                request_seek(0U);
+            }
+            state_.store(TimelinePlaybackState::Playing, std::memory_order_release);
+            return core::Result<void>::success();
+        }
     }
-    playing_.store(true, std::memory_order_release);
-    return core::Result<void>::success();
 }
 
 core::Result<void> AudioTimelineTrackProcessor::pause() {
-    bool expected = true;
-    if (!playing_.compare_exchange_strong(
-            expected, false, std::memory_order_acq_rel, std::memory_order_acquire)) {
+    auto expected = TimelinePlaybackState::Playing;
+    if (!state_.compare_exchange_strong(
+            expected,
+            TimelinePlaybackState::Paused,
+            std::memory_order_acq_rel,
+            std::memory_order_acquire)) {
         return core::Result<void>::failure(
             core::ErrorCode::InvalidState,
             "Timeline track can only pause while playing.");
@@ -276,18 +315,8 @@ core::Result<void> AudioTimelineTrackProcessor::pause() {
 }
 
 void AudioTimelineTrackProcessor::stop() noexcept {
-    playing_.store(false, std::memory_order_release);
+    state_.store(TimelinePlaybackState::Stopped, std::memory_order_release);
     request_seek(0U);
-}
-
-core::Result<void> AudioTimelineTrackProcessor::seek_to_frame(std::uint64_t frame) {
-    if (frame > duration_frames_) {
-        return core::Result<void>::failure(
-            core::ErrorCode::InvalidArgument,
-            "Timeline seek frame is beyond the end of the track.");
-    }
-    request_seek(frame);
-    return core::Result<void>::success();
 }
 
 void AudioTimelineTrackProcessor::request_seek(std::uint64_t frame) noexcept {
@@ -310,16 +339,23 @@ void AudioTimelineTrackProcessor::publish_position() noexcept {
         return;
     }
 
-    if (!std::isfinite(timeline_cursor_frames_) || timeline_cursor_frames_ <= 0.0) {
-        position_frames_.store(0U, std::memory_order_release);
-        return;
-    }
-
-    const auto bounded = std::min(
-        timeline_cursor_frames_, static_cast<double>(duration_frames_));
+    const auto bounded = (!std::isfinite(timeline_cursor_frames_) ||
+                          timeline_cursor_frames_ <= 0.0)
+        ? 0.0
+        : std::min(
+            timeline_cursor_frames_, static_cast<double>(duration_frames_));
     position_frames_.store(
         static_cast<std::uint64_t>(bounded),
         std::memory_order_release);
+
+    // A seek can race the store above. If its sequence changed after the first
+    // check, restore the latest requested target instead of publishing stale
+    // callback position over the control-thread request.
+    if (seek_sequence_.load(std::memory_order_acquire) != applied_seek_sequence_) {
+        position_frames_.store(
+            requested_seek_frame_.load(std::memory_order_relaxed),
+            std::memory_order_release);
+    }
 }
 
 void AudioTimelineTrackProcessor::clear_output(
@@ -423,7 +459,7 @@ void AudioTimelineTrackProcessor::process(
     }
 
     apply_pending_seek();
-    if (!playing_.load(std::memory_order_acquire)) {
+    if (state_.load(std::memory_order_acquire) != TimelinePlaybackState::Playing) {
         publish_position();
         return;
     }
@@ -450,7 +486,13 @@ void AudioTimelineTrackProcessor::process(
             static_cast<double>(block_frames) * frames_per_output_frame;
         if (timeline_cursor_frames_ >= static_cast<double>(duration_frames_)) {
             timeline_cursor_frames_ = static_cast<double>(duration_frames_);
-            playing_.store(false, std::memory_order_release);
+            publish_position();
+            auto expected = TimelinePlaybackState::Playing;
+            (void)state_.compare_exchange_strong(
+                expected,
+                TimelinePlaybackState::Finished,
+                std::memory_order_acq_rel,
+                std::memory_order_acquire);
             break;
         }
     }

@@ -69,6 +69,6 @@ The next successful project save writes schema 3. Schema 1 and schema 2 remain r
 
 ## Runtime persistence boundary
 
-`AudioApplication::save_project()` persists each track's gain, pan, mute and solo state plus the master bus gain, pan and mute state. The project document in memory is replaced only after the atomic project-file save succeeds.
+`AudioApplication::save_project()` persists each track's gain, pan, mute and solo state, the master bus gain/pan/mute settings, and the current frame-addressed timeline regions. The project document in memory is replaced only after the atomic project-file save succeeds.
 
-Transport cursor positions, playback state and live meter readings are transient and are not saved. Region editing and live project replacement are not yet implemented.
+The application can add, update and remove region definitions while stopped. Each structural edit validates the updated document and builds a replacement runtime graph before the active graph is swapped. Transport cursor positions, playback state and live meter readings are transient and are not saved. Seamless live region mutation and live project replacement/crossfades remain unsupported.

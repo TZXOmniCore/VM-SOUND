@@ -190,6 +190,41 @@ TEST_CASE("Audio graph blocks topology changes while prepared and allows them af
     REQUIRE(graph.track_count() == 2U);
 }
 
+TEST_CASE("Audio graph removes tracks and preserves the shifted track controls") {
+    AudioGraphProcessor graph;
+    REQUIRE(graph.add_track(std::make_unique<ConstantProcessor>(0.1F, 0.1F)));
+    REQUIRE(graph.add_track(std::make_unique<ConstantProcessor>(0.4F, 0.4F)));
+    graph.track_channel(1U).set_pan(1.0F);
+    graph.track_channel(1U).set_gain_db(-6.0205999F);
+
+    REQUIRE(graph.remove_track(0U));
+    REQUIRE(graph.track_count() == 1U);
+    REQUIRE(std::fabs(graph.track_channel(0U).pan() - 1.0F) < 1.0e-6F);
+    REQUIRE(std::fabs(graph.track_channel(0U).gain_db() + 6.0206F) < 1.0e-3F);
+    REQUIRE(graph.prepare(stereo_config()));
+
+    std::array<float, 1U> left{};
+    std::array<float, 1U> right{};
+    std::array<float*, 2U> outputs{left.data(), right.data()};
+    graph.process({nullptr, outputs.data(), 0U, 2U, 1U, 48000.0});
+
+    REQUIRE(std::fabs(left[0]) < 1.0e-6F);
+    REQUIRE(std::fabs(right[0] - 0.2F) < 1.0e-5F);
+}
+
+TEST_CASE("Audio graph rejects remove operations while prepared and invalid indices") {
+    AudioGraphProcessor graph;
+    REQUIRE(graph.add_track(std::make_unique<ConstantProcessor>(0.0F, 0.0F)));
+    const auto out_of_range = graph.remove_track(1U);
+    REQUIRE_FALSE(out_of_range);
+    REQUIRE(out_of_range.error().code == vmsound::core::ErrorCode::InvalidArgument);
+
+    REQUIRE(graph.prepare(stereo_config()));
+    const auto while_prepared = graph.remove_track(0U);
+    REQUIRE_FALSE(while_prepared);
+    REQUIRE(while_prepared.error().code == vmsound::core::ErrorCode::InvalidState);
+}
+
 TEST_CASE("Audio graph rejects null processors and track overflow") {
     AudioGraphProcessor graph;
     const auto null_track = graph.add_track(nullptr);

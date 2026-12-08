@@ -246,3 +246,18 @@ TEST_CASE("Project media loader rejects symlinks that resolve outside project ro
     REQUIRE_FALSE(loaded);
     REQUIRE(loaded.error().code == vmsound::core::ErrorCode::Validation);
 }
+
+
+TEST_CASE("Project media loader rejects decoded duration that disagrees with asset metadata") {
+    ScopedProjectDirectory directory;
+    const auto samples = make_pcm16_mono_wav({0x4000, -0x4000});
+    write_bytes(directory.path() / "Media" / "clip.wav", samples);
+
+    auto document = make_media_project();
+    document.assets.front().duration_seconds = 4.0 / 48000.0;
+
+    const auto loaded = vmsound::projects::ProjectMediaAssetLoader::load(
+        directory.path(), document);
+    REQUIRE_FALSE(loaded);
+    REQUIRE(loaded.error().code == vmsound::core::ErrorCode::Validation);
+}

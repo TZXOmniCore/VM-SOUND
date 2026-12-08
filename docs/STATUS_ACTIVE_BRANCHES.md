@@ -44,14 +44,19 @@ Implemented in the branch:
 - Project schema 2 persists region IDs, media-asset references, timeline starts, source offsets and lengths in frames. Schema 1 migrates to empty region lists without inventing clip positions.
 - `ProjectMediaAssetLoader` loads only referenced WAV assets from the project root, canonicalizes paths to reject traversal and symlink escapes, applies per-file decoder limits plus a configurable 2 GiB aggregate decoded-sample-payload budget, validates sample rate/channel/duration metadata and shares decoded storage for duplicate canonical files.
 - `ProjectAudioGraphFactory` converts a validated project plus decoded immutable assets into graph-owned runtime timeline tracks, restoring mixer controls and rejecting missing/mismatched media or more than 32 runtime tracks. It indexes asset IDs once and returns non-owning timeline bindings for control-thread transport.
-- 20 graph tests, 5 new AudioEngine preparation/release/rollback/callback-gate tests, 21 clip playback tests, 13 timeline tests, 9 project persistence/migration tests, 6 project-to-runtime factory tests and 10 project media-loader tests.
+- `AudioApplication::create_for_project()` now orchestrates canonical project resolution, project deserialization, secure WAV loading, graph construction and transfer of graph ownership into `AudioRuntimeService`. The application retains the document and stable track bindings after moving the processor owner.
+- `create_default_for_project()` uses the platform backend factory for the same project-opening sequence.
+- Project transport is exposed by stable track ID through play, pause, stop and frame-seek operations; position, duration and playback-state queries are available to the control/UI layer.
+- Added the missing `AudioTimelineTrackProcessor::seek_to_frame()` definition. It validates preparation and timeline bounds, then publishes a lock-free seek request for the next audio process boundary.
+- 2 project-application integration tests, 20 graph tests, 5 new AudioEngine preparation/release/rollback/callback-gate tests, 21 clip playback tests, 13 timeline tests, 9 project persistence/migration tests, 6 project-to-runtime factory tests and 10 project media-loader tests.
 
 Validation:
 - The fetched AudioEngine implementation, including `release()`, was compiled as an isolated C++20 translation unit against minimal interface/support stubs with `-Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror`; a runtime harness passed callback suppression during initialization, negotiated-rate publication, preparation, normal callback delivery, resource release and shutdown.
 - The graph translation unit was syntax-compiled in an earlier isolated stub build.
 - The project runtime factory and secure media-loader translation units were also syntax-compiled with GCC 14.2 as isolated C++20 units against minimal interface stubs using `-Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror`. These isolated checks do not replace a full repository build or compile against the integrated production headers.
-- The 20 graph tests, 5 new AudioEngine tests, 21 clip playback tests, 13 timeline tests, 9 project codec/store tests, 6 project runtime factory tests and 10 project media-loader tests have not been executed. Across the nine CMake test files, 124 Catch2 cases are registered; this is a test inventory, not a passing test result.
+- The 20 graph tests, 5 new AudioEngine tests, 21 clip playback tests, 13 timeline tests, 9 project codec/store tests, 6 project runtime factory tests and 10 project media-loader tests have not been executed. Across the ten CMake test files, 126 Catch2 cases are registered; this is a test inventory, not a passing test result.
 - The Windows CI workflow is configured to run on pull requests targeting `main`. PR #7 currently targets the mixer feature branch, so no CI run is expected for this stacked review branch.
+- The application-level project-opening and transport changes were added after the isolated checks above; those latest changes have not yet been compiled or run against the complete production headers.
 - No MSVC/CTest validation is established for this branch.
 
 ## Pull request #3 — Clip Playback

@@ -74,15 +74,28 @@ core::Result<std::size_t> AudioTimelineTrackProcessor::add_region(
             "Timeline region source range exceeds the decoded clip duration.");
     }
 
-    auto playback_result = AudioClipPlaybackProcessor::create(std::move(clip));
-    if (!playback_result) {
-        return core::Result<std::size_t>::failure(
-            playback_result.error().code, playback_result.error().message);
+    std::shared_ptr<AudioClipPlaybackProcessor> shared_playback;
+    for (std::size_t index = 0U; index < region_count_; ++index) {
+        if (regions_[index].asset == clip) {
+            shared_playback = regions_[index].playback;
+            break;
+        }
+    }
+
+    if (shared_playback == nullptr) {
+        auto playback_result = AudioClipPlaybackProcessor::create(clip);
+        if (!playback_result) {
+            return core::Result<std::size_t>::failure(
+                playback_result.error().code, playback_result.error().message);
+        }
+        shared_playback = std::shared_ptr<AudioClipPlaybackProcessor>(
+            std::move(playback_result).value());
     }
 
     const auto index = region_count_;
     auto& region = regions_[index];
-    region.playback = std::move(playback_result).value();
+    region.asset = std::move(clip);
+    region.playback = std::move(shared_playback);
     region.timeline_start_frame = timeline_start_frame;
     region.source_start_frame = source_start_frame;
     region.timeline_length_frames = timeline_length_frames;
@@ -146,16 +159,26 @@ core::Result<void> AudioTimelineTrackProcessor::prepare(
             region.output_channels[0] = region.scratch[0].data();
             region.output_channels[1] = region.scratch[1].data();
 
-            // Count the current region before prepare(): the resampler can have
-            // acquired partial resources before returning a failure or throwing.
-            prepared_region_count_ = index + 1U;
-            const auto result = region.playback->prepare(config);
-            if (!result) {
-                const std::string message =
-                    "Unable to prepare timeline region " + std::to_string(index) +
-                    ": " + result.error().message;
-                release();
-                return core::Result<void>::failure(result.error().code, message);
+            const bool already_prepared_for_track = std::any_of(
+                regions_.begin(),
+                regions_.begin() + static_cast<std::ptrdiff_t>(index),
+                [&region](const RegionNode& previous) noexcept {
+                    return previous.playback == region.playback;
+                });
+            if (!already_prepared_for_track) {
+                // Count the current region before prepare(): the resampler can
+                // acquire partial resources before returning or throwing.
+                prepared_region_count_ = index + 1U;
+                const auto result = region.playback->prepare(config);
+                if (!result) {
+                    const std::string message =
+                        "Unable to prepare timeline asset for region " +
+                        std::to_string(index) + ": " + result.error().message;
+                    release();
+                    return core::Result<void>::failure(result.error().code, message);
+                }
+            } else {
+                prepared_region_count_ = index + 1U;
             }
         }
     } catch (const std::bad_alloc&) {
@@ -194,7 +217,15 @@ void AudioTimelineTrackProcessor::release() noexcept {
     for (std::size_t index = 0U; index < region_count_; ++index) {
         auto& region = regions_[index];
         if (index < prepared_region_count_) {
-            region.playback->release();
+            const bool released_by_previous_region = std::any_of(
+                regions_.begin(),
+                regions_.begin() + static_cast<std::ptrdiff_t>(index),
+                [&region](const RegionNode& previous) noexcept {
+                    return previous.playback == region.playback;
+                });
+            if (!released_by_previous_region) {
+                region.playback->release();
+            }
         }
         for (auto& channel_buffer : region.scratch) {
             std::vector<float>().swap(channel_buffer);

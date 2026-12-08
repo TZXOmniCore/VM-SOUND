@@ -8,6 +8,7 @@
 #include <stdexcept>
 
 using vmsound::audio::MixerChannelInput;
+using vmsound::audio::MixerProcessResult;
 using vmsound::audio::StereoMixer;
 
 TEST_CASE("Stereo mixer sums mono sources with constant-power center pan") {
@@ -17,7 +18,7 @@ TEST_CASE("Stereo mixer sums mono sources with constant-power center pan") {
     std::array<float, 4U> left{};
     std::array<float, 4U> right{};
 
-    mixer.process(inputs, 1U, left.data(), right.data(), left.size());
+    REQUIRE(mixer.process(inputs, 1U, left.data(), right.data(), left.size()) == MixerProcessResult::Processed);
 
     constexpr float center_gain = 0.70710678F;
     for (std::size_t frame = 0U; frame < source.size(); ++frame) {
@@ -52,7 +53,7 @@ TEST_CASE("Stereo mixer applies hard-left and hard-right pan to mono sources") {
     std::array<float, 1U> right{};
 
     mixer.channel(0U).set_pan(-1.0F);
-    mixer.process(input, 1U, left.data(), right.data(), 1U);
+    REQUIRE(mixer.process(input, 1U, left.data(), right.data(), 1U) == MixerProcessResult::Processed);
     REQUIRE(std::fabs(left[0] - 0.5F) < 1.0e-6F);
     REQUIRE(std::fabs(right[0]) < 1.0e-6F);
 
@@ -71,7 +72,7 @@ TEST_CASE("Stereo mixer applies mute and solo precedence") {
     std::array<float, 2U> right{};
 
     mixer.channel(0U).set_muted(true);
-    mixer.process(inputs, 2U, left.data(), right.data(), 2U);
+    REQUIRE(mixer.process(inputs, 2U, left.data(), right.data(), 2U) == MixerProcessResult::Processed);
     REQUIRE(std::fabs(left[0] - 0.35355339F) < 1.0e-6F);
 
     mixer.channel(0U).set_muted(false);
@@ -89,7 +90,7 @@ TEST_CASE("Stereo mixer sanitizes non-finite samples and retains float headroom"
     std::array<float, 3U> left{};
     std::array<float, 3U> right{};
 
-    mixer.process(inputs, 2U, left.data(), right.data(), 3U);
+    REQUIRE(mixer.process(inputs, 2U, left.data(), right.data(), 3U) == MixerProcessResult::Processed);
 
     REQUIRE(left[0] > 2.0F);
     REQUIRE(std::isfinite(left[1]));
@@ -103,7 +104,7 @@ TEST_CASE("Stereo mixer clears the available output and meters when one output i
     const MixerChannelInput inputs[]{{source.data(), nullptr, true}};
     std::array<float, 2U> output{9.0F, 9.0F};
 
-    mixer.process(inputs, 1U, output.data(), nullptr, output.size());
+    REQUIRE(mixer.process(inputs, 1U, output.data(), nullptr, output.size()) == MixerProcessResult::InvalidOutputBuffers);
     REQUIRE(output[0] == 0.0F);
     REQUIRE(output[1] == 0.0F);
     REQUIRE(mixer.channel(0U).peak_level() == 0.0F);
@@ -121,7 +122,7 @@ TEST_CASE("Muted solo strips do not silence other audible channels") {
 
     mixer.channel(0U).set_muted(true);
     mixer.channel(0U).set_solo(true);
-    mixer.process(inputs, 2U, left.data(), right.data(), 1U);
+    REQUIRE(mixer.process(inputs, 2U, left.data(), right.data(), 1U) == MixerProcessResult::Processed);
 
     constexpr float center_gain = 0.70710678F;
     REQUIRE(std::fabs(left[0] - second[0] * center_gain) < 1.0e-6F);
@@ -140,7 +141,7 @@ TEST_CASE("Stereo mixer clamps numeric overflow and keeps output and meters fini
     std::array<float, 1U> left{};
     std::array<float, 1U> right{};
 
-    mixer.process(inputs, 2U, left.data(), right.data(), 1U);
+    REQUIRE(mixer.process(inputs, 2U, left.data(), right.data(), 1U) == MixerProcessResult::Processed);
 
     REQUIRE(std::isfinite(left[0]));
     REQUIRE(std::isfinite(right[0]));
@@ -160,6 +161,25 @@ TEST_CASE("Stereo mixer rejects invalid channel indices instead of aliasing chan
                       std::out_of_range);
 }
 
+TEST_CASE("Stereo mixer reports malformed input arrays and skips malformed channels") {
+    StereoMixer mixer;
+    const std::array<float, 1U> source{0.5F};
+    const MixerChannelInput malformed_array[]{{source.data(), nullptr, true}};
+    std::array<float, 1U> left{2.0F};
+    std::array<float, 1U> right{2.0F};
+
+    REQUIRE(mixer.process(nullptr, 1U, left.data(), right.data(), 1U) ==
+            MixerProcessResult::NullInputArray);
+    REQUIRE(left[0] == 0.0F);
+    REQUIRE(right[0] == 0.0F);
+
+    const MixerChannelInput mixed_inputs[]{{source.data(), nullptr, true},
+                                           {nullptr, nullptr, true}};
+    REQUIRE(mixer.process(mixed_inputs, 2U, left.data(), right.data(), 1U) ==
+            MixerProcessResult::InvalidChannelInput);
+    REQUIRE(std::fabs(left[0] - source[0] * 0.70710678F) < 1.0e-6F);
+}
+
 TEST_CASE("Stereo mixer normalizes non-finite control values") {
     StereoMixer mixer;
     mixer.channel(0U).set_gain_db(std::numeric_limits<float>::quiet_NaN());
@@ -172,7 +192,7 @@ TEST_CASE("Stereo mixer normalizes non-finite control values") {
 TEST_CASE("Stereo mixer treats identical output pointers as an invalid request") {
     StereoMixer mixer;
     std::array<float, 2U> output{7.0F, 7.0F};
-    mixer.process(nullptr, 0U, output.data(), output.data(), output.size());
+    REQUIRE(mixer.process(nullptr, 0U, output.data(), output.data(), output.size()) == MixerProcessResult::InvalidOutputBuffers);
 
     REQUIRE(output[0] == 0.0F);
     REQUIRE(output[1] == 0.0F);
@@ -183,7 +203,7 @@ TEST_CASE("Stereo mixer handles empty inputs and caps channel overflow safely") 
     std::array<float, 2U> left{1.0F, 1.0F};
     std::array<float, 2U> right{1.0F, 1.0F};
 
-    mixer.process(nullptr, 0U, left.data(), right.data(), 2U);
+    REQUIRE(mixer.process(nullptr, 0U, left.data(), right.data(), 2U) == MixerProcessResult::Processed);
     REQUIRE(left[0] == 0.0F);
     REQUIRE(right[1] == 0.0F);
 

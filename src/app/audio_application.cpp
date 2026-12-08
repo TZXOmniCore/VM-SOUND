@@ -268,7 +268,8 @@ core::Result<void> AudioApplication::replace_project(
         // Stage every potentially allocating session value before the service
         // drops the old processor. The final swaps only publish prepared state.
         auto replacement_path = resolved_path.value();
-        auto replacement_document = std::move(document).value();
+        std::optional<projects::ProjectDocument> replacement_document(
+            std::move(document).value());
         auto replacement_assets = std::move(decoded_assets).value();
         auto replacement_tracks = std::move(graph.tracks);
         auto* replacement_master = graph.master_mixer;

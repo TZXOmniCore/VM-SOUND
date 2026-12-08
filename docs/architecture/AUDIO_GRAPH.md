@@ -46,4 +46,4 @@ This is deliberately narrower than a complete DAW graph. Timeline regions, clip 
 
 ## Validation gate
 
-This module has dedicated Catch2 tests for source summing, track controls, block chunking, capture pointer offsets, topology restrictions, track removal/control compaction, meter reset, capacity limits, child preparation failures and invalid runtime formats. It must compile with Windows MSVC x64 and pass CTest before the draft can be considered validated or integrated.
+This module has dedicated Catch2 tests for source summing, track controls, block chunking, capture pointer offsets, topology restrictions, track removal/control compaction, meter reset and callback-window aggregation, master-bus gain/pan/mute, capacity limits, child preparation failures and invalid runtime formats. It must compile with Windows MSVC x64 and pass CTest before the draft can be considered validated or integrated.

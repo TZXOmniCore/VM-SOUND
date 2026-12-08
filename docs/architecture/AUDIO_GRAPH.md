@@ -36,12 +36,12 @@ This is deliberately narrower than a complete DAW graph. Timeline regions, clip 
 
 ## Current limitations
 
-- No timeline, regions, clip scheduling, multi-clip track source, buses, sends, sidechains or master-effects chain.
+- No timeline, regions, clip scheduling or multi-clip track source. Each track currently hosts one source processor. Buses, sends, sidechains and the master-effects chain are also not implemented.
 - All tracks currently receive the same capture-input view; independent input routing is not implemented.
 - Track processor order is insertion order. There is no routing graph, dependency scheduling or cycle detection.
 - Stereo output is the only supported graph output layout.
 - The graph is a processing primitive and is not yet wired into the application host or UI.
-- The clip playback processor is in a separate draft/pending integration branch and has not yet been connected end-to-end through this graph.
+- `AudioClipPlaybackProcessor` can be added as a track source and is covered by an in-memory decoded-clip-to-mixer integration test. WAV import still happens on a control/worker thread before the clip is attached; file browsing, asynchronous import and region-based scheduling are not part of this graph primitive.
 
 ## Validation gate
 

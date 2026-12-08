@@ -79,6 +79,12 @@ Result<ProjectAudioGraph> ProjectAudioGraphFactory::build(
         result.processor = std::make_unique<audio::AudioGraphProcessor>();
         result.tracks.reserve(document.tracks.size());
 
+        auto& master_channel = result.processor->master_channel();
+        master_channel.set_gain_db(document.master_mix.gain_db);
+        master_channel.set_pan(document.master_mix.pan);
+        master_channel.set_muted(document.master_mix.muted);
+        result.master_mixer = &master_channel;
+
         std::unordered_map<std::string, const MediaAssetReference*> assets_by_id;
         assets_by_id.reserve(document.assets.size());
         for (const auto& asset : document.assets) {

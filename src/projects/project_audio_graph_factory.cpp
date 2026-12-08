@@ -139,7 +139,8 @@ Result<ProjectAudioGraph> ProjectAudioGraphFactory::build(
             result.tracks.push_back({
                 track_definition.id,
                 track_definition.name,
-                raw_processor
+                raw_processor,
+                &channel
             });
         }
 

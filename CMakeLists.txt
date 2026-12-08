@@ -30,6 +30,7 @@ add_library(vmsound_core
     src/audio/audio_runtime_service.cpp
     src/audio/pcm_conversion.cpp
     src/audio/wav_decoder.cpp
+    src/audio/clip_playback_processor.cpp
     src/audio/stereo_mixer.cpp
     src/audio/audio_graph_processor.cpp
     src/platform/audio_backend_factory.cpp
@@ -76,6 +77,7 @@ if(VMSOUND_BUILD_TESTS)
         tests/audio_tests.cpp
         tests/stereo_mixer_tests.cpp
         tests/audio_graph_tests.cpp
+        tests/clip_playback_tests.cpp
     )
     target_link_libraries(vmsound_tests PRIVATE VMSound::Core Catch2::Catch2WithMain)
     if(MSVC)

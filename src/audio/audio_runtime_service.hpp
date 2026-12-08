@@ -26,6 +26,11 @@ public:
     [[nodiscard]] core::Result<void> start() override;
     [[nodiscard]] core::Result<void> stop() override;
 
+    // Replaces the processor only after the engine has stopped and joined its
+    // callback. The next start() creates a fresh AudioEngine bound to it.
+    [[nodiscard]] core::Result<void> replace_processor(
+        std::unique_ptr<IAudioProcessor> processor);
+
     [[nodiscard]] AudioEngineState state() const noexcept;
 
 private:

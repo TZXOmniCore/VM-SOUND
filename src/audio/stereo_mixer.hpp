@@ -22,6 +22,14 @@ struct MixerChannelInput {
     bool mono{false};
 };
 
+enum class MixerProcessResult : std::uint8_t {
+    Processed,
+    InvalidOutputBuffers,
+    NullInputArray,
+    InputCountExceeded,
+    InvalidChannelInput
+};
+
 class MixerChannel final {
 public:
     MixerChannel() noexcept = default;
@@ -66,14 +74,13 @@ public:
     [[nodiscard]] MixerChannel& channel(std::size_t index);
     [[nodiscard]] const MixerChannel& channel(std::size_t index) const;
 
-    // Sums the first 32 mono/stereo sources into a stereo bus; excess inputs are
-    // ignored and must be rejected by the caller when that is not acceptable.
-    // The render path does
-    // not allocate, lock, perform I/O or throw. Input sample ranges must not
-    // overlap either output range, and the two output buffers must be distinct.
-    // Float accumulation uses double precision; final float output is bounded
-    // to the finite float range. Clipping/limiting belongs to a later master stage.
-    void process(
+    // Sums up to 32 mono/stereo sources into a stereo bus. Excess inputs fail
+    // closed with InputCountExceeded; malformed individual channels are skipped
+    // and reported as InvalidChannelInput. The render path does not allocate,
+    // lock, perform I/O or throw. Input sample ranges must not overlap either
+    // output range, and the two output buffers must be distinct. Float
+    // accumulation uses double precision; final output is bounded to Float32.
+    [[nodiscard]] MixerProcessResult process(
         const MixerChannelInput* inputs,
         std::size_t input_count,
         float* output_left,

@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <limits>
 #include <string>
 #include <stdexcept>
 #include <system_error>
@@ -207,6 +208,30 @@ TEST_CASE("AudioApplication opens a project and routes timeline transport to the
     REQUIRE(application->project_track_count() == 1U);
     REQUIRE(application->track_duration_frames("track-main") == 4U);
     REQUIRE_FALSE(application->track_position_frames("missing-track").has_value());
+
+    const auto initial_gain = application->track_gain_db("track-main");
+    REQUIRE(initial_gain.has_value());
+    REQUIRE(std::fabs(*initial_gain) < 1.0e-4F);
+    REQUIRE(application->set_track_gain_db("track-main", -6.0F));
+    REQUIRE(std::fabs(*application->track_gain_db("track-main") + 6.0F) < 1.0e-3F);
+    const auto invalid_gain = application->set_track_gain_db("track-main", 13.0F);
+    REQUIRE_FALSE(invalid_gain);
+    REQUIRE(invalid_gain.error().code == vmsound::core::ErrorCode::Validation);
+    REQUIRE(application->set_track_gain_db("track-main", 0.0F));
+
+    REQUIRE(application->set_track_pan("track-main", -0.25F));
+    REQUIRE(std::fabs(*application->track_pan("track-main") + 0.25F) < 1.0e-6F);
+    REQUIRE_FALSE(application->set_track_pan(
+        "track-main", std::numeric_limits<float>::infinity()));
+    REQUIRE(application->set_track_pan("track-main", 0.0F));
+
+    REQUIRE(application->set_track_muted("track-main", true));
+    REQUIRE(application->track_muted("track-main") == true);
+    REQUIRE(application->set_track_muted("track-main", false));
+    REQUIRE(application->set_track_solo("track-main", true));
+    REQUIRE(application->track_solo("track-main") == true);
+    REQUIRE(application->set_track_solo("track-main", false));
+    REQUIRE_FALSE(application->set_track_solo("missing-track", true));
 
     const auto play_before_start = application->play_track("track-main");
     REQUIRE_FALSE(play_before_start);

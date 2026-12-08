@@ -61,6 +61,26 @@ core::Result<void> AudioRuntimeService::stop() {
     return engine_->stop();
 }
 
+core::Result<void> AudioRuntimeService::replace_processor(
+    std::unique_ptr<IAudioProcessor> processor) {
+    if (!processor) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidArgument,
+            "Audio runtime service cannot replace its processor with null.");
+    }
+    if (engine_ && engine_->state() != AudioEngineState::Stopped) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "The audio engine must be fully stopped before replacing its processor.");
+    }
+
+    // AudioEngine holds a reference to processor_. Destroy it first so that
+    // no engine object can retain a reference to the old processor.
+    engine_.reset();
+    processor_ = std::move(processor);
+    return core::Result<void>::success();
+}
+
 AudioEngineState AudioRuntimeService::state() const noexcept {
     return engine_ ? engine_->state() : AudioEngineState::Stopped;
 }

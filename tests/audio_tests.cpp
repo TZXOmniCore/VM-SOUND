@@ -147,6 +147,10 @@ public:
         return vmsound::core::Result<void>::success();
     }
 
+    void release() noexcept override {
+        ++release_calls;
+    }
+
     void process(const vmsound::audio::AudioProcessContext& context) noexcept override {
         ++process_calls;
         if (context.output_channels == nullptr) return;
@@ -161,6 +165,7 @@ public:
     vmsound::audio::AudioDeviceConfig last_config{};
     std::uint32_t prepare_calls{0U};
     std::uint32_t process_calls{0U};
+    std::uint32_t release_calls{0U};
     bool callback_was_stopped_during_prepare{false};
     bool fail_prepare{false};
 
@@ -337,6 +342,7 @@ TEST_CASE("Audio engine keeps callbacks silent during backend initialization") {
     REQUIRE(backend.initialization_callback_output == 0.0F);
     REQUIRE(processor.process_calls == 0U);
     REQUIRE(engine.stop());
+    REQUIRE(processor.release_calls == 1U);
 }
 
 TEST_CASE("Audio engine prepares processors with the negotiated device format before callback start") {
@@ -359,6 +365,7 @@ TEST_CASE("Audio engine prepares processors with the negotiated device format be
     REQUIRE(backend.running);
 
     REQUIRE(engine.stop());
+    REQUIRE(processor.release_calls == 1U);
 }
 
 TEST_CASE("Audio engine rolls back backend initialization when processor preparation fails") {
@@ -377,6 +384,7 @@ TEST_CASE("Audio engine rolls back backend initialization when processor prepara
     REQUIRE(engine.state() == AudioEngineState::Stopped);
     REQUIRE(processor.prepare_calls == 1U);
     REQUIRE(processor.callback_was_stopped_during_prepare);
+    REQUIRE(processor.release_calls == 1U);
     REQUIRE_FALSE(backend.initialized);
     REQUIRE_FALSE(backend.running);
     REQUIRE(backend.shutdown_count == 1);
@@ -386,6 +394,7 @@ TEST_CASE("Audio engine rolls back backend initialization when processor prepara
     REQUIRE(processor.prepare_calls == 2U);
     REQUIRE(backend.running);
     REQUIRE(engine.stop());
+    REQUIRE(processor.release_calls == 2U);
     REQUIRE(backend.shutdown_count == 2);
 }
 

@@ -53,8 +53,10 @@ After the application reports successful start, callers address timeline control
 - `stop_track()` resets that track's transport.
 - `seek_track_to_frame()` validates the prepared timeline and frame range, then publishes the target atomically. The audio thread applies the seek at a process boundary; the control call does not access audio-thread cursor state.
 - Position, duration and playback-state queries return an empty optional for an unknown track ID.
+- `set_track_gain_db()`, `set_track_pan()`, `set_track_muted()` and `set_track_solo()` address the graph's stable `MixerChannel` binding by track ID. Gain is validated to [-90, +12] dB and pan to [-1, +1] before the channel's atomic parameter is updated.
+- Gain, pan, mute and solo getters expose the currently published mixer values; unknown IDs return an empty optional.
 
-These APIs are control-plane operations. They must not be called from the audio callback. The current application factory composes one project at creation time; live project replacement/hot-swap and saving runtime edits back into the document are not implemented yet.
+Transport and lookup operations are control-plane calls and must not be made from the audio callback. Mixer parameter setters publish atomic values and do not lock or allocate in the callback. The current application factory composes one project at creation time; live project replacement/hot-swap and saving runtime edits back into the document are not implemented yet.
 
 ## Failure handling
 

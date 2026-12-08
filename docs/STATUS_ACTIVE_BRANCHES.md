@@ -47,6 +47,7 @@ Implemented in the branch:
 - `AudioApplication::create_for_project()` now orchestrates canonical project resolution, project deserialization, secure WAV loading, graph construction and transfer of graph ownership into `AudioRuntimeService`. The application retains the document and stable track bindings after moving the processor owner.
 - `create_default_for_project()` uses the platform backend factory for the same project-opening sequence.
 - Project transport is exposed by stable track ID through play, pause, stop and frame-seek operations; position, duration and playback-state queries are available to the control/UI layer.
+- Runtime track bindings now include the owning graph's stable MixerChannel pointer. AudioApplication exposes validated gain/pan setters, mute/solo setters and parameter getters by track ID; parameter writes use the mixer's atomic publication path and are safe while rendering.
 - Added the missing `AudioTimelineTrackProcessor::seek_to_frame()` definition. It validates preparation and timeline bounds, then publishes a lock-free seek request for the next audio process boundary.
 - 2 project-application integration tests, 20 graph tests, 5 new AudioEngine preparation/release/rollback/callback-gate tests, 21 clip playback tests, 13 timeline tests, 9 project persistence/migration tests, 6 project-to-runtime factory tests and 10 project media-loader tests.
 

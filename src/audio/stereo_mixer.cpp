@@ -88,6 +88,18 @@ void StereoMixer::process(
     float* output_right,
     std::size_t frame_count) noexcept {
     if (output_left == nullptr || output_right == nullptr) {
+        // Clear any writable output and invalidate stale meters on a malformed
+        // render request instead of leaving samples from a previous callback.
+        if (output_left != nullptr) {
+            std::fill_n(output_left, frame_count, 0.0F);
+        }
+        if (output_right != nullptr) {
+            std::fill_n(output_right, frame_count, 0.0F);
+        }
+        for (auto& channel_state : channels_) {
+            channel_state.peak_bits_.store(MixerChannel::encode_float(0.0F), std::memory_order_relaxed);
+            channel_state.rms_bits_.store(MixerChannel::encode_float(0.0F), std::memory_order_relaxed);
+        }
         return;
     }
 

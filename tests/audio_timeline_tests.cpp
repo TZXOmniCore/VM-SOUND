@@ -85,7 +85,12 @@ TEST_CASE("Timeline seek starts clips at the matching source frame") {
     AudioTimelineTrackProcessor timeline(48000U);
     const auto clip = make_shared_clip({0.1F, 0.2F, 0.3F, 0.4F, 0.5F});
     REQUIRE(timeline.add_region(clip, 0U, 0U, 5U));
+    REQUIRE_FALSE(timeline.seek_to_frame(2U));
     REQUIRE(timeline.prepare(stereo_config()));
+    const auto out_of_range_seek = timeline.seek_to_frame(6U);
+    REQUIRE_FALSE(out_of_range_seek);
+    REQUIRE(out_of_range_seek.error().code == core::ErrorCode::Validation);
+    REQUIRE(timeline.position_frames() == 0U);
 
     REQUIRE(timeline.seek_to_frame(2U));
     REQUIRE(timeline.position_frames() == 2U);

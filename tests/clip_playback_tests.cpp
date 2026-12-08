@@ -684,3 +684,25 @@ TEST_CASE("Audio graph renders a decoded clip through a stereo track mixer") {
     REQUIRE(playback_view->position_frames() == 0U);
 }
 
+
+TEST_CASE("Clip playback rejects play before prepare and after release") {
+    using namespace vmsound::audio;
+
+    auto created = AudioClipPlaybackProcessor::create(
+        make_audio_clip(48000U, 1U, {0.25F, 0.5F}));
+    REQUIRE(created);
+    auto processor = std::move(created).value();
+
+    const auto before_prepare = processor->play();
+    REQUIRE_FALSE(before_prepare);
+    REQUIRE(before_prepare.error().code == vmsound::core::ErrorCode::InvalidState);
+
+    REQUIRE(processor->prepare(AudioDeviceConfig{48000.0, 256U, 0U, 2U}));
+    REQUIRE(processor->play());
+    processor->release();
+
+    const auto after_release = processor->play();
+    REQUIRE_FALSE(after_release);
+    REQUIRE(after_release.error().code == vmsound::core::ErrorCode::InvalidState);
+}
+

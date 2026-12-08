@@ -40,12 +40,12 @@ Implemented in the branch:
 - A processor `release()` lifecycle hook frees prepared DSP resources after callback join; failed preparation/start paths roll back resources, and graph teardown releases only children whose preparation was attempted.
 - `AudioClipPlaybackProcessor` is now registered in the branch and can be inserted as a graph track; it includes immutable decoded mono/stereo clip ownership, transport/seek and a precomputed sinc resampler.
 - Clip playback releases its resampler table and resets transport through `release()`; graph-level tests cover clip-to-track-to-mixer output.
-- 17 graph tests, 5 new AudioEngine preparation/release/rollback/callback-gate tests, and 20 clip playback tests (including 2 graph integration/release cases).
+- 17 graph tests, 5 new AudioEngine preparation/release/rollback/callback-gate tests, and 21 clip playback tests (including 3 graph integration/lifecycle cases).
 
 Validation:
 - The fetched AudioEngine implementation, including `release()`, was compiled as an isolated C++20 translation unit against minimal interface/support stubs with `-Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror`; a runtime harness passed callback suppression during initialization, negotiated-rate publication, preparation, normal callback delivery, resource release and shutdown.
 - The graph translation unit was syntax-compiled in an earlier isolated stub build. These are not full repository builds and do not replace the real dependency graph or Catch2 tests.
-- The 17 graph tests, 5 new AudioEngine tests and 20 clip playback tests have not been executed.
+- The 17 graph tests, 5 new AudioEngine tests and 21 clip playback tests have not been executed.
 - The Windows CI workflow is configured to run on pull requests targeting `main`. PR #7 currently targets the mixer feature branch, so no CI run is expected for this stacked review branch.
 - No MSVC/CTest validation is established for this branch.
 

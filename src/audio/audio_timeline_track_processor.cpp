@@ -88,8 +88,14 @@ core::Result<std::size_t> AudioTimelineTrackProcessor::add_region(
             return core::Result<std::size_t>::failure(
                 playback_result.error().code, playback_result.error().message);
         }
-        shared_playback = std::shared_ptr<AudioClipPlaybackProcessor>(
-            std::move(playback_result).value());
+        try {
+            shared_playback = std::shared_ptr<AudioClipPlaybackProcessor>(
+                std::move(playback_result).value());
+        } catch (const std::bad_alloc&) {
+            return core::Result<std::size_t>::failure(
+                core::ErrorCode::Internal,
+                "Insufficient memory to share the timeline clip playback state.");
+        }
     }
 
     const auto index = region_count_;

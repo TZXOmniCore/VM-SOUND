@@ -42,7 +42,7 @@ Each track may host either a single source processor or an `AudioTimelineTrackPr
 - All tracks currently receive the same capture-input view; independent input routing is not implemented.
 - Track processor order is insertion order. There is no routing graph, dependency scheduling or cycle detection.
 - Stereo output is the only supported graph output layout.
-- The graph is a processing primitive and is not yet wired into the application host or UI.
+- The graph is a processing primitive. `ProjectAudioGraphFactory` can now build it from a validated project plus already-decoded media assets; the resulting processor is still passed into the application/audio runtime by the control layer. No visual project or timeline UI is wired yet.
 - `AudioClipPlaybackProcessor` can be added as a track source or referenced by a timeline region. Timeline regions share immutable decoded clip assets and build per-region resampler tables during `prepare()`. WAV import still happens on a control/worker thread before the asset is attached; file browsing and asynchronous import are separate application services.
 
 ## Validation gate

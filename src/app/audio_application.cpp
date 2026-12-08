@@ -157,6 +157,7 @@ core::Result<std::unique_ptr<AudioApplication>> AudioApplication::create_for_pro
         }
 
         auto application = std::move(composed).value();
+        application->master_mixer_ = graph.master_mixer;
         application->project_file_ = resolved_path.value();
         application->project_document_ = std::move(document).value();
         application->decoded_assets_ = std::move(decoded_assets).value();
@@ -222,6 +223,17 @@ core::Result<void> AudioApplication::save_project() {
 
     try {
         auto updated_document = *project_document_;
+        if (master_mixer_ == nullptr) {
+            return core::Result<void>::failure(
+                core::ErrorCode::Internal,
+                "The active project graph is missing its master mixer binding.");
+        }
+        updated_document.master_mix.gain_db =
+            std::clamp(master_mixer_->gain_db(), -90.0F, 12.0F);
+        updated_document.master_mix.pan =
+            std::clamp(master_mixer_->pan(), -1.0F, 1.0F);
+        updated_document.master_mix.muted = master_mixer_->muted();
+
         for (auto& track : updated_document.tracks) {
             const auto* binding = find_runtime_binding(track.id);
             if (binding == nullptr || binding->mixer == nullptr) {
@@ -462,6 +474,71 @@ std::optional<bool> AudioApplication::track_solo(
     const auto* binding = find_runtime_binding(track_id);
     if (binding == nullptr || binding->mixer == nullptr) return std::nullopt;
     return binding->mixer->solo();
+}
+
+core::Result<void> AudioApplication::set_master_gain_db(float decibels) {
+    if (!project_document_ || master_mixer_ == nullptr) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "No project master bus is loaded.");
+    }
+    if (!std::isfinite(decibels) || decibels < -90.0F || decibels > 12.0F) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Validation,
+            "Master gain must be finite and within [-90, +12] dB.");
+    }
+    master_mixer_->set_gain_db(decibels);
+    return core::Result<void>::success();
+}
+
+core::Result<void> AudioApplication::set_master_pan(float pan) {
+    if (!project_document_ || master_mixer_ == nullptr) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "No project master bus is loaded.");
+    }
+    if (!std::isfinite(pan) || pan < -1.0F || pan > 1.0F) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Validation,
+            "Master pan must be finite and within [-1, +1].");
+    }
+    master_mixer_->set_pan(pan);
+    return core::Result<void>::success();
+}
+
+core::Result<void> AudioApplication::set_master_muted(bool muted) {
+    if (!project_document_ || master_mixer_ == nullptr) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "No project master bus is loaded.");
+    }
+    master_mixer_->set_muted(muted);
+    return core::Result<void>::success();
+}
+
+std::optional<float> AudioApplication::master_gain_db() const noexcept {
+    if (master_mixer_ == nullptr) return std::nullopt;
+    return master_mixer_->gain_db();
+}
+
+std::optional<float> AudioApplication::master_pan() const noexcept {
+    if (master_mixer_ == nullptr) return std::nullopt;
+    return master_mixer_->pan();
+}
+
+std::optional<bool> AudioApplication::master_muted() const noexcept {
+    if (master_mixer_ == nullptr) return std::nullopt;
+    return master_mixer_->muted();
+}
+
+std::optional<float> AudioApplication::master_peak_level() const noexcept {
+    if (master_mixer_ == nullptr) return std::nullopt;
+    return master_mixer_->peak_level();
+}
+
+std::optional<float> AudioApplication::master_rms_level() const noexcept {
+    if (master_mixer_ == nullptr) return std::nullopt;
+    return master_mixer_->rms_level();
 }
 
 std::optional<std::uint64_t> AudioApplication::track_position_frames(

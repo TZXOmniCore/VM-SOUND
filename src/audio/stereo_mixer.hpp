@@ -7,6 +7,11 @@
 
 namespace vmsound::audio {
 
+static_assert(std::atomic<std::uint32_t>::is_always_lock_free,
+              "Mixer parameter publication requires lock-free 32-bit atomics.");
+static_assert(std::atomic<bool>::is_always_lock_free,
+              "Mixer switch publication requires lock-free boolean atomics.");
+
 inline constexpr std::size_t maximum_mixer_channels = 32U;
 
 struct MixerChannelInput {

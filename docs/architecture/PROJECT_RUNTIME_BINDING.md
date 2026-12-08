@@ -1,0 +1,71 @@
+# Project-to-Runtime Audio Graph Binding
+
+## Input contract
+
+`ProjectAudioGraphFactory::build()` accepts:
+- A schema-validated `ProjectDocument`.
+- A map of immutable, already-decoded `DecodedAudioClip` assets, keyed by the project media asset ID.
+
+The media loader and factory are separate control-plane stages. `ProjectMediaAssetLoader` canonicalizes referenced WAV paths under the project root, verifies the resolved file remains inside that root (including after symlink resolution), decodes under configured per-file limits and a configurable 2 GiB aggregate decoded-sample-payload budget, verifies audio metadata and caches identical canonical files. The aggregate budget counts each unique canonical WAV payload once. It skips media assets that no timeline region references. All file operations and decoding run on the calling control or worker thread, never on the audio callback.
+
+The factory itself does not resolve file paths, open files or decode PCM; it consumes the resulting immutable decoded-asset map.
+
+## Construction sequence
+
+1. Load the versioned project with `ProjectStore::load()`.
+2. Load referenced WAV assets with `ProjectMediaAssetLoader::load(project_root, document)`. Path traversal and symlink escapes are rejected after canonical resolution.
+3. Pass the project and decoded immutable assets to `ProjectAudioGraphFactory::build()`.
+4. Validate the project schema and region references.
+5. Reject more than 32 tracks for the current runtime graph. The project format can preserve up to 512 tracks for future engine expansion; the factory never silently truncates a session.
+6. Index media asset records by ID once, then resolve only assets referenced by regions.
+7. Verify decoded sample rate, channel count and duration against the project asset metadata. The current clip renderer accepts mono and stereo assets.
+8. Construct one `AudioTimelineTrackProcessor` for each project track, including empty tracks.
+9. Add each region using its timeline start, source start and duration in frames.
+10. Restore each track's gain, pan, mute and solo controls.
+11. Return the graph and stable runtime track bindings. The graph remains unprepared.
+
+The factory constructs an asset-ID hash index once, then resolves each region in expected constant time. Region storage remains in project order; overlaps are preserved and rendered additively. The media loader also caches by canonical path, so different project asset IDs referencing the same WAV share one decoded sample allocation.
+
+## Ownership and lifetime
+
+- The returned `ProjectAudioGraph::processor` owns all timeline processors and region playback state.
+- `RuntimeTrackBinding::timeline` is a non-owning pointer into that graph. Keep the `ProjectAudioGraph` binding collection only while its processor (or a moved owner of that same processor) remains alive.
+- Decoded clip assets are shared as immutable storage. The same asset referenced multiple times within one timeline track reuses one playback/resampler instance, while each region retains a separate scratch buffer for overlap mixing.
+- Track topology must not be edited while the graph is prepared or the audio callback is active.
+
+## Application-level project opening
+
+`AudioApplication::create_for_project()` now composes the control-plane sequence:
+1. Resolve the project file to a canonical regular-file path.
+2. Deserialize the project with `ProjectStore::load()`.
+3. Decode referenced WAV media under the loader's per-file and aggregate budgets.
+4. Build the graph and timeline bindings with `ProjectAudioGraphFactory`.
+5. Transfer graph ownership to `AudioRuntimeService`, while retaining the project document, decoded-asset references and non-owning track bindings in the application object.
+
+No device is opened and no audio callback is enabled during project deserialization, path validation, media decoding or graph construction. The graph is prepared later by `AudioEngine::start()` using the actual negotiated device format.
+
+`create_default_for_project()` performs the same composition with the platform-selected backend. Both entry points fail with a structured result before returning an application when the project, referenced media or graph cannot be built.
+
+## Project transport
+
+After the application reports successful start, callers address timeline controls by stable project track ID:
+- `play_track()` and `pause_track()` require a running audio engine.
+- `stop_track()` resets that track's transport.
+- `seek_track_to_frame()` validates the prepared timeline and frame range, then publishes the target atomically. The audio thread applies the seek at a process boundary; the control call does not access audio-thread cursor state.
+- Position, duration and playback-state queries return an empty optional for an unknown track ID.
+- `set_track_gain_db()`, `set_track_pan()`, `set_track_muted()` and `set_track_solo()` address the graph's stable `MixerChannel` binding by track ID. Gain is validated to [-90, +12] dB and pan to [-1, +1] before the channel's atomic parameter is updated.
+- Gain, pan, mute and solo getters expose the currently published mixer values; unknown IDs return an empty optional.
+
+Transport and lookup operations are control-plane calls and must not be made from the audio callback. Mixer parameter setters publish atomic values and do not lock or allocate in the callback. The current application factory composes one project at creation time; live project replacement/hot-swap and saving runtime edits back into the document are not implemented yet.
+
+## Failure handling
+
+The factory returns a structured error for:
+- Invalid project schema or region references.
+- More than 32 runtime tracks.
+- Missing decoded media.
+- Decoded media metadata that disagrees with the project asset record.
+- Unsupported multichannel clips.
+- Region construction failures or allocation exceptions.
+
+No partially constructed graph is returned on failure. The graph is destroyed and its owned processors/assets are released.

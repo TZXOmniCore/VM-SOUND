@@ -46,6 +46,10 @@ private:
 
     std::atomic<std::uint32_t> gain_bits_{encode_float(1.0F)};
     std::atomic<std::uint32_t> pan_bits_{encode_float(0.0F)};
+    std::atomic<std::uint32_t> mono_left_pan_bits_{encode_float(0.70710678F)};
+    std::atomic<std::uint32_t> mono_right_pan_bits_{encode_float(0.70710678F)};
+    std::atomic<std::uint32_t> stereo_left_pan_bits_{encode_float(1.0F)};
+    std::atomic<std::uint32_t> stereo_right_pan_bits_{encode_float(1.0F)};
     std::atomic<std::uint32_t> peak_bits_{encode_float(0.0F)};
     std::atomic<std::uint32_t> rms_bits_{encode_float(0.0F)};
     std::atomic<bool> muted_{false};

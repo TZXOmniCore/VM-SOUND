@@ -83,6 +83,25 @@ TEST_CASE("Project audio graph factory builds timeline tracks from decoded asset
     }
 }
 
+TEST_CASE("Project audio graph factory restores master bus controls") {
+    auto document = make_project_document();
+    document.tracks.front().regions.clear();
+    document.master_mix.gain_db = -3.5F;
+    document.master_mix.pan = 0.4F;
+    document.master_mix.muted = true;
+
+    const auto built = projects::ProjectAudioGraphFactory::build(document, {});
+    REQUIRE(built);
+    REQUIRE(built.value().processor != nullptr);
+    REQUIRE(built.value().master_mixer != nullptr);
+    REQUIRE(std::fabs(built.value().master_mixer->gain_db() + 3.5F) < 1.0e-3F);
+    REQUIRE(std::fabs(built.value().master_mixer->pan() - 0.4F) < 1.0e-6F);
+    REQUIRE(built.value().master_mixer->muted());
+
+    built.value().master_mixer->set_muted(false);
+    REQUIRE_FALSE(built.value().processor->master_channel().muted());
+}
+
 TEST_CASE("Project audio graph factory rejects missing decoded media") {
     const auto document = make_project_document();
     const projects::DecodedAudioAssetMap assets{};

@@ -12,7 +12,8 @@ namespace vmsound::projects {
 
 // Loads only media assets referenced by timeline regions. Paths are resolved
 // under the project root, canonicalized to catch symlink escapes, and decoded
-// on the calling control/worker thread, never from the audio callback.
+// under per-file and aggregate sample-payload limits on the calling control/worker
+// thread, never from the audio callback.
 class ProjectMediaAssetLoader final {
 public:
     inline static constexpr std::size_t default_max_total_decoded_bytes =

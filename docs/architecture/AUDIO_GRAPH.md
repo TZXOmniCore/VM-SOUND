@@ -9,7 +9,7 @@ This is deliberately narrower than a complete DAW graph. Timeline regions, clip 
 ## Processing sequence
 
 1. The control thread adds track processors while the graph is not prepared.
-2. `prepare(config)` validates a stereo output format, allocates each track's left/right scratch buffers to the negotiated block size, and calls every child processor's `prepare(config)`.
+2. `AudioEngine` initializes the backend, reads the negotiated device format, then calls the graph's `prepare(config)` on the control thread before callback delivery. The graph validates stereo output, allocates each track's left/right scratch buffers to the negotiated block size, and calls every child processor's `prepare(config)`.
 3. The audio callback provides the current device input and output buffers in `AudioProcessContext`.
 4. For each callback chunk, the graph offsets capture input pointers, clears track scratch buffers, and invokes each child processor.
 5. The graph submits the track buffers to `StereoMixer`, which applies per-track gain, pan, mute, solo and meters before summing to the output.
@@ -21,6 +21,7 @@ This is deliberately narrower than a complete DAW graph. Timeline regions, clip 
 - The owner must stop the `AudioEngine` and wait for its callback worker to join before calling `release()`, adding/removing tracks, or otherwise changing topology.
 - Runtime gain, pan, mute and solo controls are published through the track's `MixerChannel` atomics and may be changed concurrently with rendering.
 - Child processors are owned by the graph through `std::unique_ptr`; they remain alive until the track is removed or the graph is destroyed.
+- `IAudioProcessor::prepare()` is a control-thread hook with a default no-op implementation. `AudioEngine` invokes it with the negotiated device format. A callback-ready atomic gate keeps callback delivery silent through backend initialization and processor preparation and is closed before stop/shutdown.
 - Track scratch buffers are owned by the graph and are sized before callback delivery. The callback path performs no allocation, locking, I/O or exception handling.
 - Child `process()` implementations must honor the existing real-time processor contract and write only within the supplied output buffers.
 

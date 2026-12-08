@@ -4,8 +4,6 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
-#include <cstdlib>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cmath>
@@ -21,6 +19,7 @@
 #ifdef _WIN32
 #include <Windows.h>
 #else
+#include <stdlib.h>
 #include <unistd.h>
 #endif
 

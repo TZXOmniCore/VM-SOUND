@@ -264,6 +264,15 @@ core::Result<void> AudioApplication::replace_project(
         }
 
         auto graph = std::move(runtime_graph).value();
+
+        // Stage every potentially allocating session value before the service
+        // drops the old processor. The final swaps only publish prepared state.
+        auto replacement_path = resolved_path.value();
+        auto replacement_document = std::move(document).value();
+        auto replacement_assets = std::move(decoded_assets).value();
+        auto replacement_tracks = std::move(graph.tracks);
+        auto* replacement_master = graph.master_mixer;
+
         const auto replaced = audio_service_->replace_processor(
             std::move(graph.processor));
         if (!replaced) {
@@ -271,12 +280,12 @@ core::Result<void> AudioApplication::replace_project(
         }
 
         // The service has destroyed its stopped AudioEngine and now owns the
-        // new graph. Only now publish the new non-owning pointers and session.
-        master_mixer_ = graph.master_mixer;
-        project_file_ = resolved_path.value();
-        project_document_ = std::move(document).value();
-        decoded_assets_ = std::move(decoded_assets).value();
-        runtime_tracks_ = std::move(graph.tracks);
+        // new graph. Publish the new non-owning pointers and staged session.
+        project_file_.swap(replacement_path);
+        project_document_.swap(replacement_document);
+        decoded_assets_.swap(replacement_assets);
+        runtime_tracks_.swap(replacement_tracks);
+        master_mixer_ = replacement_master;
         return core::Result<void>::success();
     } catch (const std::exception& exception) {
         return core::Result<void>::failure(

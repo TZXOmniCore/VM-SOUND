@@ -21,7 +21,7 @@ This is deliberately narrower than a complete DAW graph. Timeline regions, clip 
 - The owner must stop the `AudioEngine` and wait for its callback worker to join before calling `release()`, adding/removing tracks, or otherwise changing topology.
 - Runtime gain, pan, mute and solo controls are published through the track's `MixerChannel` atomics and may be changed concurrently with rendering.
 - Child processors are owned by the graph through `std::unique_ptr`; they remain alive until the track is removed or the graph is destroyed.
-- `IAudioProcessor::prepare()` is a control-thread hook with a default no-op implementation. `AudioEngine` invokes it with the negotiated device format. A callback-ready atomic gate keeps callback delivery silent through backend initialization and processor preparation and is closed before stop/shutdown.
+- `IAudioProcessor::prepare()` is a control-thread hook with a default no-op implementation. `AudioEngine` invokes it with the negotiated device format. The matching `release()` hook is called only after callback delivery is stopped and joined, and is also used to roll back partially failed preparation or backend start. Implementations must make `release()` idempotent and safe after partial preparation. A callback-ready atomic gate keeps callback delivery silent through backend initialization and processor preparation and is closed before stop/shutdown.
 - Track scratch buffers are owned by the graph and are sized before callback delivery. The callback path performs no allocation, locking, I/O or exception handling.
 - Child `process()` implementations must honor the existing real-time processor contract and write only within the supplied output buffers.
 
@@ -32,7 +32,7 @@ This is deliberately narrower than a complete DAW graph. Timeline regions, clip 
 - Missing capture channel buffers, missing output buffers, an unprepared graph or an incompatible runtime context produce silence rather than stale output.
 - A child `prepare()` failure is returned to the engine with the failing track index in the message. The graph remains unprepared.
 - A malformed child output is sanitized by `StereoMixer`; more than 32 tracks cannot be added.
-- `release()` frees graph-owned scratch-buffer allocations but retains child processors and track controls so the graph can be prepared again for a new device configuration. It also permits track topology changes while the callback is quiescent.
+- `release()` releases DSP resources of children whose `prepare()` was attempted, frees graph-owned scratch-buffer allocations, and retains child processors and track controls so the graph can be prepared again for a new device configuration. It is idempotent and also permits track topology changes while the callback is quiescent.
 
 ## Current limitations
 

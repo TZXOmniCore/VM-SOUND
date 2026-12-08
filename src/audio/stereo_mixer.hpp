@@ -54,12 +54,16 @@ private:
 
 class StereoMixer final {
 public:
-    [[nodiscard]] MixerChannel& channel(std::size_t index) noexcept;
-    [[nodiscard]] const MixerChannel& channel(std::size_t index) const noexcept;
+    // Invalid indices throw std::out_of_range. These accessors are intended for
+    // control/setup code, not use as work inside the real-time sample loop.
+    [[nodiscard]] MixerChannel& channel(std::size_t index);
+    [[nodiscard]] const MixerChannel& channel(std::size_t index) const;
 
-    // Sums up to 32 mono/stereo sources into a stereo bus. No allocation,
-    // locking, I/O or exceptions occur here. Internal float headroom is retained;
-    // clipping/limiting belongs to a later output/master stage.
+    // Sums up to 32 mono/stereo sources into a stereo bus. The render path does
+    // not allocate, lock, perform I/O or throw. Input sample ranges must not
+    // overlap either output range, and the two output buffers must be distinct.
+    // Float accumulation uses double precision; final float output is bounded
+    // to the finite float range. Clipping/limiting belongs to a later master stage.
     void process(
         const MixerChannelInput* inputs,
         std::size_t input_count,

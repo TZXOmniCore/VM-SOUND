@@ -300,6 +300,32 @@ core::Result<void> AudioTimelineTrackProcessor::play() {
     }
 }
 
+core::Result<void> AudioTimelineTrackProcessor::seek_to_frame(std::uint64_t frame) {
+    if (!prepared_) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "Timeline track must be prepared before seeking.");
+    }
+    if (frame > duration_frames_) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Validation,
+            "Seek target is beyond the timeline duration.");
+    }
+
+    const auto current_state = state_.load(std::memory_order_acquire);
+    if (current_state == TimelinePlaybackState::Starting ||
+        current_state == TimelinePlaybackState::Finishing) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "Timeline transport is changing state; retry the seek after the transition.");
+    }
+
+    // Publish the target atomically. The audio thread applies it at the next
+    // process boundary; no callback lock or cross-thread cursor access is used.
+    request_seek(frame);
+    return core::Result<void>::success();
+}
+
 core::Result<void> AudioTimelineTrackProcessor::pause() {
     auto expected = TimelinePlaybackState::Playing;
     if (!state_.compare_exchange_strong(

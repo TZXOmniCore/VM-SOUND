@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <memory>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 using namespace vmsound::audio;
@@ -48,6 +49,16 @@ public:
 private:
     float left_;
     float right_;
+};
+
+class FailingPrepareProcessor final : public IAudioProcessor {
+public:
+    core::Result<void> prepare(const AudioDeviceConfig&) override {
+        return core::Result<void>::failure(
+            core::ErrorCode::Backend, "Synthetic child preparation failure.");
+    }
+
+    void process(const AudioProcessContext&) noexcept override {}
 };
 
 class PassthroughProcessor final : public IAudioProcessor {
@@ -239,6 +250,34 @@ TEST_CASE("Audio graph rejects null processors and track overflow") {
         std::make_unique<ConstantProcessor>(0.0F, 0.0F));
     REQUIRE_FALSE(overflow);
     REQUIRE(overflow.error().code == vmsound::core::ErrorCode::InvalidArgument);
+}
+
+TEST_CASE("Audio graph propagates child preparation failures with track context") {
+    AudioGraphProcessor graph;
+    REQUIRE(graph.add_track(std::make_unique<ConstantProcessor>(0.0F, 0.0F)));
+    REQUIRE(graph.add_track(std::make_unique<FailingPrepareProcessor>()));
+
+    const auto result = graph.prepare(stereo_config());
+    REQUIRE_FALSE(result);
+    REQUIRE(result.error().code == vmsound::core::ErrorCode::Backend);
+    REQUIRE(result.error().message.find("track 1") != std::string::npos);
+    REQUIRE_FALSE(graph.is_prepared());
+}
+
+TEST_CASE("Audio graph rejects input channel count changes after prepare") {
+    AudioGraphProcessor graph;
+    REQUIRE(graph.add_track(std::make_unique<ConstantProcessor>(1.0F, 1.0F)));
+    REQUIRE(graph.prepare(stereo_config(16U, 1U, 2U)));
+
+    std::array<float, 2U> left{5.0F, 5.0F};
+    std::array<float, 2U> right{5.0F, 5.0F};
+    std::array<float*, 2U> outputs{left.data(), right.data()};
+    graph.process({nullptr, outputs.data(), 0U, 2U, 2U, 48000.0});
+
+    REQUIRE(left[0] == 0.0F);
+    REQUIRE(left[1] == 0.0F);
+    REQUIRE(right[0] == 0.0F);
+    REQUIRE(right[1] == 0.0F);
 }
 
 TEST_CASE("Audio graph rejects non-stereo device configurations") {

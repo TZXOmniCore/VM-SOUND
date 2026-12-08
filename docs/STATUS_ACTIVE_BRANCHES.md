@@ -37,11 +37,12 @@ Implemented in the branch:
 - A default `IAudioProcessor::prepare()` control-thread hook.
 - `AudioEngine` calls processor preparation with the actual negotiated device format before callback delivery.
 - An atomic callback-ready gate keeps processing silent through initialization/preparation and is closed before stop/shutdown.
-- 15 graph tests, 4 new AudioEngine preparation/rollback/callback-gate tests, and an audio graph contract document.
+- A processor `release()` lifecycle hook frees prepared DSP resources after callback join; failed preparation/start paths roll back resources, and graph teardown releases only children whose preparation was attempted.
+- 17 graph tests, 5 new AudioEngine preparation/release/rollback/callback-gate tests, and an audio graph contract document.
 
 Validation:
 - Isolated C++20 syntax compilation was performed against temporary interface stubs for the graph and engine translation units. This is not a build of the full repository.
-- The 15 graph tests and 4 new AudioEngine tests have not been executed.
+- The 17 graph tests and 5 new AudioEngine tests have not been executed.
 - The Windows CI workflow is configured to run on pull requests targeting `main`. PR #7 currently targets the mixer feature branch, so no CI run is expected for this stacked review branch.
 - No MSVC/CTest validation is established for this branch.
 

@@ -57,6 +57,13 @@ public:
     [[nodiscard]] core::Result<void> start();
     [[nodiscard]] core::Result<void> stop();
     [[nodiscard]] core::Result<void> save_project();
+    [[nodiscard]] core::Result<void> add_track(projects::TrackDefinition track);
+    [[nodiscard]] core::Result<void> rename_track(
+        std::string_view track_id, std::string name);
+    [[nodiscard]] core::Result<void> remove_track(std::string_view track_id);
+    [[nodiscard]] std::optional<std::string> track_name(
+        std::string_view track_id) const;
+
     [[nodiscard]] core::Result<void> add_timeline_region(
         std::string_view track_id,
         projects::ClipRegionDefinition region);

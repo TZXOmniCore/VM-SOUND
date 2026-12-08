@@ -11,6 +11,14 @@ class IAudioProcessor {
 public:
     virtual ~IAudioProcessor() = default;
 
+    // Called on the control thread after the backend has negotiated its actual
+    // format and before callback delivery starts. Implementations may allocate
+    // immutable DSP state here; process() must remain real-time safe.
+    [[nodiscard]] virtual core::Result<void> prepare(const AudioDeviceConfig& config) {
+        (void)config;
+        return core::Result<void>::success();
+    }
+
     // Real-time contract: no allocation, locks, I/O, logging, exceptions or unbounded work.
     virtual void process(const AudioProcessContext& context) noexcept = 0;
 };

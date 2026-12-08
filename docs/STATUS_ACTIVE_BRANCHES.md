@@ -41,7 +41,7 @@ Implemented in the branch:
 
 Validation:
 - Isolated C++20 syntax compilation was performed against temporary interface stubs for the graph and engine translation units. This is not a build of the full repository.
-- The 15 graph tests and 3 new AudioEngine tests have not been executed.
+- The 15 graph tests and 4 new AudioEngine tests have not been executed.
 - The Windows CI workflow is configured to run on pull requests targeting `main`. PR #7 currently targets the mixer feature branch, so no CI run is expected for this stacked review branch.
 - No MSVC/CTest validation is established for this branch.
 

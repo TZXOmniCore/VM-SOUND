@@ -214,6 +214,81 @@ core::Result<void> AudioApplication::stop() {
     return application_.stop();
 }
 
+core::Result<void> AudioApplication::replace_project(
+    const std::filesystem::path& project_file,
+    audio::WavDecodeOptions decode_options,
+    std::size_t max_total_decoded_bytes) {
+    if (!audio_service_) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "Audio runtime service is not available.");
+    }
+    if (application_.state() != core::ApplicationState::Stopped ||
+        audio_state() != audio::AudioEngineState::Stopped) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "Stop the application and audio engine before replacing the project.");
+    }
+
+    try {
+        // Prepare the complete new session before changing the currently
+        // owned processor. A load/decode/build error leaves the old session
+        // untouched.
+        const auto resolved_path = canonical_project_file(project_file);
+        if (!resolved_path) {
+            return core::Result<void>::failure(
+                resolved_path.error().code, resolved_path.error().message);
+        }
+
+        auto document = projects::ProjectStore::load(resolved_path.value());
+        if (!document) {
+            return core::Result<void>::failure(
+                document.error().code, document.error().message);
+        }
+
+        auto decoded_assets = projects::ProjectMediaAssetLoader::load(
+            resolved_path.value().parent_path(),
+            document.value(),
+            decode_options,
+            max_total_decoded_bytes);
+        if (!decoded_assets) {
+            return core::Result<void>::failure(
+                decoded_assets.error().code, decoded_assets.error().message);
+        }
+
+        auto runtime_graph = projects::ProjectAudioGraphFactory::build(
+            document.value(), decoded_assets.value());
+        if (!runtime_graph) {
+            return core::Result<void>::failure(
+                runtime_graph.error().code, runtime_graph.error().message);
+        }
+
+        auto graph = std::move(runtime_graph).value();
+        const auto replaced = audio_service_->replace_processor(
+            std::move(graph.processor));
+        if (!replaced) {
+            return replaced;
+        }
+
+        // The service has destroyed its stopped AudioEngine and now owns the
+        // new graph. Only now publish the new non-owning pointers and session.
+        master_mixer_ = graph.master_mixer;
+        project_file_ = resolved_path.value();
+        project_document_ = std::move(document).value();
+        decoded_assets_ = std::move(decoded_assets).value();
+        runtime_tracks_ = std::move(graph.tracks);
+        return core::Result<void>::success();
+    } catch (const std::exception& exception) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Internal,
+            std::string("Unable to replace project session: ") + exception.what());
+    } catch (...) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Internal,
+            "Unable to replace project session due to an unknown exception.");
+    }
+}
+
 core::Result<void> AudioApplication::save_project() {
     if (!project_document_ || project_file_.empty()) {
         return core::Result<void>::failure(

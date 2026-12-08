@@ -125,14 +125,7 @@ void AudioGraphProcessor::clear_outputs(const AudioProcessContext& context) cons
 }
 
 void AudioGraphProcessor::clear_track_meters() noexcept {
-    for (std::size_t index = 0U; index < maximum_mixer_channels; ++index) {
-        mixer_.channel(index).set_muted(mixer_.channel(index).muted());
-        // A silent graph callback must not expose stale meter values. Meter
-        // publication is owned by StereoMixer::process(), so render a zero-frame
-        // empty mix to reset the meters without touching sample buffers.
-    }
-
-    // A zero-frame process clears all mixer meters and performs no buffer access.
+    // A zero-frame process clears all mixer meters and performs no sample access.
     float unused_left = 0.0F;
     float unused_right = 0.0F;
     (void)mixer_.process(nullptr, 0U, &unused_left, &unused_right, 0U);
@@ -146,6 +139,7 @@ void AudioGraphProcessor::process(const AudioProcessContext& context) noexcept {
         context.output_channels[1] == nullptr ||
         context.output_channels[0] == context.output_channels[1] ||
         context.sample_rate != prepared_config_.sample_rate ||
+        context.input_channel_count != prepared_config_.input_channels ||
         context.input_channel_count > maximum_input_channels ||
         (context.input_channel_count > 0U && context.input_channels == nullptr)) {
         clear_outputs(context);

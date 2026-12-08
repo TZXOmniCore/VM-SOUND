@@ -3,11 +3,12 @@
 #include "audio/stereo_mixer.hpp"
 #include "projects/project_codec.hpp"
 
-#include <algorithm>
 #include <cmath>
 #include <exception>
 #include <new>
+#include <memory>
 #include <string>
+#include <unordered_map>
 #include <utility>
 
 namespace vmsound::projects {

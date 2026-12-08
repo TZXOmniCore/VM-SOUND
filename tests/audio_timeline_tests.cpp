@@ -230,3 +230,66 @@ TEST_CASE("Timeline track releases and re-prepares all region resamplers") {
     REQUIRE(timeline.play());
 }
 
+
+
+TEST_CASE("Timeline sample-rate mapping matches the source playback resampler") {
+    const auto clip = make_shared_clip(
+        {0.125F, -0.25F, 0.5F, -0.75F, 0.25F}, 24000U);
+
+    AudioTimelineTrackProcessor timeline(48000U);
+    REQUIRE(timeline.add_region(clip, 0U, 0U, 10U));
+    REQUIRE(timeline.prepare(stereo_config(8U, 96000.0)));
+    REQUIRE(timeline.play());
+
+    auto direct_result = AudioClipPlaybackProcessor::create(*clip);
+    REQUIRE(direct_result);
+    auto direct = std::move(direct_result).value();
+    REQUIRE(direct->prepare(stereo_config(8U, 96000.0)));
+    REQUIRE(direct->play());
+
+    std::array<float, 20U> timeline_left{};
+    std::array<float, 20U> timeline_right{};
+    std::array<float, 20U> direct_left{};
+    std::array<float, 20U> direct_right{};
+    std::array<float*, 2U> timeline_outputs{
+        timeline_left.data(), timeline_right.data()};
+    std::array<float*, 2U> direct_outputs{
+        direct_left.data(), direct_right.data()};
+
+    timeline.process({
+        nullptr, timeline_outputs.data(), 0U, 2U, 20U, 96000.0});
+    direct->process({
+        nullptr, direct_outputs.data(), 0U, 2U, 20U, 96000.0});
+
+    for (std::size_t frame = 0U; frame < timeline_left.size(); ++frame) {
+        REQUIRE(std::fabs(timeline_left[frame] - direct_left[frame]) < 1.0e-6F);
+        REQUIRE(std::fabs(timeline_right[frame] - direct_right[frame]) < 1.0e-6F);
+    }
+    REQUIRE(timeline.position_frames() == 10U);
+}
+
+TEST_CASE("Timeline track removal recalculates the final region boundary") {
+    AudioTimelineTrackProcessor timeline(48000U);
+    const auto clip = make_shared_clip({0.1F, 0.2F, 0.3F, 0.4F});
+    REQUIRE(timeline.add_region(clip, 0U, 0U, 4U));
+    REQUIRE(timeline.add_region(clip, 100U, 0U, 4U));
+    REQUIRE(timeline.duration_frames() == 104U);
+
+    REQUIRE(timeline.remove_region(1U));
+    REQUIRE(timeline.region_count() == 1U);
+    REQUIRE(timeline.duration_frames() == 4U);
+    const auto invalid_remove = timeline.remove_region(1U);
+    REQUIRE_FALSE(invalid_remove);
+}
+
+TEST_CASE("Timeline track rejects unsupported project sample rates") {
+    AudioTimelineTrackProcessor invalid_timeline(0U);
+    const auto clip = make_shared_clip({0.1F, 0.2F});
+    const auto add_result = invalid_timeline.add_region(clip, 0U, 0U, 2U);
+    REQUIRE_FALSE(add_result);
+    REQUIRE(add_result.error().code == vmsound::core::ErrorCode::InvalidArgument);
+
+    const auto prepare_result = invalid_timeline.prepare(stereo_config());
+    REQUIRE_FALSE(prepare_result);
+    REQUIRE(prepare_result.error().code == vmsound::core::ErrorCode::Validation);
+}

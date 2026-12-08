@@ -275,6 +275,10 @@ TEST_CASE("AudioApplication opens a project and routes timeline transport to the
     REQUIRE(std::fabs(left[1] - 0.125F) < 1.0e-5F);
     REQUIRE(std::fabs(right[1] - 0.125F) < 1.0e-5F);
     REQUIRE(application->track_position_frames("track-main") == 3U);
+    REQUIRE(application->master_peak_level().has_value());
+    REQUIRE(*application->master_peak_level() > 0.0F);
+    REQUIRE(application->master_rms_level().has_value());
+    REQUIRE(*application->master_rms_level() > 0.0F);
 
     REQUIRE(application->pause_track("track-main"));
     REQUIRE(application->track_playback_state("track-main") ==

@@ -57,6 +57,25 @@ public:
     [[nodiscard]] core::Result<void> start();
     [[nodiscard]] core::Result<void> stop();
     [[nodiscard]] core::Result<void> save_project();
+    [[nodiscard]] core::Result<void> add_timeline_region(
+        std::string_view track_id,
+        projects::ClipRegionDefinition region);
+    [[nodiscard]] core::Result<void> update_timeline_region(
+        std::string_view track_id,
+        std::string_view region_id,
+        std::uint64_t timeline_start_frame,
+        std::uint64_t source_start_frame,
+        std::uint64_t length_frames);
+    [[nodiscard]] core::Result<void> remove_timeline_region(
+        std::string_view track_id,
+        std::string_view region_id);
+
+    [[nodiscard]] std::size_t track_region_count(
+        std::string_view track_id) const noexcept;
+    [[nodiscard]] std::optional<projects::ClipRegionDefinition> track_region(
+        std::string_view track_id,
+        std::string_view region_id) const;
+
     // Builds a replacement session off the callback thread and swaps it
     // only while the application and audio engine are stopped.
     [[nodiscard]] core::Result<void> replace_project(
@@ -128,6 +147,15 @@ public:
 
 private:
     AudioApplication() = default;
+
+    [[nodiscard]] core::Result<projects::ProjectDocument>
+    snapshot_project_document() const;
+    [[nodiscard]] core::Result<void> rebuild_project_session(
+        projects::ProjectDocument document,
+        audio::WavDecodeOptions decode_options =
+            audio::WavDecodeOptions{},
+        std::size_t max_total_decoded_bytes =
+            projects::ProjectMediaAssetLoader::default_max_total_decoded_bytes);
 
     [[nodiscard]] projects::RuntimeTrackBinding* find_runtime_binding(
         std::string_view track_id) noexcept;

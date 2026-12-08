@@ -33,6 +33,41 @@ core::Result<std::size_t> AudioGraphProcessor::add_track(
     return core::Result<std::size_t>::success(index);
 }
 
+core::Result<void> AudioGraphProcessor::remove_track(std::size_t index) {
+    if (prepared_) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "Audio graph topology cannot change while the graph is prepared. "
+            "Stop the audio engine and call release() first.");
+    }
+    if (index >= track_count_) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidArgument,
+            "Audio graph track index is out of range.");
+    }
+
+    for (std::size_t current = index; current + 1U < track_count_; ++current) {
+        tracks_[current] = std::move(tracks_[current + 1U]);
+        tracks_[current].output_channels = {nullptr, nullptr};
+
+        const auto& following_channel = mixer_.channel(current + 1U);
+        auto& destination_channel = mixer_.channel(current);
+        destination_channel.set_gain_db(following_channel.gain_db());
+        destination_channel.set_pan(following_channel.pan());
+        destination_channel.set_muted(following_channel.muted());
+        destination_channel.set_solo(following_channel.solo());
+    }
+
+    tracks_[track_count_ - 1U] = TrackNode{};
+    auto& released_channel = mixer_.channel(track_count_ - 1U);
+    released_channel.set_gain_db(0.0F);
+    released_channel.set_pan(0.0F);
+    released_channel.set_muted(false);
+    released_channel.set_solo(false);
+    --track_count_;
+    return core::Result<void>::success();
+}
+
 core::Result<void> AudioGraphProcessor::prepare(const AudioDeviceConfig& config) {
     prepared_ = false;
 

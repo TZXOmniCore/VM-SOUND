@@ -490,6 +490,75 @@ TEST_CASE("AudioApplication edits timeline regions transactionally and persists 
     REQUIRE(persisted_region->timeline_start_frame == 16U);
 }
 
+TEST_CASE("AudioApplication creates renames removes and persists project tracks") {
+    TemporaryProject temporary;
+    const auto project_file = temporary.create_project_file();
+
+    auto opened = vmsound::app::AudioApplication::create_for_project(
+        std::make_unique<TestAudioBackend>(),
+        project_file,
+        vmsound::audio::AudioDeviceConfig{48000.0, 16U, 0U, 2U});
+    REQUIRE(opened);
+    auto application = std::move(opened).value();
+
+    REQUIRE(application->project_track_count() == 1U);
+    REQUIRE(application->track_name("track-main") == "Main");
+    REQUIRE_FALSE(application->track_name("missing-track").has_value());
+
+    REQUIRE(application->add_track({
+        "track-aux", "Auxiliary", -6.0F, 0.0F, false, false, {}
+    }));
+    REQUIRE(application->project_track_count() == 2U);
+    REQUIRE(application->track_name("track-aux") == "Auxiliary");
+    REQUIRE(application->track_duration_frames("track-aux") == 0U);
+    REQUIRE(std::fabs(*application->track_gain_db("track-aux") + 6.0F) < 1.0e-3F);
+
+    const auto duplicate_track = application->add_track({
+        "track-main", "Duplicate", 0.0F, 0.0F, false, false, {}
+    });
+    REQUIRE_FALSE(duplicate_track);
+    REQUIRE(duplicate_track.error().code == vmsound::core::ErrorCode::Validation);
+    REQUIRE(application->project_track_count() == 2U);
+
+    REQUIRE(application->rename_track("track-aux", "Control Room"));
+    REQUIRE(application->track_name("track-aux") == "Control Room");
+    const auto unknown_rename = application->rename_track("missing-track", "Missing");
+    REQUIRE_FALSE(unknown_rename);
+    REQUIRE(unknown_rename.error().code == vmsound::core::ErrorCode::InvalidArgument);
+
+    REQUIRE(application->start());
+    const auto rename_while_running = application->rename_track("track-aux", "Live Rename");
+    REQUIRE_FALSE(rename_while_running);
+    REQUIRE(rename_while_running.error().code == vmsound::core::ErrorCode::InvalidState);
+    REQUIRE(application->stop());
+
+    const auto unknown_remove = application->remove_track("missing-track");
+    REQUIRE_FALSE(unknown_remove);
+    REQUIRE(unknown_remove.error().code == vmsound::core::ErrorCode::InvalidArgument);
+    REQUIRE(application->remove_track("track-main"));
+    REQUIRE(application->project_track_count() == 1U);
+    REQUIRE_FALSE(application->track_name("track-main").has_value());
+    REQUIRE(application->track_name("track-aux") == "Control Room");
+
+    REQUIRE(application->save_project());
+    const auto saved = vmsound::projects::ProjectStore::load(project_file);
+    REQUIRE(saved);
+    REQUIRE(saved.value().tracks.size() == 1U);
+    REQUIRE(saved.value().tracks.front().id == "track-aux");
+    REQUIRE(saved.value().tracks.front().name == "Control Room");
+    REQUIRE(std::fabs(saved.value().tracks.front().gain_db + 6.0F) < 1.0e-3F);
+
+    application.reset();
+    auto reopened = vmsound::app::AudioApplication::create_for_project(
+        std::make_unique<TestAudioBackend>(),
+        project_file,
+        vmsound::audio::AudioDeviceConfig{48000.0, 16U, 0U, 2U});
+    REQUIRE(reopened);
+    REQUIRE(reopened.value()->project_track_count() == 1U);
+    REQUIRE(reopened.value()->track_name("track-aux") == "Control Room");
+    REQUIRE(std::fabs(*reopened.value()->track_gain_db("track-aux") + 6.0F) < 1.0e-3F);
+}
+
 TEST_CASE("AudioApplication refuses to open a project with missing referenced media") {
     TemporaryProject temporary;
     const auto project_file = temporary.create_project_file();

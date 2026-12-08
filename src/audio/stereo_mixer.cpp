@@ -115,7 +115,7 @@ const MixerChannel& StereoMixer::channel(std::size_t index) const {
     return channels_.at(index);
 }
 
-void StereoMixer::process(
+MixerProcessResult StereoMixer::process(
     const MixerChannelInput* inputs,
     std::size_t input_count,
     float* output_left,
@@ -137,22 +137,35 @@ void StereoMixer::process(
             channel_state.rms_bits_.store(MixerChannel::encode_float(0.0F),
                                           std::memory_order_relaxed);
         }
-        return;
+        return MixerProcessResult::InvalidOutputBuffers;
     }
 
     std::fill_n(output_left, frame_count, 0.0F);
     std::fill_n(output_right, frame_count, 0.0F);
 
-    const std::size_t count = std::min(input_count, maximum_mixer_channels);
-    if (inputs == nullptr || count == 0U || frame_count == 0U) {
+    const auto clear_meters = [this]() noexcept {
         for (auto& channel_state : channels_) {
             channel_state.peak_bits_.store(MixerChannel::encode_float(0.0F),
                                             std::memory_order_relaxed);
             channel_state.rms_bits_.store(MixerChannel::encode_float(0.0F),
                                           std::memory_order_relaxed);
         }
-        return;
+    };
+
+    if (input_count > maximum_mixer_channels) {
+        clear_meters();
+        return MixerProcessResult::InputCountExceeded;
     }
+    if (input_count > 0U && inputs == nullptr) {
+        clear_meters();
+        return MixerProcessResult::NullInputArray;
+    }
+    if (input_count == 0U || frame_count == 0U) {
+        clear_meters();
+        return MixerProcessResult::Processed;
+    }
+
+    const std::size_t count = input_count;
 
     std::array<bool, maximum_mixer_channels> valid_input{};
     std::array<bool, maximum_mixer_channels> muted{};
@@ -164,10 +177,12 @@ void StereoMixer::process(
     std::array<double, maximum_mixer_channels> square_sum{};
 
     bool any_audible_solo = false;
+    bool has_invalid_channel_input = false;
     for (std::size_t index = 0U; index < count; ++index) {
         const auto& input = inputs[index];
         valid_input[index] = input.left != nullptr &&
                              (input.mono || input.right != nullptr);
+        has_invalid_channel_input = has_invalid_channel_input || !valid_input[index];
         muted[index] = channels_[index].muted_.load(std::memory_order_relaxed);
         solo[index] = channels_[index].solo_.load(std::memory_order_relaxed);
 
@@ -250,6 +265,10 @@ void StereoMixer::process(
                                               std::memory_order_relaxed);
         }
     }
+
+    return has_invalid_channel_input
+        ? MixerProcessResult::InvalidChannelInput
+        : MixerProcessResult::Processed;
 }
 
 } // namespace vmsound::audio

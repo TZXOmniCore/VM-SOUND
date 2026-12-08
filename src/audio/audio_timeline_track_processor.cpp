@@ -26,9 +26,7 @@ namespace {
 
 AudioTimelineTrackProcessor::AudioTimelineTrackProcessor(
     std::uint32_t project_sample_rate) noexcept
-    : project_sample_rate_(valid_project_sample_rate(project_sample_rate)
-          ? project_sample_rate
-          : 48000U) {}
+    : project_sample_rate_(project_sample_rate) {}
 
 core::Result<std::size_t> AudioTimelineTrackProcessor::add_region(
     std::shared_ptr<const DecodedAudioClip> clip,
@@ -39,6 +37,11 @@ core::Result<std::size_t> AudioTimelineTrackProcessor::add_region(
         return core::Result<std::size_t>::failure(
             core::ErrorCode::InvalidState,
             "Timeline regions cannot change while the track is prepared.");
+    }
+    if (!valid_project_sample_rate(project_sample_rate_)) {
+        return core::Result<std::size_t>::failure(
+            core::ErrorCode::InvalidArgument,
+            "Timeline track project sample rate must be between 8000 and 384000 Hz.");
     }
     if (clip == nullptr || !clip->is_valid()) {
         return core::Result<std::size_t>::failure(
@@ -126,7 +129,8 @@ core::Result<void> AudioTimelineTrackProcessor::prepare(
             core::ErrorCode::InvalidState,
             "Timeline track must be released before preparing it again.");
     }
-    if (!config.is_valid() || config.output_channels != 2U) {
+    if (!valid_project_sample_rate(project_sample_rate_) ||
+        !config.is_valid() || config.output_channels != 2U) {
         return core::Result<void>::failure(
             core::ErrorCode::Validation,
             "Timeline track requires a valid stereo output configuration.");

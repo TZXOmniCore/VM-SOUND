@@ -196,6 +196,14 @@ core::Result<void> AudioClipPlaybackProcessor::prepare(const AudioDeviceConfig& 
 }
 
 core::Result<void> AudioClipPlaybackProcessor::play() {
+    if (resampler_tap_count_ == 0U ||
+        resampler_coefficients_.empty() ||
+        prepared_output_sample_rate_ <= 0.0) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "Audio clip must be prepared for a device format before playback.");
+    }
+
     auto observed = state_.load(std::memory_order_acquire);
     for (;;) {
         if (observed == ClipPlaybackState::Playing) {

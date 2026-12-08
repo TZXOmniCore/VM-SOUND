@@ -233,6 +233,21 @@ TEST_CASE("AudioApplication opens a project and routes timeline transport to the
     REQUIRE(application->set_track_solo("track-main", false));
     REQUIRE_FALSE(application->set_track_solo("missing-track", true));
 
+    REQUIRE(application->master_gain_db().has_value());
+    REQUIRE(std::fabs(*application->master_gain_db()) < 1.0e-4F);
+    REQUIRE(std::fabs(*application->master_pan()) < 1.0e-6F);
+    REQUIRE(application->master_muted() == false);
+    REQUIRE(application->set_master_gain_db(-2.5F));
+    REQUIRE(std::fabs(*application->master_gain_db() + 2.5F) < 1.0e-3F);
+    const auto invalid_master_gain = application->set_master_gain_db(12.5F);
+    REQUIRE_FALSE(invalid_master_gain);
+    REQUIRE(invalid_master_gain.error().code == vmsound::core::ErrorCode::Validation);
+    REQUIRE(application->set_master_pan(-0.2F));
+    REQUIRE(std::fabs(*application->master_pan() + 0.2F) < 1.0e-6F);
+    REQUIRE_FALSE(application->set_master_pan(
+        std::numeric_limits<float>::quiet_NaN()));
+    REQUIRE(application->set_master_muted(false));
+
     const auto play_before_start = application->play_track("track-main");
     REQUIRE_FALSE(play_before_start);
     REQUIRE(play_before_start.error().code == vmsound::core::ErrorCode::InvalidState);
@@ -275,6 +290,9 @@ TEST_CASE("AudioApplication opens a project and routes timeline transport to the
     REQUIRE(application->set_track_pan("track-main", 0.25F));
     REQUIRE(application->set_track_muted("track-main", true));
     REQUIRE(application->set_track_solo("track-main", true));
+    REQUIRE(application->set_master_gain_db(-3.25F));
+    REQUIRE(application->set_master_pan(0.3F));
+    REQUIRE(application->set_master_muted(true));
     REQUIRE(application->save_project());
 
     const auto saved_document = vmsound::projects::ProjectStore::load(project_file);
@@ -283,6 +301,10 @@ TEST_CASE("AudioApplication opens a project and routes timeline transport to the
     REQUIRE(std::fabs(saved_document.value().tracks.front().pan - 0.25F) < 1.0e-6F);
     REQUIRE(saved_document.value().tracks.front().muted);
     REQUIRE(saved_document.value().tracks.front().solo);
+
+    REQUIRE(std::fabs(saved_document.value().master_mix.gain_db + 3.25F) < 1.0e-3F);
+    REQUIRE(std::fabs(saved_document.value().master_mix.pan - 0.3F) < 1.0e-6F);
+    REQUIRE(saved_document.value().master_mix.muted);
 
     REQUIRE(application->stop());
     REQUIRE(application->audio_state() == vmsound::audio::AudioEngineState::Stopped);
@@ -297,6 +319,9 @@ TEST_CASE("AudioApplication opens a project and routes timeline transport to the
     REQUIRE(std::fabs(*reopened.value()->track_pan("track-main") - 0.25F) < 1.0e-6F);
     REQUIRE(reopened.value()->track_muted("track-main") == true);
     REQUIRE(reopened.value()->track_solo("track-main") == true);
+    REQUIRE(std::fabs(*reopened.value()->master_gain_db() + 3.25F) < 1.0e-3F);
+    REQUIRE(std::fabs(*reopened.value()->master_pan() - 0.3F) < 1.0e-6F);
+    REQUIRE(reopened.value()->master_muted() == true);
 }
 
 TEST_CASE("AudioApplication refuses to open a project with missing referenced media") {

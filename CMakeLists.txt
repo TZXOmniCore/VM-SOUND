@@ -33,6 +33,7 @@ add_library(vmsound_core
     src/audio/clip_playback_processor.cpp
     src/audio/stereo_mixer.cpp
     src/audio/audio_graph_processor.cpp
+    src/audio/audio_timeline_track_processor.cpp
     src/platform/audio_backend_factory.cpp
 )
 add_library(VMSound::Core ALIAS vmsound_core)
@@ -78,6 +79,7 @@ if(VMSOUND_BUILD_TESTS)
         tests/stereo_mixer_tests.cpp
         tests/audio_graph_tests.cpp
         tests/clip_playback_tests.cpp
+        tests/audio_timeline_tests.cpp
     )
     target_link_libraries(vmsound_tests PRIVATE VMSound::Core Catch2::Catch2WithMain)
     if(MSVC)

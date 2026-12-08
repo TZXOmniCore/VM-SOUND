@@ -75,6 +75,7 @@ core::Result<void> AudioGraphProcessor::prepare(const AudioDeviceConfig& config)
             core::ErrorCode::InvalidState,
             "Audio graph must be released before preparing it again.");
     }
+    prepared_track_count_ = 0U;
     clear_track_meters();
 
     if (!config.is_valid()) {
@@ -97,6 +98,9 @@ core::Result<void> AudioGraphProcessor::prepare(const AudioDeviceConfig& config)
             track.output_channels[0] = track.scratch[0].data();
             track.output_channels[1] = track.scratch[1].data();
 
+            // Include the current child before invoking prepare(): it may
+            // allocate partially and then report failure or throw.
+            prepared_track_count_ = index + 1U;
             const auto child_prepared = track.processor->prepare(config);
             if (!child_prepared) {
                 const std::string message =
@@ -134,12 +138,15 @@ void AudioGraphProcessor::release() noexcept {
     prepared_config_ = AudioDeviceConfig{};
     for (std::size_t index = 0U; index < track_count_; ++index) {
         auto& track = tracks_[index];
-        track.processor->release();
+        if (index < prepared_track_count_) {
+            track.processor->release();
+        }
         for (auto& channel_buffer : track.scratch) {
             std::vector<float>().swap(channel_buffer);
         }
         track.output_channels = {nullptr, nullptr};
     }
+    prepared_track_count_ = 0U;
     clear_track_meters();
 }
 

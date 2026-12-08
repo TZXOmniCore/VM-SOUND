@@ -32,7 +32,7 @@ This is deliberately narrower than a complete DAW graph. Timeline regions, clip 
 - Missing capture channel buffers, missing output buffers, an unprepared graph or an incompatible runtime context produce silence rather than stale output.
 - A child `prepare()` failure is returned to the engine with the failing track index in the message. The graph remains unprepared.
 - A malformed child output is sanitized by `StereoMixer`; more than 32 tracks cannot be added.
-- `release()` retains child processors and track controls so the graph can be prepared again for a new device configuration. It also permits track topology changes while the callback is quiescent.
+- `release()` frees graph-owned scratch-buffer allocations but retains child processors and track controls so the graph can be prepared again for a new device configuration. It also permits track topology changes while the callback is quiescent.
 
 ## Current limitations
 

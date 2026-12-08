@@ -22,6 +22,7 @@ struct RuntimeTrackBinding final {
 struct ProjectAudioGraph final {
     std::unique_ptr<audio::AudioGraphProcessor> processor;
     std::vector<RuntimeTrackBinding> tracks;
+    audio::MixerChannel* master_mixer{nullptr}; // Owned by processor.
 };
 
 // Converts a validated project document and its already-decoded media assets

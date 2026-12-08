@@ -38,6 +38,14 @@ Result<void> ProjectCodec::validate(const ProjectDocument& document) {
     if (!std::isfinite(document.settings.tempo_bpm) ||
         document.settings.tempo_bpm < 20.0 || document.settings.tempo_bpm > 400.0)
         return Result<void>::failure(ErrorCode::Validation, "Project tempo must be between 20 and 400 BPM.");
+    if (!std::isfinite(document.master_mix.gain_db) ||
+        document.master_mix.gain_db < -90.0F || document.master_mix.gain_db > 12.0F)
+        return Result<void>::failure(
+            ErrorCode::Validation, "Master gain must be between -90 and +12 dB.");
+    if (!std::isfinite(document.master_mix.pan) ||
+        document.master_mix.pan < -1.0F || document.master_mix.pan > 1.0F)
+        return Result<void>::failure(
+            ErrorCode::Validation, "Master pan must be between -1 and +1.");
     if (document.tracks.size() > 512U)
         return Result<void>::failure(ErrorCode::Validation, "A project cannot contain more than 512 tracks.");
     if (document.assets.size() > 10000U)
@@ -138,6 +146,11 @@ Result<std::string> ProjectCodec::encode(const ProjectDocument& document) {
             {"schema_version", document.schema_version},
             {"project", {{"id", document.id}, {"name", document.name}}},
             {"settings", {{"sample_rate", document.settings.sample_rate}, {"tempo_bpm", document.settings.tempo_bpm}}},
+            {"master", {
+                {"gain_db", document.master_mix.gain_db},
+                {"pan", document.master_mix.pan},
+                {"muted", document.master_mix.muted}
+            }},
             {"tracks", Json::array()},
             {"assets", Json::array()}
         };
@@ -180,15 +193,16 @@ Result<ProjectDocument> ProjectCodec::decode(std::string_view json_text) {
         ProjectDocument document;
         const auto source_schema_version =
             root.at("schema_version").get<std::uint32_t>();
-        if (source_schema_version != 1U &&
-            source_schema_version != kCurrentProjectSchemaVersion) {
+        if (source_schema_version < 1U ||
+            source_schema_version > kCurrentProjectSchemaVersion) {
             return Result<ProjectDocument>::failure(
                 ErrorCode::UnsupportedVersion,
                 "This project was written with an unsupported schema version.");
         }
 
-        // Schema 1 had no timeline regions. Migrating it is lossless because
-        // every legacy track receives an empty region list.
+        // Schema 1 had no timeline regions; schema 2 added them. Schema 3
+        // adds master-mix settings. Both legacy versions receive neutral master
+        // defaults so existing projects retain their previous playback level.
         document.schema_version = kCurrentProjectSchemaVersion;
 
         const auto& project = root.at("project");
@@ -197,6 +211,12 @@ Result<ProjectDocument> ProjectCodec::decode(std::string_view json_text) {
         document.name = project.at("name").get<std::string>();
         document.settings.sample_rate = settings.at("sample_rate").get<std::uint32_t>();
         document.settings.tempo_bpm = settings.at("tempo_bpm").get<double>();
+        if (source_schema_version >= 3U) {
+            const auto& master = root.at("master");
+            document.master_mix.gain_db = master.at("gain_db").get<float>();
+            document.master_mix.pan = master.at("pan").get<float>();
+            document.master_mix.muted = master.at("muted").get<bool>();
+        }
         for (const auto& item : root.at("tracks")) {
             TrackDefinition track{
                 item.at("id").get<std::string>(),

@@ -1,0 +1,47 @@
+# Audio Graph — Initial Stereo Track Contract
+
+## Scope
+
+The initial `AudioGraphProcessor` is a source-track orchestration layer for the Windows audio engine. It owns at most 32 track processors and produces a two-channel Float32 output. Each track is an independent `IAudioProcessor` source. The graph renders tracks into private planar scratch buffers, then routes those buffers through `StereoMixer`.
+
+This is deliberately narrower than a complete DAW graph. Timeline regions, clip scheduling, buses, sends, sidechains, plugin inserts, automation and graph editing are separate future layers.
+
+## Processing sequence
+
+1. The control thread adds track processors while the graph is not prepared.
+2. `prepare(config)` validates a stereo output format, allocates each track's left/right scratch buffers to the negotiated block size, and calls every child processor's `prepare(config)`.
+3. The audio callback provides the current device input and output buffers in `AudioProcessContext`.
+4. For each callback chunk, the graph offsets capture input pointers, clears track scratch buffers, and invokes each child processor.
+5. The graph submits the track buffers to `StereoMixer`, which applies per-track gain, pan, mute, solo and meters before summing to the output.
+6. If the callback is larger than the prepared block size, the graph processes it in bounded chunks using the same preallocated scratch storage.
+
+## Thread and ownership contract
+
+- Track topology, `prepare()` and `release()` are control-thread-only.
+- The owner must stop the `AudioEngine` and wait for its callback worker to join before calling `release()`, adding/removing tracks, or otherwise changing topology.
+- Runtime gain, pan, mute and solo controls are published through the track's `MixerChannel` atomics and may be changed concurrently with rendering.
+- Child processors are owned by the graph through `std::unique_ptr`; they remain alive until the track is removed or the graph is destroyed.
+- Track scratch buffers are owned by the graph and are sized before callback delivery. The callback path performs no allocation, locking, I/O or exception handling.
+- Child `process()` implementations must honor the existing real-time processor contract and write only within the supplied output buffers.
+
+## Format and failure behavior
+
+- The initial graph requires exactly two output channels.
+- The input channel count and sample rate used by the callback must match the prepared device configuration.
+- Missing capture channel buffers, missing output buffers, an unprepared graph or an incompatible runtime context produce silence rather than stale output.
+- A child `prepare()` failure is returned to the engine with the failing track index in the message. The graph remains unprepared.
+- A malformed child output is sanitized by `StereoMixer`; more than 32 tracks cannot be added.
+- `release()` retains child processors and track controls so the graph can be prepared again for a new device configuration. It also permits track topology changes while the callback is quiescent.
+
+## Current limitations
+
+- No timeline, regions, clip scheduling, multi-clip track source, buses, sends, sidechains or master-effects chain.
+- All tracks currently receive the same capture-input view; independent input routing is not implemented.
+- Track processor order is insertion order. There is no routing graph, dependency scheduling or cycle detection.
+- Stereo output is the only supported graph output layout.
+- The graph is a processing primitive and is not yet wired into the application host or UI.
+- The clip playback processor is in a separate draft/pending integration branch and has not yet been connected end-to-end through this graph.
+
+## Validation gate
+
+This module has dedicated Catch2 tests for source summing, track controls, block chunking, capture pointer offsets, topology restrictions, track removal/control compaction, meter reset, capacity limits, child preparation failures and invalid runtime formats. It must compile with Windows MSVC x64 and pass CTest before the draft can be considered validated or integrated.

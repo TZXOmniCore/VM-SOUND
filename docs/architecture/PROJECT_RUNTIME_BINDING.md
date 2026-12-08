@@ -55,6 +55,9 @@ After the application reports successful start, callers address timeline control
 - Position, duration and playback-state queries return an empty optional for an unknown track ID.
 - `set_track_gain_db()`, `set_track_pan()`, `set_track_muted()` and `set_track_solo()` address the graph's stable `MixerChannel` binding by track ID. Gain is validated to [-90, +12] dB and pan to [-1, +1] before the channel's atomic parameter is updated.
 - Gain, pan, mute and solo getters expose the currently published mixer values; unknown IDs return an empty optional.
+- `save_project()` snapshots each track's current gain, pan, mute and solo values into a copy of the project document, then persists that copy through `ProjectStore::save()`. The in-memory document is updated only after the disk save succeeds.
+
+Transport position and transient playback state are deliberately not persisted. Timeline-region editing and project hot-swap are not implemented, so this save operation currently persists mixer controls rather than clip-layout edits.
 
 Transport and lookup operations are control-plane calls and must not be made from the audio callback. Mixer parameter setters publish atomic values and do not lock or allocate in the callback. The current application factory composes one project at creation time; live project replacement/hot-swap and saving runtime edits back into the document are not implemented yet.
 

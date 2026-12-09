@@ -194,7 +194,7 @@ public:
         std::uint64_t visible_timeline_start_frame,
         std::uint64_t visible_timeline_end_frame,
         std::size_t pixel_width,
-        const audio::WaveformPyramid& waveform) const;
+        const audio::WaveformAnalysisCompletion& analysis) const;
     [[nodiscard]] bool cancel_waveform_analysis(audio::WaveformAnalysisJobId job_id);
     void cancel_all_waveform_analyses();
     [[nodiscard]] std::optional<audio::WaveformAnalysisCompletion>

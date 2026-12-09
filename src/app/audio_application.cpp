@@ -12,6 +12,7 @@
 #include <exception>
 #include <string>
 #include <system_error>
+#include <unordered_set>
 #include <utility>
 
 namespace vmsound::app {
@@ -504,8 +505,29 @@ core::Result<projects::MediaAssetReference> AudioApplication::import_wav_asset(
                 "The current project playback graph accepts mono or stereo WAV assets only.");
         }
 
+        std::size_t existing_decoded_bytes = 0U;
+        std::unordered_set<const audio::DecodedAudioClip*> counted_assets;
+        for (const auto& [existing_id, existing_clip] : decoded_assets_) {
+            (void)existing_id;
+            if (existing_clip == nullptr ||
+                !counted_assets.insert(existing_clip.get()).second) {
+                continue;
+            }
+            const auto existing_samples =
+                existing_clip->interleaved_samples.size();
+            if (existing_samples >
+                (max_total_decoded_bytes - existing_decoded_bytes) / sizeof(float)) {
+                return core::Result<projects::MediaAssetReference>::failure(
+                    core::ErrorCode::Validation,
+                    "The active project already exceeds the configured aggregate decoded-audio memory limit.");
+            }
+            existing_decoded_bytes += existing_samples * sizeof(float);
+        }
+
         const auto sample_count = clip.interleaved_samples.size();
-        if (sample_count > max_total_decoded_bytes / sizeof(float)) {
+        const auto remaining_decoded_bytes =
+            max_total_decoded_bytes - existing_decoded_bytes;
+        if (sample_count > remaining_decoded_bytes / sizeof(float)) {
             return core::Result<projects::MediaAssetReference>::failure(
                 core::ErrorCode::Validation,
                 "The imported WAV exceeds the configured aggregate decoded-audio memory limit.");
@@ -513,8 +535,8 @@ core::Result<projects::MediaAssetReference> AudioApplication::import_wav_asset(
 
         projects::MediaAssetReference imported_asset{
             asset_id,
-            std::filesystem::path("Media") / "Imported" / (asset_id + ".wav")
-                .generic_string(),
+            (std::filesystem::path("Media") / "Imported" /
+                (asset_id + ".wav")).generic_string(),
             clip.sample_rate,
             clip.channel_count,
             static_cast<double>(clip.frame_count) /

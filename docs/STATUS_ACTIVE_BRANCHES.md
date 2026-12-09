@@ -1,6 +1,6 @@
 # VM SOUND — active draft branches
 
-Last updated: 2026-12-08
+Last updated: 2026-12-09
 
 This document distinguishes code committed to draft branches from code integrated into `main`. A GitHub commit or an open pull request is not evidence of a validated or released product feature.
 
@@ -50,7 +50,7 @@ Implemented in the branch:
 - Project transport is exposed by stable track ID through play, pause, stop and frame-seek operations; position, duration and playback-state queries are available to the control/UI layer.
 - Runtime track bindings now include the owning graph's stable MixerChannel pointer. AudioApplication exposes validated gain/pan setters, mute/solo setters and parameter getters by track ID; parameter writes use the mixer's atomic publication path and are safe while rendering.
 - The application exposes per-track Peak/RMS meter queries by stable track ID, complementing the master-bus Peak/RMS queries; unknown track IDs return empty optionals.
-- The application exposes stopped-state timeline region add/update/remove operations by stable IDs, plus region gain and linear fade-in/fade-out editing; Edits snapshot live mixer controls, validate the updated document, reload referenced media and construct a complete replacement graph before swapping; failed edits preserve the active graph. The existing region APIs do not import new files or create new media-asset table entries.
+- The application exposes stopped-state timeline region add/update/remove operations by stable IDs, plus region gain and linear fade-in/fade-out editing. Edits snapshot live mixer controls, validate the updated document, reload referenced media and construct a complete replacement graph before swapping; failed edits preserve the active graph. The existing region APIs do not import new files or create new media-asset table entries.
 - The application exposes stopped-state project track create/rename/remove operations and track-name lookup by stable ID. Rebuilds preserve existing track mixer settings; deleting a track removes its regions but deliberately leaves media-asset metadata/files untouched.
 - The project graph exposes its dedicated master MixerChannel binding. AudioApplication provides master gain/pan/mute controls and current gain/pan/mute plus Peak/RMS queries.
 - `AudioApplication::save_project()` snapshots the current track mixer controls, master bus gain/pan/mute and current frame-addressed regions, then persists them through `ProjectStore`; the in-memory document is replaced only after a successful save. Transport positions and meter readings remain transient.

@@ -155,7 +155,7 @@ core::Result<TimelineLayout> build_timeline_layout(
                 TimelineRegionGeometry geometry;
                 if (!to_finite_float(left, geometry.bounds.left) ||
                     !to_finite_float(right, geometry.bounds.right) ||
-                    !to_finite_float(bounds_top, geometry.bounds.top) ||
+                    !to_finite_float(row_top, geometry.bounds.top) ||
                     !to_finite_float(row_bottom, geometry.bounds.bottom)) {
                     return invalid_layout("Timeline region coordinates exceed the renderer numeric range.");
                 }

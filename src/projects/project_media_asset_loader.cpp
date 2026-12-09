@@ -1,6 +1,7 @@
 #include "projects/project_media_asset_loader.hpp"
 
 #include "projects/project_codec.hpp"
+#include "audio/audio_file_decoder.hpp"
 
 #include <cmath>
 #include <exception>
@@ -111,7 +112,7 @@ Result<DecodedAudioAssetMap> ProjectMediaAssetLoader::load(
             options.max_channels == 0U || max_total_decoded_bytes == 0U) {
             return Result<DecodedAudioAssetMap>::failure(
                 ErrorCode::InvalidArgument,
-                "WAV decode resource limits must be greater than zero.");
+                "Audio decode resource limits must be greater than zero.");
         }
 
         std::error_code root_error;
@@ -161,7 +162,7 @@ Result<DecodedAudioAssetMap> ProjectMediaAssetLoader::load(
             if (cached != decoded_by_path.end()) {
                 clip = cached->second;
             } else {
-                auto decoded = audio::decode_wav_file(resolved_path.value(), options);
+                auto decoded = audio::decode_audio_file(resolved_path.value(), options);
                 if (!decoded) {
                     return Result<DecodedAudioAssetMap>::failure(
                         decoded.error().code,

@@ -87,6 +87,27 @@ TEST_CASE("Timeline layout clips offscreen region edges without exposing trim ha
     REQUIRE(region.end_edge_visible);
 }
 
+TEST_CASE("Timeline layout supports vertical scrolling with absolute track identity") {
+    const std::vector tracks{
+        make_track("track-a", {make_region("region-a", 100U, 100U)}),
+        make_track("track-b", {make_region("region-b", 200U, 100U)}),
+        make_track("track-c", {make_region("region-c", 300U, 100U)})
+    };
+    auto scrolled_request = request();
+    scrolled_request.first_track_index = 1U;
+    const auto layout = build_timeline_layout(tracks, scrolled_request);
+    REQUIRE(layout);
+    REQUIRE(layout.value().regions.size() == 2U);
+    REQUIRE(layout.value().regions[0].track_index == 1U);
+    REQUIRE(layout.value().regions[0].track_id == "track-b");
+    REQUIRE(layout.value().regions[0].bounds.top == 20.0F);
+    REQUIRE(layout.value().regions[1].track_index == 2U);
+    REQUIRE(layout.value().regions[1].bounds.top == 110.0F);
+
+    scrolled_request.first_track_index = tracks.size() + 1U;
+    REQUIRE_FALSE(build_timeline_layout(tracks, scrolled_request));
+}
+
 TEST_CASE("Timeline hit testing distinguishes clip body and both trim edges") {
     const std::vector tracks{
         make_track("track-a", {make_region("region-a", 100U, 200U)})

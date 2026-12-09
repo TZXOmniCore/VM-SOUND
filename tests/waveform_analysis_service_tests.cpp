@@ -119,6 +119,7 @@ TEST_CASE("Waveform service preserves successful analysis when persistent cache 
     const auto completion = service.wait_take_completed(std::chrono::seconds(5));
     REQUIRE(completion.has_value());
     REQUIRE(completion->id == submitted.value());
+    REQUIRE(completion->asset_id == "asset-cache-warning");
     REQUIRE(completion->state == WaveformAnalysisJobState::Completed);
     REQUIRE(completion->waveform.has_value());
     REQUIRE_FALSE(completion->cache_hit);

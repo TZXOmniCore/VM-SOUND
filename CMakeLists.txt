@@ -38,6 +38,7 @@ add_library(vmsound_core
     src/audio/waveform_cache.cpp
     src/audio/waveform_analysis.cpp
     src/audio/waveform_viewport.cpp
+    src/audio/waveform_geometry.cpp
     src/audio/waveform_analysis_service.cpp
     src/audio/clip_playback_processor.cpp
     src/audio/stereo_mixer.cpp
@@ -92,6 +93,7 @@ if(VMSOUND_BUILD_TESTS)
         tests/waveform_cache_tests.cpp
         tests/waveform_analysis_tests.cpp
         tests/waveform_viewport_tests.cpp
+        tests/waveform_geometry_tests.cpp
         tests/waveform_analysis_service_tests.cpp
         tests/audio_tests.cpp
         tests/stereo_mixer_tests.cpp

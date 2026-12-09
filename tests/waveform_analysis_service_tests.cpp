@@ -113,7 +113,7 @@ TEST_CASE("Waveform service preserves successful analysis when persistent cache 
 
     auto clip = std::make_shared<const DecodedAudioClip>(
         DecodedAudioClip{48000U, 1U, 4U, {0.1F, -0.2F, 0.3F, -0.4F}});
-    WaveformAnalysisService service(cache_root);
+    WaveformAnalysisService service(cache_root, 2U, 42U);
     const auto submitted = service.submit("asset-cache-warning", clip, {1U, 8U, 1024U});
     REQUIRE(submitted);
 
@@ -121,6 +121,7 @@ TEST_CASE("Waveform service preserves successful analysis when persistent cache 
     REQUIRE(completion.has_value());
     REQUIRE(completion->id == submitted.value());
     REQUIRE(completion->asset_id == "asset-cache-warning");
+    REQUIRE(completion->project_generation == 42U);
     REQUIRE(completion->state == WaveformAnalysisJobState::Completed);
     REQUIRE(completion->waveform.has_value());
     REQUIRE_FALSE(completion->cache_hit);

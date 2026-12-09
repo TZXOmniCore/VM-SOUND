@@ -86,14 +86,21 @@ core::Result<TimelineLayout> build_timeline_layout(
         const double row_step = row_height +
             static_cast<double>(request.track_row_gap);
 
-        for (std::size_t track_index = 0U; track_index < tracks.size(); ++track_index) {
+        if (request.first_track_index > tracks.size()) {
+            return invalid_layout("Timeline first visible track index exceeds the project track count.");
+        }
+
+        const auto visible_track_count = tracks.size() - request.first_track_index;
+        for (std::size_t visible_row_index = 0U;
+             visible_row_index < visible_track_count; ++visible_row_index) {
+            const auto track_index = request.first_track_index + visible_row_index;
             const auto& track = tracks[track_index];
             if (track.id.empty()) {
                 return invalid_layout("Timeline tracks require stable non-empty IDs.");
             }
 
             const double row_top = bounds_top +
-                static_cast<double>(track_index) * row_step;
+                static_cast<double>(visible_row_index) * row_step;
             if (!std::isfinite(row_top) || row_top >= bounds_bottom) {
                 break;
             }

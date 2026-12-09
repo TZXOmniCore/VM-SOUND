@@ -3,6 +3,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <vector>
 
@@ -64,4 +66,34 @@ TEST_CASE("Waveform analysis observes an already requested cancellation token") 
         clip, WaveformBuildOptions{}, cancellation.get_token());
     REQUIRE_FALSE(result);
     REQUIRE(result.error().code == core::ErrorCode::InvalidState);
+}
+
+
+TEST_CASE("Waveform service preserves successful analysis when persistent cache I/O fails") {
+    const auto cache_root = std::filesystem::temp_directory_path() /
+        ("vmsound-cache-blocker-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    {
+        std::ofstream blocker(cache_root, std::ios::binary | std::ios::out);
+        REQUIRE(blocker.good());
+        blocker << "not a directory";
+        REQUIRE(blocker.good());
+    }
+
+    auto clip = std::make_shared<const DecodedAudioClip>(
+        DecodedAudioClip{48000U, 1U, 4U, {0.1F, -0.2F, 0.3F, -0.4F}});
+    WaveformAnalysisService service(cache_root);
+    const auto submitted = service.submit("asset-cache-warning", clip, {1U, 8U, 1024U});
+    REQUIRE(submitted);
+
+    const auto completion = service.wait_take_completed(std::chrono::seconds(5));
+    REQUIRE(completion.has_value());
+    REQUIRE(completion->id == submitted.value());
+    REQUIRE(completion->state == WaveformAnalysisJobState::Completed);
+    REQUIRE(completion->waveform.has_value());
+    REQUIRE_FALSE(completion->cache_hit);
+    REQUIRE(completion->cache_warning.has_value());
+
+    std::error_code ignored;
+    std::filesystem::remove(cache_root, ignored);
 }

@@ -81,7 +81,7 @@ Removing a track does not automatically delete media-asset table entries or file
 
 A failed import removes the staged copy and leaves the project document unchanged. The new asset is initially unreferenced, so it does not require an audio-graph rebuild until a timeline region uses it. Adding a region then goes through the normal canonical-path loader and transactional stopped-state graph rebuild. `media_asset_count()` and `media_asset()` expose the project asset table to the application/UI layer.
 
-Import updates the in-memory project document. Call `save_project()` to persist the asset reference; the copied WAV already resides under the project directory. WAV/RIFF and uncompressed AIFF/FORM are accepted. AIFF-C, compressed WAV codecs, RF64 and RIFX remain unsupported.
+Import updates the in-memory project document. Call `save_project()` to persist the asset reference; the copied audio file already resides under the project directory. WAV/RIFF and uncompressed AIFF/FORM are accepted. AIFF-C, compressed WAV codecs, RF64 and RIFX remain unsupported.
 
 ## Timeline region editing
 

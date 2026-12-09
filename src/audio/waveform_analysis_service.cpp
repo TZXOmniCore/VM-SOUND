@@ -182,6 +182,13 @@ void WaveformAnalysisService::worker_loop() noexcept {
             std::lock_guard lock(mutex_);
             active_.reset();
             if (stopping_) return;
+            // Close the race where cancel() arrives after the processor's
+            // final token check but before the completion is published.
+            if (job->cancellation.stop_requested()) {
+                completion.state = WaveformAnalysisJobState::Cancelled;
+                completion.waveform.reset();
+                completion.error.reset();
+            }
             // Every accepted job occupies one outstanding slot until its
             // completion is consumed, so this vector never exceeds its reserve.
             completed_.push_back(std::move(completion));

@@ -386,6 +386,14 @@ core::Result<projects::MediaAssetReference> AudioApplication::import_wav_asset(
             snapshot.error().code, snapshot.error().message);
     }
 
+    if (decode_options.max_file_bytes == 0U ||
+        decode_options.max_decoded_bytes == 0U ||
+        decode_options.max_channels == 0U || decode_options.max_channels > 64U) {
+        return core::Result<projects::MediaAssetReference>::failure(
+            core::ErrorCode::InvalidArgument,
+            "WAV decoder limits must be non-zero and max_channels cannot exceed 64.");
+    }
+
     try {
         std::error_code error;
         const auto canonical_source = std::filesystem::canonical(source_file, error);
@@ -398,6 +406,17 @@ core::Result<projects::MediaAssetReference> AudioApplication::import_wav_asset(
             return core::Result<projects::MediaAssetReference>::failure(
                 core::ErrorCode::Validation,
                 "The selected media source must be a regular file.");
+        }
+        const auto source_size = std::filesystem::file_size(canonical_source, error);
+        if (error) {
+            return core::Result<projects::MediaAssetReference>::failure(
+                core::ErrorCode::Io,
+                "Unable to inspect the source WAV file size: " + error.message());
+        }
+        if (source_size > decode_options.max_file_bytes) {
+            return core::Result<projects::MediaAssetReference>::failure(
+                core::ErrorCode::Validation,
+                "The source WAV exceeds the configured input-size limit.");
         }
 
         const auto canonical_root = std::filesystem::canonical(
@@ -489,6 +508,14 @@ core::Result<projects::MediaAssetReference> AudioApplication::import_wav_asset(
             return core::Result<projects::MediaAssetReference>::failure(
                 core::ErrorCode::Validation,
                 "The imported media destination failed project-root containment checks.");
+        }
+        const auto copied_size = std::filesystem::file_size(
+            canonical_destination, error);
+        if (error || copied_size != source_size ||
+            copied_size > decode_options.max_file_bytes) {
+            return core::Result<projects::MediaAssetReference>::failure(
+                core::ErrorCode::Validation,
+                "The source WAV changed during import or the copied file exceeds its size limit.");
         }
 
         auto decoded = audio::decode_wav_file(canonical_destination, decode_options);

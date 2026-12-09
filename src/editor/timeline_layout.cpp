@@ -77,16 +77,6 @@ core::Result<TimelineLayout> build_timeline_layout(
         layout.visible_end_frame = request.visible_end_frame;
         layout.bounds = request.bounds;
 
-        std::size_t total_regions = 0U;
-        for (const auto& track : tracks) {
-            if (track.regions.size() >
-                std::numeric_limits<std::size_t>::max() - total_regions) {
-                return invalid_layout("Timeline region count exceeds container limits.");
-            }
-            total_regions += track.regions.size();
-        }
-        layout.regions.reserve(total_regions);
-
         const double bounds_left = static_cast<double>(request.bounds.left);
         const double bounds_top = static_cast<double>(request.bounds.top);
         const double bounds_right = static_cast<double>(request.bounds.right);
@@ -154,11 +144,11 @@ core::Result<TimelineLayout> build_timeline_layout(
 
                 TimelineRegionGeometry geometry;
                 if (!to_finite_float(left, geometry.bounds.left) ||
-                    !to_finite_float(right, geometry.bounds.right) ||
-                    !to_finite_float(row_top, geometry.bounds.top) ||
-                    !to_finite_float(row_bottom, geometry.bounds.bottom)) {
+                    !to_finite_float(right, geometry.bounds.right)) {
                     return invalid_layout("Timeline region coordinates exceed the renderer numeric range.");
                 }
+                geometry.bounds.top = row_top_float;
+                geometry.bounds.bottom = row_bottom_float;
                 // Sub-pixel regions that collapse to zero Float32 width cannot
                 // be painted or hit-tested consistently; leave them out.
                 if (geometry.bounds.right <= geometry.bounds.left) {

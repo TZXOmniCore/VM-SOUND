@@ -69,7 +69,6 @@ private:
     std::vector<WaveformAnalysisCompletion> completed_;
     std::thread worker_;
     std::size_t outstanding_jobs_{0U};
-    WaveformAnalysisJobId next_job_id_{1U};
     bool stopping_{false};
 };
 

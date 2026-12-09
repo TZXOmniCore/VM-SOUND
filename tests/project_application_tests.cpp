@@ -597,3 +597,144 @@ TEST_CASE("AudioApplication refuses to open a project with missing referenced me
     REQUIRE_FALSE(opened);
     REQUIRE(opened.error().code == vmsound::core::ErrorCode::Io);
 }
+
+
+TEST_CASE("AudioApplication imports WAV media, registers the asset and reopens playable audio") {
+    TemporaryProject temporary;
+    const auto project_file = temporary.create_project_file();
+    const auto import_source = temporary.root / "incoming.wav";
+    const auto wav = make_pcm16_mono_wav({16384, -16384, 8192, -8192});
+    {
+        std::ofstream stream(import_source, std::ios::binary | std::ios::trunc);
+        REQUIRE(stream.good());
+        stream.write(
+            reinterpret_cast<const char*>(wav.data()),
+            static_cast<std::streamsize>(wav.size()));
+        REQUIRE(stream.good());
+    }
+
+    auto opened = vmsound::app::AudioApplication::create_for_project(
+        std::make_unique<TestAudioBackend>(),
+        project_file,
+        vmsound::audio::AudioDeviceConfig{48000.0, 16U, 0U, 2U});
+    REQUIRE(opened);
+    auto application = std::move(opened).value();
+    REQUIRE(application->media_asset_count() == 1U);
+
+    auto imported = application->import_wav_asset(import_source);
+    REQUIRE(imported);
+    const auto imported_asset = std::move(imported).value();
+    REQUIRE(imported_asset.id.starts_with("asset-import-"));
+    REQUIRE(imported_asset.relative_path.starts_with("Media/Imported/"));
+    REQUIRE(imported_asset.source_sample_rate == 48000U);
+    REQUIRE(imported_asset.channels == 1U);
+    REQUIRE(imported_asset.duration_seconds == 4.0 / 48000.0);
+    REQUIRE(application->media_asset_count() == 2U);
+    REQUIRE(application->media_asset(imported_asset.id).has_value());
+    REQUIRE(application->media_asset(imported_asset.id)->relative_path ==
+            imported_asset.relative_path);
+    REQUIRE(std::filesystem::is_regular_file(
+        temporary.root / std::filesystem::path(imported_asset.relative_path)));
+
+    // The newly imported asset becomes part of the runtime graph only when a
+    // region references it; that operation exercises the normal secure loader.
+    REQUIRE(application->add_timeline_region(
+        "track-main",
+        {"region-imported", imported_asset.id, 16U, 0U, 4U}));
+    REQUIRE(application->track_duration_frames("track-main") == 20U);
+    REQUIRE(application->save_project());
+
+    const auto saved = vmsound::projects::ProjectStore::load(project_file);
+    REQUIRE(saved);
+    REQUIRE(saved.value().assets.size() == 2U);
+    REQUIRE(saved.value().assets.back().id == imported_asset.id);
+    REQUIRE(saved.value().tracks.front().regions.size() == 2U);
+    REQUIRE(saved.value().tracks.front().regions.back().asset_id == imported_asset.id);
+
+    application.reset();
+
+    auto backend = std::make_unique<TestAudioBackend>();
+    auto* backend_view = backend.get();
+    auto reopened = vmsound::app::AudioApplication::create_for_project(
+        std::move(backend),
+        project_file,
+        vmsound::audio::AudioDeviceConfig{48000.0, 16U, 0U, 2U});
+    REQUIRE(reopened);
+    application = std::move(reopened).value();
+    REQUIRE(application->media_asset_count() == 2U);
+    REQUIRE(application->track_duration_frames("track-main") == 20U);
+    REQUIRE(application->track_region("track-main", "region-imported")->asset_id ==
+            imported_asset.id);
+
+    REQUIRE(application->start());
+    REQUIRE(application->seek_track_to_frame("track-main", 16U));
+    REQUIRE(application->play_track("track-main"));
+    std::array<float, 4U> left{};
+    std::array<float, 4U> right{};
+    std::array<float*, 2U> outputs{left.data(), right.data()};
+    backend_view->render({nullptr, outputs.data(), 0U, 2U, 4U});
+    REQUIRE(left[0] > 0.1F);
+    REQUIRE(left[1] < -0.1F);
+    REQUIRE(left[2] > 0.04F);
+    REQUIRE(left[3] < -0.04F);
+    REQUIRE(application->stop());
+}
+
+TEST_CASE("AudioApplication WAV import rejects unsupported, invalid, oversized and running-state requests") {
+    TemporaryProject temporary;
+    const auto project_file = temporary.create_project_file();
+    const auto unsupported_source = temporary.root / "incoming.mp3";
+    const auto invalid_source = temporary.root / "invalid.wav";
+    const auto valid_source = temporary.root / "valid.wav";
+    {
+        std::ofstream stream(unsupported_source, std::ios::binary | std::ios::trunc);
+        stream << "not an audio file";
+        REQUIRE(stream.good());
+    }
+    {
+        std::ofstream stream(invalid_source, std::ios::binary | std::ios::trunc);
+        stream << "not a RIFF/WAVE payload";
+        REQUIRE(stream.good());
+    }
+    const auto wav = make_pcm16_mono_wav({16384, -16384, 8192, -8192});
+    {
+        std::ofstream stream(valid_source, std::ios::binary | std::ios::trunc);
+        stream.write(
+            reinterpret_cast<const char*>(wav.data()),
+            static_cast<std::streamsize>(wav.size()));
+        REQUIRE(stream.good());
+    }
+
+    auto opened = vmsound::app::AudioApplication::create_for_project(
+        std::make_unique<TestAudioBackend>(),
+        project_file,
+        vmsound::audio::AudioDeviceConfig{48000.0, 16U, 0U, 2U});
+    REQUIRE(opened);
+    auto application = std::move(opened).value();
+    REQUIRE(application->media_asset_count() == 1U);
+
+    const auto unsupported = application->import_wav_asset(unsupported_source);
+    REQUIRE_FALSE(unsupported);
+    REQUIRE(unsupported.error().code == vmsound::core::ErrorCode::InvalidArgument);
+
+    const auto invalid = application->import_wav_asset(invalid_source);
+    REQUIRE_FALSE(invalid);
+    REQUIRE(application->media_asset_count() == 1U);
+    const auto import_directory = temporary.root / "Media" / "Imported";
+    REQUIRE(std::filesystem::is_directory(import_directory));
+    REQUIRE(std::filesystem::is_empty(import_directory));
+
+    const auto over_budget = application->import_wav_asset(valid_source, {}, 4U);
+    REQUIRE_FALSE(over_budget);
+    REQUIRE(over_budget.error().code == vmsound::core::ErrorCode::Validation);
+    REQUIRE(application->media_asset_count() == 1U);
+    REQUIRE(std::filesystem::is_empty(import_directory));
+
+    REQUIRE(application->start());
+    const auto while_running = application->import_wav_asset(valid_source);
+    REQUIRE_FALSE(while_running);
+    REQUIRE(while_running.error().code == vmsound::core::ErrorCode::InvalidState);
+    REQUIRE(application->media_asset_count() == 1U);
+    REQUIRE(application->stop());
+    REQUIRE(std::filesystem::is_empty(import_directory));
+}

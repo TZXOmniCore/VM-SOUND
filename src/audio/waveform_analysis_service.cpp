@@ -57,6 +57,7 @@ core::Result<WaveformAnalysisJobId> WaveformAnalysisService::submit(
         job->clip = std::move(clip);
         job->options = options;
 
+        WaveformAnalysisJobId submitted_id = 0U;
         {
             std::lock_guard lock(mutex_);
             if (stopping_) {
@@ -76,13 +77,13 @@ core::Result<WaveformAnalysisJobId> WaveformAnalysisService::submit(
             }
             if (next_job_id_ == 0U) next_job_id_ = 1U;
             job->id = id;
+            submitted_id = id;
             pending_.push_back(std::move(job));
             ++outstanding_jobs_;
         }
 
         condition_.notify_one();
-        return core::Result<WaveformAnalysisJobId>::success(
-            pending_.empty() ? 0U : 0U); // replaced below before publication
+        return core::Result<WaveformAnalysisJobId>::success(submitted_id);
     } catch (const std::bad_alloc&) {
         return core::Result<WaveformAnalysisJobId>::failure(
             core::ErrorCode::Internal,

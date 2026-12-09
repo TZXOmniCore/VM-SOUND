@@ -867,3 +867,37 @@ TEST_CASE("AudioApplication imports AIFF media through the generic asset pipelin
     REQUIRE(left[3] < -0.04F);
     REQUIRE(application->stop());
 }
+
+
+TEST_CASE("AudioApplication schedules waveform analysis for decoded project media") {
+    TemporaryProject temporary;
+    const auto project_file = temporary.create_project_file();
+
+    auto opened = vmsound::app::AudioApplication::create_for_project(
+        std::make_unique<TestAudioBackend>(),
+        project_file,
+        vmsound::audio::AudioDeviceConfig{48000.0, 16U, 0U, 2U});
+    REQUIRE(opened);
+    auto application = std::move(opened).value();
+
+    const auto missing_asset = application->request_waveform_analysis("missing-asset");
+    REQUIRE_FALSE(missing_asset);
+    REQUIRE(missing_asset.error().code == vmsound::core::ErrorCode::InvalidState);
+
+    const auto request = application->request_waveform_analysis(
+        "asset-main", vmsound::audio::WaveformBuildOptions{2U, 8U, 1024U});
+    REQUIRE(request);
+
+    const auto completion = application->wait_take_waveform_analysis(
+        std::chrono::seconds(5));
+    REQUIRE(completion.has_value());
+    REQUIRE(completion->id == request.value());
+    REQUIRE(completion->state ==
+            vmsound::audio::WaveformAnalysisJobState::Completed);
+    REQUIRE(completion->waveform.has_value());
+    REQUIRE(completion->waveform->frame_count == 4U);
+    REQUIRE(completion->waveform->channel_count == 1U);
+    REQUIRE(completion->waveform->levels.size() == 2U);
+    REQUIRE_FALSE(completion->error.has_value());
+    REQUIRE_FALSE(application->cancel_waveform_analysis(request.value()));
+}

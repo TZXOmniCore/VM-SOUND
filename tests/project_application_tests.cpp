@@ -894,6 +894,7 @@ TEST_CASE("AudioApplication schedules waveform analysis for decoded project medi
     REQUIRE(completion.has_value());
     REQUIRE(completion->id == request.value());
     REQUIRE(completion->asset_id == "asset-main");
+    REQUIRE(completion->project_generation != 0U);
     REQUIRE(completion->state ==
             vmsound::audio::WaveformAnalysisJobState::Completed);
     REQUIRE(completion->waveform.has_value());

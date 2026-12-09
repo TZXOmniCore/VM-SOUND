@@ -113,3 +113,59 @@ TEST_CASE("Waveform viewport rejects malformed pyramids and invalid ranges") {
     malformed.levels.front().peaks.clear();
     REQUIRE_FALSE(build_waveform_viewport(malformed, {0U, 4U, 2U}));
 }
+
+
+TEST_CASE("Timeline waveform viewport maps project frames to source frames at equal rates") {
+    std::vector<float> samples(10U, 0.0F);
+    const auto clip = make_clip(1U, std::move(samples));
+    const auto analysis = build_waveform_pyramid(clip, {1U, 8U, 128U});
+    REQUIRE(analysis);
+
+    const auto viewport = build_timeline_region_waveform_viewport(
+        analysis.value(), {48000U, 100U, 2U, 6U, 101U, 105U, 2U});
+    REQUIRE(viewport);
+    REQUIRE(viewport.value().start_frame == 3U);
+    REQUIRE(viewport.value().end_frame == 7U);
+    REQUIRE(viewport.value().column_count == 2U);
+}
+
+TEST_CASE("Timeline waveform viewport maps sample-rate conversion with floor and ceil bounds") {
+    const auto high_rate_clip = make_clip(1U, std::vector<float>(20U, 0.0F));
+    const auto high_rate_analysis = build_waveform_pyramid(
+        high_rate_clip, {1U, 8U, 256U});
+    REQUIRE(high_rate_analysis);
+    const auto high_rate_viewport = build_timeline_region_waveform_viewport(
+        high_rate_analysis.value(), {48000U, 100U, 2U, 4U, 101U, 103U, 2U});
+    REQUIRE(high_rate_viewport);
+    REQUIRE(high_rate_viewport.value().start_frame == 4U);
+    REQUIRE(high_rate_viewport.value().end_frame == 8U);
+
+    const auto low_rate_clip = make_clip(1U, std::vector<float>(10U, 0.0F));
+    const auto low_rate_analysis = build_waveform_pyramid(
+        low_rate_clip, {1U, 8U, 128U});
+    REQUIRE(low_rate_analysis);
+    const auto low_rate_viewport = build_timeline_region_waveform_viewport(
+        low_rate_analysis.value(), {48000U, 100U, 1U, 8U, 101U, 107U, 2U});
+    REQUIRE(low_rate_viewport);
+    REQUIRE(low_rate_viewport.value().start_frame == 1U);
+    REQUIRE(low_rate_viewport.value().end_frame == 5U);
+}
+
+TEST_CASE("Timeline waveform viewport rejects invalid timeline and source mappings") {
+    const auto clip = make_clip(1U, std::vector<float>(8U, 0.0F));
+    const auto analysis = build_waveform_pyramid(clip, {1U, 8U, 128U});
+    REQUIRE(analysis);
+
+    REQUIRE_FALSE(build_timeline_region_waveform_viewport(
+        analysis.value(), {0U, 0U, 0U, 4U, 0U, 2U, 2U}));
+    REQUIRE_FALSE(build_timeline_region_waveform_viewport(
+        analysis.value(), {48000U, 0U, 0U, 4U, 3U, 5U, 2U}));
+    REQUIRE_FALSE(build_timeline_region_waveform_viewport(
+        analysis.value(), {48000U, 0U, 7U, 4U, 0U, 4U, 2U}));
+    REQUIRE_FALSE(build_timeline_region_waveform_viewport(
+        analysis.value(), {48000U, 0U, 0U, 4U, 0U, 4U, 0U}));
+    REQUIRE_FALSE(build_timeline_region_waveform_viewport(
+        analysis.value(), {48000U, WaveformTimelineRegionRequest::maximum_timeline_frame,
+            0U, 1U, WaveformTimelineRegionRequest::maximum_timeline_frame,
+            WaveformTimelineRegionRequest::maximum_timeline_frame, 1U}));
+}

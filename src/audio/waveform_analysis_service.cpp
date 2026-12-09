@@ -191,17 +191,19 @@ void WaveformAnalysisService::worker_loop() noexcept {
 
         WaveformAnalysisCompletion completion;
         completion.id = job->id;
-        completion.asset_id = job->asset_id;
+        // Transfer the already-owned identifier without allocating inside this
+        // noexcept worker loop; cache operations use the completion's copy.
+        completion.asset_id = std::move(job->asset_id);
         if (job->cancellation.stop_requested()) {
             completion.state = WaveformAnalysisJobState::Cancelled;
         } else {
             try {
                 const bool cache_enabled =
-                    !project_root_.empty() && !job->asset_id.empty();
+                    !project_root_.empty() && !completion.asset_id.empty();
 
                 if (cache_enabled) {
                     auto cached = WaveformCacheStore::load(
-                        project_root_, job->asset_id, *job->clip, job->options,
+                        project_root_, completion.asset_id, *job->clip, job->options,
                         WaveformCacheLimits{}, job->cancellation.get_token());
                     if (!cached) {
                         completion.cache_warning.emplace(cached.error());
@@ -224,7 +226,7 @@ void WaveformAnalysisService::worker_loop() noexcept {
                         completion.waveform.emplace(std::move(result).value());
                         if (cache_enabled) {
                             const auto saved = WaveformCacheStore::store(
-                                project_root_, job->asset_id, *job->clip,
+                                project_root_, completion.asset_id, *job->clip,
                                 *completion.waveform, job->options,
                                 WaveformCacheLimits{}, job->cancellation.get_token());
                             if (!saved && !completion.cache_warning.has_value()) {

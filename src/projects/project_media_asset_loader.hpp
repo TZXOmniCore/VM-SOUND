@@ -22,7 +22,7 @@ public:
     [[nodiscard]] static core::Result<DecodedAudioAssetMap> load(
         const std::filesystem::path& project_root,
         const ProjectDocument& document,
-        audio::WavDecodeOptions options = {},
+        audio::AudioDecodeOptions options = {},
         std::size_t max_total_decoded_bytes = default_max_total_decoded_bytes);
 };
 

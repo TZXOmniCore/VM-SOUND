@@ -20,4 +20,4 @@ This pyramid lets a future timeline renderer select a resolution appropriate to 
 
 ## Current boundary
 
-This module produces waveform data but does not yet provide a persistent disk cache, asynchronous job scheduler, cancellation, GUI waveform painting, zoom selection or cache invalidation when source media changes. Those belong to the media-analysis and editor layers.
+This module produces waveform data and supports cooperative cancellation through a stop token. `WaveformAnalysisService` in [WAVEFORM_ANALYSIS_SERVICE.md](WAVEFORM_ANALYSIS_SERVICE.md) runs analysis on a dedicated bounded worker and delivers terminal results to the control thread. Persistent disk caching, file identity/hash validation, cache invalidation, UI dispatch, zoom-level selection and GUI waveform painting remain future work.

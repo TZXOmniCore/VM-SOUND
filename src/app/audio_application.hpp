@@ -1,12 +1,14 @@
 #pragma once
 
 #include "audio/audio_runtime_service.hpp"
+#include "audio/waveform_analysis_service.hpp"
 #include "core/application.hpp"
 #include "projects/decoded_audio_assets.hpp"
 #include "projects/project_audio_graph_factory.hpp"
 #include "projects/project_document.hpp"
 #include "projects/project_media_asset_loader.hpp"
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -173,6 +175,20 @@ public:
     [[nodiscard]] std::optional<projects::MediaAssetReference> media_asset(
         std::string_view asset_id) const;
 
+    // Waveform jobs are available for media assets already decoded into the
+    // active project runtime (that is, assets referenced by timeline regions).
+    // The worker owns its clip reference; completion delivery remains on the
+    // caller's control thread.
+    [[nodiscard]] core::Result<audio::WaveformAnalysisJobId> request_waveform_analysis(
+        std::string_view asset_id,
+        audio::WaveformBuildOptions options = {});
+    [[nodiscard]] bool cancel_waveform_analysis(audio::WaveformAnalysisJobId job_id);
+    void cancel_all_waveform_analyses();
+    [[nodiscard]] std::optional<audio::WaveformAnalysisCompletion>
+    try_take_waveform_analysis();
+    [[nodiscard]] std::optional<audio::WaveformAnalysisCompletion>
+    wait_take_waveform_analysis(std::chrono::milliseconds timeout);
+
     [[nodiscard]] core::ApplicationState state() const noexcept;
     [[nodiscard]] audio::AudioEngineState audio_state() const noexcept;
 
@@ -208,6 +224,9 @@ private:
     std::optional<projects::ProjectDocument> project_document_;
     projects::DecodedAudioAssetMap decoded_assets_;
     std::vector<projects::RuntimeTrackBinding> runtime_tracks_;
+    // Declared last so it is cancelled and joined before project media is
+    // released during object destruction.
+    std::unique_ptr<audio::WaveformAnalysisService> waveform_analysis_service_;
 };
 
 } // namespace vmsound::app

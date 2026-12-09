@@ -73,6 +73,12 @@ public:
         std::uint64_t timeline_start_frame,
         std::uint64_t source_start_frame,
         std::uint64_t length_frames);
+    [[nodiscard]] core::Result<void> set_timeline_region_processing(
+        std::string_view track_id,
+        std::string_view region_id,
+        float gain_db,
+        std::uint64_t fade_in_frames,
+        std::uint64_t fade_out_frames);
     [[nodiscard]] core::Result<void> remove_timeline_region(
         std::string_view track_id,
         std::string_view region_id);

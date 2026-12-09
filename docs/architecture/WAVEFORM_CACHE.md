@@ -8,7 +8,7 @@ Waveform cache files are stored below:
 
 The cache is disposable derived data. It is not part of the project document, does not modify imported source media and may be deleted at any time; the next waveform request rebuilds missing entries.
 
-The cache implementation is a control/worker-thread service. It must never be invoked from the audio callback.
+The cache implementation is a control/worker-thread service. It must never be invoked from the audio callback. Cache-key hashing, checksum calculation, cache reads, entry parsing, serialization, chunked writes and size-pruning loops accept cooperative cancellation tokens.
 
 ## Identity and invalidation
 
@@ -43,7 +43,7 @@ Limits are configurable through WaveformCacheLimits. The cache reader checks fil
 
 ## Atomic publication
 
-A write is serialized to a unique temporary file in the cache directory, flushed and closed, then published by a same-directory filesystem rename. A failed write or rename removes its temporary file where possible. This prevents readers from observing a partially written final cache filename. The current C++ stream path does not claim power-loss durability equivalent to an explicit operating-system fsync/FlushFileBuffers transaction.
+A write is serialized to a unique temporary file in the cache directory, flushed and closed, then published by a same-directory filesystem rename. Cancellation is checked while preparing and writing the file and immediately before publication; cancellation before rename removes the temporary file and does not publish a partial entry. A failed write or rename also removes its temporary file where possible. This prevents readers from observing a partially written final cache filename. The current C++ stream path does not claim power-loss durability equivalent to an explicit operating-system fsync/FlushFileBuffers transaction.
 
 ## Worker integration
 

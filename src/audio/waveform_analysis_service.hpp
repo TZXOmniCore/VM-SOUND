@@ -30,6 +30,7 @@ struct WaveformAnalysisCompletion final {
     // Stable identity of the submitted source; empty only for the clip-only
     // submit overload that deliberately has no project asset identity.
     std::string asset_id;
+    std::uint64_t project_generation{0U};
     WaveformAnalysisJobState state{WaveformAnalysisJobState::Failed};
     std::optional<WaveformPyramid> waveform;
     std::optional<core::Error> error;
@@ -45,7 +46,8 @@ public:
     explicit WaveformAnalysisService(std::size_t max_outstanding_jobs = 2U);
     WaveformAnalysisService(
         std::filesystem::path project_root,
-        std::size_t max_outstanding_jobs = 2U);
+        std::size_t max_outstanding_jobs = 2U,
+        std::uint64_t project_generation = 0U);
     ~WaveformAnalysisService();
 
     WaveformAnalysisService(const WaveformAnalysisService&) = delete;
@@ -77,6 +79,7 @@ private:
 
     const std::size_t max_outstanding_jobs_;
     std::filesystem::path project_root_;
+    const std::uint64_t project_generation_;
     mutable std::mutex mutex_;
     std::condition_variable condition_;
     std::vector<std::shared_ptr<Job>> pending_;

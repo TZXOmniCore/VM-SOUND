@@ -631,6 +631,7 @@ TEST_CASE("AudioApplication imports WAV media, registers the asset and reopens p
     REQUIRE(imported_asset.duration_seconds == 4.0 / 48000.0);
     REQUIRE(application->media_asset_count() == 2U);
     REQUIRE(application->media_asset(imported_asset.id).has_value());
+    REQUIRE_FALSE(application->media_asset("missing-asset").has_value());
     REQUIRE(application->media_asset(imported_asset.id)->relative_path ==
             imported_asset.relative_path);
     REQUIRE(std::filesystem::is_regular_file(
@@ -722,6 +723,15 @@ TEST_CASE("AudioApplication WAV import rejects unsupported, invalid, oversized a
     REQUIRE(application->media_asset_count() == 1U);
     const auto import_directory = temporary.root / "Media" / "Imported";
     REQUIRE(std::filesystem::is_directory(import_directory));
+    REQUIRE(std::filesystem::is_empty(import_directory));
+
+    vmsound::audio::WavDecodeOptions small_file_limit;
+    small_file_limit.max_file_bytes = 8U;
+    const auto oversized_file = application->import_wav_asset(
+        valid_source, small_file_limit);
+    REQUIRE_FALSE(oversized_file);
+    REQUIRE(oversized_file.error().code == vmsound::core::ErrorCode::Validation);
+    REQUIRE(application->media_asset_count() == 1U);
     REQUIRE(std::filesystem::is_empty(import_directory));
 
     const auto over_budget = application->import_wav_asset(valid_source, {}, 4U);

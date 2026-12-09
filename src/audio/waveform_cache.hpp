@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <optional>
 #include <string_view>
+#include <stop_token>
 
 namespace vmsound::audio {
 
@@ -25,7 +26,8 @@ public:
         std::string_view asset_id,
         const DecodedAudioClip& clip,
         WaveformBuildOptions options = {},
-        WaveformCacheLimits limits = {});
+        WaveformCacheLimits limits = {},
+        std::stop_token cancellation = {});
 
     [[nodiscard]] static core::Result<void> store(
         const std::filesystem::path& project_root,
@@ -33,7 +35,8 @@ public:
         const DecodedAudioClip& clip,
         const WaveformPyramid& waveform,
         WaveformBuildOptions options = {},
-        WaveformCacheLimits limits = {});
+        WaveformCacheLimits limits = {},
+        std::stop_token cancellation = {});
 };
 
 } // namespace vmsound::audio

@@ -85,8 +85,6 @@ core::Result<TimelineLayout> build_timeline_layout(
         const double row_height = static_cast<double>(request.track_row_height);
         const double row_step = row_height +
             static_cast<double>(request.track_row_gap);
-        const double frame_span = static_cast<double>(
-            request.visible_end_frame - request.visible_start_frame);
 
         for (std::size_t track_index = 0U; track_index < tracks.size(); ++track_index) {
             const auto& track = tracks[track_index];

@@ -6,7 +6,7 @@
 
 namespace vmsound::projects {
 
-inline constexpr std::uint32_t kCurrentProjectSchemaVersion = 3U;
+inline constexpr std::uint32_t kCurrentProjectSchemaVersion = 4U;
 inline constexpr std::uint64_t kMaximumProjectTimelineFrame = (1ULL << 52U);
 
 struct ProjectSettings {
@@ -26,6 +26,9 @@ struct ClipRegionDefinition {
     std::uint64_t timeline_start_frame{0U};
     std::uint64_t source_start_frame{0U};
     std::uint64_t length_frames{0U};
+    float gain_db{0.0F};
+    std::uint64_t fade_in_frames{0U};
+    std::uint64_t fade_out_frames{0U};
 };
 
 struct TrackDefinition {

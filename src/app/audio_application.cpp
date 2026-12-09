@@ -151,7 +151,7 @@ core::Result<std::unique_ptr<AudioApplication>> AudioApplication::create_for_pro
     std::unique_ptr<audio::IAudioDeviceBackend> backend,
     const std::filesystem::path& project_file,
     audio::AudioDeviceConfig config,
-    audio::WavDecodeOptions decode_options,
+    audio::AudioDecodeOptions decode_options,
     std::size_t max_total_decoded_bytes) {
     if (!backend) {
         return core::Result<std::unique_ptr<AudioApplication>>::failure(
@@ -225,7 +225,7 @@ core::Result<std::unique_ptr<AudioApplication>> AudioApplication::create_default
     const std::filesystem::path& project_file,
     audio::AudioDeviceConfig config,
     std::wstring endpoint_id,
-    audio::WavDecodeOptions decode_options,
+    audio::AudioDecodeOptions decode_options,
     std::size_t max_total_decoded_bytes) {
     if (!config.is_valid()) {
         return core::Result<std::unique_ptr<AudioApplication>>::failure(
@@ -261,7 +261,7 @@ core::Result<void> AudioApplication::stop() {
 
 core::Result<void> AudioApplication::replace_project(
     const std::filesystem::path& project_file,
-    audio::WavDecodeOptions decode_options,
+    audio::AudioDecodeOptions decode_options,
     std::size_t max_total_decoded_bytes) {
     if (!audio_service_) {
         return core::Result<void>::failure(
@@ -360,7 +360,7 @@ core::Result<projects::MediaAssetReference> AudioApplication::import_wav_asset(
 
 core::Result<projects::MediaAssetReference> AudioApplication::import_audio_asset(
     const std::filesystem::path& source_file,
-    audio::WavDecodeOptions decode_options,
+    audio::AudioDecodeOptions decode_options,
     std::size_t max_total_decoded_bytes) {
     if (!project_document_ || project_file_.empty()) {
         return core::Result<projects::MediaAssetReference>::failure(
@@ -721,7 +721,7 @@ AudioApplication::snapshot_project_document() const {
 
 core::Result<void> AudioApplication::rebuild_project_session(
     projects::ProjectDocument document,
-    audio::WavDecodeOptions decode_options,
+    audio::AudioDecodeOptions decode_options,
     std::size_t max_total_decoded_bytes) {
     if (!audio_service_ || !project_document_ || project_file_.empty()) {
         return core::Result<void>::failure(

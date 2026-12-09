@@ -46,6 +46,17 @@ namespace {
 
 
 std::atomic<std::uint64_t> g_media_import_sequence{0U};
+std::atomic<std::uint64_t> g_waveform_session_generation{1U};
+
+[[nodiscard]] std::uint64_t allocate_waveform_session_generation() noexcept {
+    auto generation = g_waveform_session_generation.fetch_add(
+        1U, std::memory_order_relaxed);
+    if (generation == 0U) {
+        generation = g_waveform_session_generation.fetch_add(
+            1U, std::memory_order_relaxed);
+    }
+    return generation;
+}
 
 [[nodiscard]] bool is_path_within_root(
     const std::filesystem::path& candidate,
@@ -204,6 +215,8 @@ core::Result<std::unique_ptr<AudioApplication>> AudioApplication::create_for_pro
 
         auto application = std::move(composed).value();
         application->master_mixer_ = graph.master_mixer;
+        application->waveform_session_generation_ =
+            allocate_waveform_session_generation();
         application->project_file_ = resolved_path.value();
         application->project_document_ = std::move(document).value();
         application->decoded_assets_ = std::move(decoded_assets).value();
@@ -337,11 +350,7 @@ core::Result<void> AudioApplication::replace_project(
         decoded_assets_.swap(replacement_assets);
         runtime_tracks_.swap(replacement_tracks);
         master_mixer_ = replacement_master;
-        if (waveform_session_generation_ == std::numeric_limits<std::uint64_t>::max()) {
-            waveform_session_generation_ = 1U;
-        } else {
-            ++waveform_session_generation_;
-        }
+        waveform_session_generation_ = allocate_waveform_session_generation();
         return core::Result<void>::success();
     } catch (const std::exception& exception) {
         return core::Result<void>::failure(
@@ -799,11 +808,7 @@ core::Result<void> AudioApplication::rebuild_project_session(
         decoded_assets_.swap(replacement_assets);
         runtime_tracks_.swap(replacement_tracks);
         master_mixer_ = replacement_master;
-        if (waveform_session_generation_ == std::numeric_limits<std::uint64_t>::max()) {
-            waveform_session_generation_ = 1U;
-        } else {
-            ++waveform_session_generation_;
-        }
+        waveform_session_generation_ = allocate_waveform_session_generation();
         return core::Result<void>::success();
     } catch (const std::exception& exception) {
         return core::Result<void>::failure(

@@ -1,5 +1,7 @@
 #include "app/audio_application.hpp"
 
+#include "audio/audio_file_decoder.hpp"
+
 #include "platform/audio_backend_factory.hpp"
 #include "projects/project_codec.hpp"
 #include "projects/project_store.hpp"

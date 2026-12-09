@@ -14,12 +14,16 @@ TEST_CASE("Waveform analysis builds channel-separated min max peaks") {
     REQUIRE(base.peak_count == 3U);
     REQUIRE(base.peaks[0].minimum == 0.1F);
     REQUIRE(base.peaks[0].maximum == 0.7F);
-    REQUIRE(base.peaks[1].minimum == -0.4F);
-    REQUIRE(base.peaks[1].maximum == 0.3F);
-    REQUIRE(base.peaks[2].minimum == -0.6F);
-    REQUIRE(base.peaks[2].maximum == -0.6F);
     REQUIRE(base.peaks[1].minimum == -0.8F);
-    REQUIRE(base.peaks[1].maximum == 0.9F);
+    REQUIRE(base.peaks[1].maximum == 0.2F);
+    REQUIRE(base.peaks[2].minimum == -0.4F);
+    REQUIRE(base.peaks[2].maximum == 0.3F);
+    REQUIRE(base.peaks[3].minimum == -0.1F);
+    REQUIRE(base.peaks[3].maximum == 0.9F);
+    REQUIRE(base.peaks[4].minimum == -0.6F);
+    REQUIRE(base.peaks[4].maximum == -0.6F);
+    REQUIRE(base.peaks[5].minimum == 0.5F);
+    REQUIRE(base.peaks[5].maximum == 0.5F);
 }
 TEST_CASE("Waveform pyramid preserves extrema through coarser levels") {
     const DecodedAudioClip clip{44100U,1U,9U,{0.0F,0.1F,-0.9F,0.2F,0.3F,0.8F,0.4F,0.5F,-0.2F}};

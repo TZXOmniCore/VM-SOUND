@@ -1,6 +1,6 @@
 # VM SOUND Project Format — Schema 2 (Historical)
 
-> Schema 2 is retained as a historical reference. The current project format is [Schema 3](PROJECT_FORMAT_SCHEMA_3.md), which preserves these timeline regions and adds persistent master-bus settings.
+> Schema 2 is retained as a historical reference. Schema 3 later added persistent master-bus settings. The current project format is [Schema 4](PROJECT_FORMAT_SCHEMA_4.md), which also adds persistent per-region gain and linear fade envelopes.
 
 ## Purpose
 

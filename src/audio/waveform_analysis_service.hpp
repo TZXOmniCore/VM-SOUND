@@ -7,6 +7,8 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
+#include <string>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -28,6 +30,8 @@ struct WaveformAnalysisCompletion final {
     WaveformAnalysisJobState state{WaveformAnalysisJobState::Failed};
     std::optional<WaveformPyramid> waveform;
     std::optional<core::Error> error;
+    std::optional<core::Error> cache_warning;
+    bool cache_hit{false};
 };
 
 // A bounded single-worker service for waveform analysis. The worker owns no
@@ -36,6 +40,9 @@ struct WaveformAnalysisCompletion final {
 class WaveformAnalysisService final {
 public:
     explicit WaveformAnalysisService(std::size_t max_outstanding_jobs = 2U);
+    WaveformAnalysisService(
+        std::filesystem::path project_root,
+        std::size_t max_outstanding_jobs = 2U);
     ~WaveformAnalysisService();
 
     WaveformAnalysisService(const WaveformAnalysisService&) = delete;
@@ -44,6 +51,10 @@ public:
     WaveformAnalysisService& operator=(WaveformAnalysisService&&) = delete;
 
     [[nodiscard]] core::Result<WaveformAnalysisJobId> submit(
+        std::shared_ptr<const DecodedAudioClip> clip,
+        WaveformBuildOptions options = {});
+    [[nodiscard]] core::Result<WaveformAnalysisJobId> submit(
+        std::string asset_id,
         std::shared_ptr<const DecodedAudioClip> clip,
         WaveformBuildOptions options = {});
 
@@ -62,6 +73,7 @@ private:
     void worker_loop() noexcept;
 
     const std::size_t max_outstanding_jobs_;
+    std::filesystem::path project_root_;
     mutable std::mutex mutex_;
     std::condition_variable condition_;
     std::vector<std::shared_ptr<Job>> pending_;

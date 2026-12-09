@@ -17,7 +17,7 @@ The service does not call UI callbacks and does not depend on AudioEngine. `Audi
 
 ## Cancellation and shutdown
 
-cancel(job_id) requests cooperative cancellation for an active or queued job. cancel_all() requests cancellation for all accepted work. The waveform builder checks its stop token during source validation, base peak scanning and coarser-level reduction. The service reports a Cancelled terminal state and does not expose partial waveform data. Destruction requests cancellation, wakes the worker and joins it before releasing service-owned state.
+cancel(job_id) requests cooperative cancellation for an active or queued job. cancel_all() requests cancellation for all accepted work. The waveform builder checks its stop token during source validation, base peak scanning and coarser-level reduction. The cache store also checks cancellation while hashing decoded PCM, reading/checksumming cache files, parsing peak levels, serializing peaks, writing in bounded chunks and pruning older entries. A cancelled cache write removes its temporary file when cancellation occurs before final rename. The service reports a Cancelled terminal state and does not expose partial waveform data. Destruction requests cancellation, wakes the worker and joins it before releasing service-owned state.
 
 ## Result delivery
 

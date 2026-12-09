@@ -1,6 +1,8 @@
 #include "audio/waveform_analysis_service.hpp"
 
 #include <algorithm>
+#include <exception>
+#include <string>
 #include <stdexcept>
 #include <stop_token>
 #include <utility>
@@ -165,16 +167,28 @@ void WaveformAnalysisService::worker_loop() noexcept {
         if (job->cancellation.stop_requested()) {
             completion.state = WaveformAnalysisJobState::Cancelled;
         } else {
-            auto result = build_waveform_pyramid(
-                *job->clip, job->options, job->cancellation.get_token());
-            if (job->cancellation.stop_requested()) {
-                completion.state = WaveformAnalysisJobState::Cancelled;
-            } else if (result) {
-                completion.state = WaveformAnalysisJobState::Completed;
-                completion.waveform.emplace(std::move(result).value());
-            } else {
+            try {
+                auto result = build_waveform_pyramid(
+                    *job->clip, job->options, job->cancellation.get_token());
+                if (job->cancellation.stop_requested()) {
+                    completion.state = WaveformAnalysisJobState::Cancelled;
+                } else if (result) {
+                    completion.state = WaveformAnalysisJobState::Completed;
+                    completion.waveform.emplace(std::move(result).value());
+                } else {
+                    completion.state = WaveformAnalysisJobState::Failed;
+                    completion.error.emplace(result.error());
+                }
+            } catch (const std::exception& exception) {
                 completion.state = WaveformAnalysisJobState::Failed;
-                completion.error.emplace(result.error());
+                completion.error.emplace(core::Error{
+                    core::ErrorCode::Internal,
+                    std::string("Waveform worker failed: ") + exception.what()});
+            } catch (...) {
+                completion.state = WaveformAnalysisJobState::Failed;
+                completion.error.emplace(core::Error{
+                    core::ErrorCode::Internal,
+                    "Waveform worker failed with an unknown exception."});
             }
         }
 

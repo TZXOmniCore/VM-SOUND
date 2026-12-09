@@ -116,6 +116,62 @@ void append_chunk(
     return file;
 }
 
+
+void append_be_u16(std::vector<std::uint8_t>& bytes, std::uint16_t value) {
+    bytes.push_back(static_cast<std::uint8_t>((value >> 8U) & 0xFFU));
+    bytes.push_back(static_cast<std::uint8_t>(value & 0xFFU));
+}
+
+void append_be_u32(std::vector<std::uint8_t>& bytes, std::uint32_t value) {
+    bytes.push_back(static_cast<std::uint8_t>((value >> 24U) & 0xFFU));
+    bytes.push_back(static_cast<std::uint8_t>((value >> 16U) & 0xFFU));
+    bytes.push_back(static_cast<std::uint8_t>((value >> 8U) & 0xFFU));
+    bytes.push_back(static_cast<std::uint8_t>(value & 0xFFU));
+}
+
+void append_aiff_chunk(
+    std::vector<std::uint8_t>& destination,
+    const char* tag,
+    const std::vector<std::uint8_t>& payload) {
+    append_tag(destination, tag);
+    append_be_u32(destination, static_cast<std::uint32_t>(payload.size()));
+    destination.insert(destination.end(), payload.begin(), payload.end());
+    if ((payload.size() & 1U) != 0U) destination.push_back(0U);
+}
+
+[[nodiscard]] std::vector<std::uint8_t> make_pcm16_mono_aiff(
+    const std::array<std::int16_t, 4U>& samples) {
+    std::vector<std::uint8_t> common;
+    append_be_u16(common, 1U);
+    append_be_u32(common, static_cast<std::uint32_t>(samples.size()));
+    append_be_u16(common, 16U);
+    append_be_u16(common, 0x400EU);
+    constexpr std::uint64_t sample_rate_mantissa = 0xBB80000000000000ULL;
+    for (std::uint32_t index = 0U; index < 8U; ++index) {
+        const auto shift = (7U - index) * 8U;
+        common.push_back(static_cast<std::uint8_t>(
+            (sample_rate_mantissa >> shift) & 0xFFU));
+    }
+
+    std::vector<std::uint8_t> sound;
+    append_be_u32(sound, 0U); // SSND offset
+    append_be_u32(sound, 0U); // Unblocked PCM
+    for (const auto sample : samples) {
+        append_be_u16(sound, static_cast<std::uint16_t>(sample));
+    }
+
+    std::vector<std::uint8_t> form;
+    append_tag(form, "AIFF");
+    append_aiff_chunk(form, "COMM", common);
+    append_aiff_chunk(form, "SSND", sound);
+
+    std::vector<std::uint8_t> file;
+    append_tag(file, "FORM");
+    append_be_u32(file, static_cast<std::uint32_t>(form.size()));
+    file.insert(file.end(), form.begin(), form.end());
+    return file;
+}
+
 struct TemporaryProject final {
     TemporaryProject() {
 #ifdef _WIN32
@@ -747,4 +803,67 @@ TEST_CASE("AudioApplication WAV import rejects unsupported, invalid, oversized a
     REQUIRE(application->media_asset_count() == 1U);
     REQUIRE(application->stop());
     REQUIRE(std::filesystem::is_empty(import_directory));
+}
+
+
+TEST_CASE("AudioApplication imports AIFF media through the generic asset pipeline and plays it") {
+    TemporaryProject temporary;
+    const auto project_file = temporary.create_project_file();
+    const auto import_source = temporary.root / "incoming.AIFF";
+    const auto aiff = make_pcm16_mono_aiff({16384, -16384, 8192, -8192});
+    {
+        std::ofstream stream(import_source, std::ios::binary | std::ios::trunc);
+        REQUIRE(stream.good());
+        stream.write(
+            reinterpret_cast<const char*>(aiff.data()),
+            static_cast<std::streamsize>(aiff.size()));
+        REQUIRE(stream.good());
+    }
+
+    auto opened = vmsound::app::AudioApplication::create_for_project(
+        std::make_unique<TestAudioBackend>(),
+        project_file,
+        vmsound::audio::AudioDeviceConfig{48000.0, 16U, 0U, 2U});
+    REQUIRE(opened);
+    auto application = std::move(opened).value();
+
+    const auto imported = application->import_audio_asset(import_source);
+    REQUIRE(imported);
+    REQUIRE(imported.value().relative_path.ends_with(".aiff"));
+    REQUIRE(imported.value().source_sample_rate == 48000U);
+    REQUIRE(imported.value().channels == 1U);
+    REQUIRE(imported.value().duration_seconds == 4.0 / 48000.0);
+    REQUIRE(std::filesystem::is_regular_file(
+        temporary.root / std::filesystem::path(imported.value().relative_path)));
+
+    REQUIRE(application->add_timeline_region(
+        "track-main",
+        {"region-aiff", imported.value().id, 16U, 0U, 4U}));
+    REQUIRE(application->save_project());
+    application.reset();
+
+    auto backend = std::make_unique<TestAudioBackend>();
+    auto* backend_view = backend.get();
+    auto reopened = vmsound::app::AudioApplication::create_for_project(
+        std::move(backend),
+        project_file,
+        vmsound::audio::AudioDeviceConfig{48000.0, 16U, 0U, 2U});
+    REQUIRE(reopened);
+    application = std::move(reopened).value();
+    REQUIRE(application->media_asset_count() == 2U);
+    REQUIRE(application->track_region("track-main", "region-aiff")->asset_id ==
+            imported.value().id);
+
+    REQUIRE(application->start());
+    REQUIRE(application->seek_track_to_frame("track-main", 16U));
+    REQUIRE(application->play_track("track-main"));
+    std::array<float, 4U> left{};
+    std::array<float, 4U> right{};
+    std::array<float*, 2U> outputs{left.data(), right.data()};
+    backend_view->render({nullptr, outputs.data(), 0U, 2U, 4U});
+    REQUIRE(left[0] > 0.1F);
+    REQUIRE(left[1] < -0.1F);
+    REQUIRE(left[2] > 0.04F);
+    REQUIRE(left[3] < -0.04F);
+    REQUIRE(application->stop());
 }

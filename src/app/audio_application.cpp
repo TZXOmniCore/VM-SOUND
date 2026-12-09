@@ -5,6 +5,9 @@
 #include "projects/project_store.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <cctype>
+#include <chrono>
 #include <cmath>
 #include <exception>
 #include <string>
@@ -36,6 +39,55 @@ namespace {
     }
     return core::Result<std::filesystem::path>::success(std::move(canonical));
 }
+
+
+std::atomic<std::uint64_t> g_media_import_sequence{0U};
+
+[[nodiscard]] bool is_path_within_root(
+    const std::filesystem::path& candidate,
+    const std::filesystem::path& canonical_root) {
+    const auto relative = candidate.lexically_relative(canonical_root);
+    if (relative.empty() || relative.is_absolute() ||
+        relative.has_root_name() || relative.has_root_directory()) {
+        return false;
+    }
+    for (const auto& component : relative) {
+        if (component == "..") return false;
+    }
+    return true;
+}
+
+[[nodiscard]] bool has_wav_extension(const std::filesystem::path& path) {
+    auto extension = path.extension().string();
+    std::transform(
+        extension.begin(), extension.end(), extension.begin(),
+        [](unsigned char character) {
+            return static_cast<char>(std::tolower(character));
+        });
+    return extension == ".wav";
+}
+
+class ScopedImportedMediaFile final {
+public:
+    explicit ScopedImportedMediaFile(std::filesystem::path path)
+        : path_(std::move(path)) {}
+
+    ScopedImportedMediaFile(const ScopedImportedMediaFile&) = delete;
+    ScopedImportedMediaFile& operator=(const ScopedImportedMediaFile&) = delete;
+
+    ~ScopedImportedMediaFile() {
+        if (!committed_ && !path_.empty()) {
+            std::error_code ignored;
+            std::filesystem::remove(path_, ignored);
+        }
+    }
+
+    void commit() noexcept { committed_ = true; }
+
+private:
+    std::filesystem::path path_;
+    bool committed_{false};
+};
 
 } // namespace
 
@@ -297,6 +349,214 @@ core::Result<void> AudioApplication::replace_project(
         return core::Result<void>::failure(
             core::ErrorCode::Internal,
             "Unable to replace project session due to an unknown exception.");
+    }
+}
+
+
+core::Result<projects::MediaAssetReference> AudioApplication::import_wav_asset(
+    const std::filesystem::path& source_file,
+    audio::WavDecodeOptions decode_options,
+    std::size_t max_total_decoded_bytes) {
+    if (!project_document_ || project_file_.empty()) {
+        return core::Result<projects::MediaAssetReference>::failure(
+            core::ErrorCode::InvalidState,
+            "A loaded project is required before importing media.");
+    }
+    if (application_.state() != core::ApplicationState::Stopped ||
+        audio_state() != audio::AudioEngineState::Stopped) {
+        return core::Result<projects::MediaAssetReference>::failure(
+            core::ErrorCode::InvalidState,
+            "Stop the application and audio engine before importing media.");
+    }
+    if (source_file.empty() || !has_wav_extension(source_file)) {
+        return core::Result<projects::MediaAssetReference>::failure(
+            core::ErrorCode::InvalidArgument,
+            "Media import currently accepts WAV files only.");
+    }
+    if (max_total_decoded_bytes == 0U) {
+        return core::Result<projects::MediaAssetReference>::failure(
+            core::ErrorCode::InvalidArgument,
+            "The aggregate decoded-audio memory limit must be greater than zero.");
+    }
+
+    auto snapshot = snapshot_project_document();
+    if (!snapshot) {
+        return core::Result<projects::MediaAssetReference>::failure(
+            snapshot.error().code, snapshot.error().message);
+    }
+
+    try {
+        std::error_code error;
+        const auto canonical_source = std::filesystem::canonical(source_file, error);
+        if (error) {
+            return core::Result<projects::MediaAssetReference>::failure(
+                core::ErrorCode::Io,
+                "Unable to resolve the source WAV file: " + error.message());
+        }
+        if (!std::filesystem::is_regular_file(canonical_source, error) || error) {
+            return core::Result<projects::MediaAssetReference>::failure(
+                core::ErrorCode::Validation,
+                "The selected media source must be a regular file.");
+        }
+
+        const auto canonical_root = std::filesystem::canonical(
+            project_file_.parent_path(), error);
+        if (error || !std::filesystem::is_directory(canonical_root, error) || error) {
+            return core::Result<projects::MediaAssetReference>::failure(
+                core::ErrorCode::Io,
+                "Unable to resolve the active project media directory.");
+        }
+
+        const auto import_directory =
+            canonical_root / "Media" / "Imported";
+        std::filesystem::create_directories(import_directory, error);
+        if (error) {
+            return core::Result<projects::MediaAssetReference>::failure(
+                core::ErrorCode::Io,
+                "Unable to create the project import directory: " + error.message());
+        }
+
+        const auto canonical_import_directory =
+            std::filesystem::canonical(import_directory, error);
+        if (error || !std::filesystem::is_directory(
+                canonical_import_directory, error) || error) {
+            return core::Result<projects::MediaAssetReference>::failure(
+                core::ErrorCode::Io,
+                "Unable to resolve the project import directory.");
+        }
+        if (!is_path_within_root(canonical_import_directory, canonical_root)) {
+            return core::Result<projects::MediaAssetReference>::failure(
+                core::ErrorCode::Validation,
+                "The project import directory resolves outside the project root.");
+        }
+
+        auto document = std::move(snapshot).value();
+        std::string asset_id;
+        std::filesystem::path destination;
+        bool copied = false;
+
+        for (std::size_t attempt = 0U; attempt < 128U; ++attempt) {
+            const auto ticks = std::chrono::steady_clock::now()
+                .time_since_epoch().count();
+            const auto sequence = g_media_import_sequence.fetch_add(
+                1U, std::memory_order_relaxed);
+            asset_id = "asset-import-" + std::to_string(ticks) + "-" +
+                std::to_string(sequence);
+
+            const bool duplicate_id = std::any_of(
+                document.assets.begin(), document.assets.end(),
+                [&asset_id](const projects::MediaAssetReference& asset) {
+                    return asset.id == asset_id;
+                });
+            if (duplicate_id) continue;
+
+            destination = canonical_import_directory / (asset_id + ".wav");
+            error.clear();
+            const bool already_exists = std::filesystem::exists(destination, error);
+            if (error) {
+                return core::Result<projects::MediaAssetReference>::failure(
+                    core::ErrorCode::Io,
+                    "Unable to inspect the generated media destination: " + error.message());
+            }
+            if (already_exists) continue;
+
+            error.clear();
+            copied = std::filesystem::copy_file(
+                canonical_source,
+                destination,
+                std::filesystem::copy_options::none,
+                error);
+            if (copied) break;
+            if (error == std::errc::file_exists) continue;
+            return core::Result<projects::MediaAssetReference>::failure(
+                core::ErrorCode::Io,
+                "Unable to copy the WAV into the project: " + error.message());
+        }
+
+        if (!copied) {
+            return core::Result<projects::MediaAssetReference>::failure(
+                core::ErrorCode::Internal,
+                "Unable to allocate a unique project media asset name.");
+        }
+
+        ScopedImportedMediaFile staged_file(destination);
+
+        const auto canonical_destination =
+            std::filesystem::canonical(destination, error);
+        if (error || !is_path_within_root(canonical_destination, canonical_root) ||
+            !std::filesystem::is_regular_file(canonical_destination, error) || error) {
+            return core::Result<projects::MediaAssetReference>::failure(
+                core::ErrorCode::Validation,
+                "The imported media destination failed project-root containment checks.");
+        }
+
+        auto decoded = audio::decode_wav_file(canonical_destination, decode_options);
+        if (!decoded) {
+            return core::Result<projects::MediaAssetReference>::failure(
+                decoded.error().code,
+                "The selected file is not a supported WAV asset: " +
+                    decoded.error().message);
+        }
+        const auto& clip = decoded.value();
+        if (!clip.is_valid() || clip.channel_count == 0U || clip.channel_count > 2U) {
+            return core::Result<projects::MediaAssetReference>::failure(
+                core::ErrorCode::Validation,
+                "The current project playback graph accepts mono or stereo WAV assets only.");
+        }
+
+        const auto sample_count = clip.interleaved_samples.size();
+        if (sample_count > max_total_decoded_bytes / sizeof(float)) {
+            return core::Result<projects::MediaAssetReference>::failure(
+                core::ErrorCode::Validation,
+                "The imported WAV exceeds the configured aggregate decoded-audio memory limit.");
+        }
+
+        projects::MediaAssetReference imported_asset{
+            asset_id,
+            std::filesystem::path("Media") / "Imported" / (asset_id + ".wav")
+                .generic_string(),
+            clip.sample_rate,
+            clip.channel_count,
+            static_cast<double>(clip.frame_count) /
+                static_cast<double>(clip.sample_rate)
+        };
+
+        document.assets.push_back(imported_asset);
+        const auto validation = projects::ProjectCodec::validate(document);
+        if (!validation) {
+            return core::Result<projects::MediaAssetReference>::failure(
+                validation.error().code, validation.error().message);
+        }
+
+        if (application_.state() != core::ApplicationState::Stopped ||
+            audio_state() != audio::AudioEngineState::Stopped) {
+            return core::Result<projects::MediaAssetReference>::failure(
+                core::ErrorCode::InvalidState,
+                "The audio engine started while the WAV import was being prepared.");
+        }
+
+        // The newly registered asset is not yet referenced by a timeline
+        // region, so the active audio graph does not need rebuilding. When a
+        // region references it, rebuild_project_session() loads and validates
+        // this file with the normal project-root and aggregate-budget checks.
+        std::optional<projects::ProjectDocument> replacement_document(
+            std::move(document));
+        project_document_.swap(replacement_document);
+        staged_file.commit();
+        return core::Result<projects::MediaAssetReference>::success(
+            std::move(imported_asset));
+    } catch (const std::bad_alloc&) {
+        return core::Result<projects::MediaAssetReference>::failure(
+            core::ErrorCode::Internal,
+            "Insufficient memory while importing the WAV asset.");
+    } catch (const std::exception& exception) {
+        return core::Result<projects::MediaAssetReference>::failure(
+            core::ErrorCode::Internal,
+            std::string("WAV media import failed: ") + exception.what());
+    } catch (...) {
+        return core::Result<projects::MediaAssetReference>::failure(
+            core::ErrorCode::Internal,
+            "WAV media import failed with an unknown exception.");
     }
 }
 
@@ -1091,6 +1351,19 @@ std::optional<audio::TimelinePlaybackState> AudioApplication::track_playback_sta
     const auto* timeline = find_timeline_track(track_id);
     if (timeline == nullptr) return std::nullopt;
     return timeline->state();
+}
+
+
+std::optional<projects::MediaAssetReference> AudioApplication::media_asset(
+    std::string_view asset_id) const {
+    if (!project_document_) return std::nullopt;
+    const auto asset = std::find_if(
+        project_document_->assets.begin(), project_document_->assets.end(),
+        [asset_id](const projects::MediaAssetReference& item) {
+            return item.id == asset_id;
+        });
+    if (asset == project_document_->assets.end()) return std::nullopt;
+    return *asset;
 }
 
 core::ApplicationState AudioApplication::state() const noexcept {

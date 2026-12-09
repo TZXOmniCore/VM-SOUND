@@ -3,6 +3,7 @@
 #include "core/result.hpp"
 #include <cstddef>
 #include <cstdint>
+#include <stop_token>
 #include <vector>
 namespace vmsound::audio {
 struct WaveformPeak final { float minimum{0.0F}; float maximum{0.0F}; };
@@ -26,5 +27,7 @@ struct WaveformBuildOptions final {
 };
 // Offline/control-worker analysis only. Never call from an audio callback.
 [[nodiscard]] core::Result<WaveformPyramid> build_waveform_pyramid(
-    const DecodedAudioClip& clip, WaveformBuildOptions options = {});
+    const DecodedAudioClip& clip,
+    WaveformBuildOptions options = {},
+    std::stop_token cancellation = {});
 } // namespace vmsound::audio

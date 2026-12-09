@@ -128,9 +128,23 @@ void hash_u64(Sha256& hash, std::uint64_t value) noexcept {
     hash_u32(hash, options.max_levels);
     hash_u64(hash, static_cast<std::uint64_t>(options.max_peak_values));
 
+    // Batch canonical sample bytes so large clips are not hashed through
+    // millions of tiny update() calls.
+    std::array<std::byte, 4096U> sample_bytes{};
+    std::size_t buffered = 0U;
     for (const auto sample : clip.interleaved_samples) {
         const auto bits = std::bit_cast<std::uint32_t>(sample);
-        hash_u32(hash, bits);
+        for (std::size_t byte_index = 0U; byte_index < 4U; ++byte_index) {
+            sample_bytes[buffered++] = static_cast<std::byte>(
+                (bits >> (byte_index * 8U)) & 0xFFU);
+        }
+        if (buffered == sample_bytes.size()) {
+            hash.update(sample_bytes);
+            buffered = 0U;
+        }
+    }
+    if (buffered != 0U) {
+        hash.update(std::span<const std::byte>(sample_bytes.data(), buffered));
     }
     return hash.finish();
 }

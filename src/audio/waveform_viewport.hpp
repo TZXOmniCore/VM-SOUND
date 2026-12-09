@@ -18,7 +18,9 @@ struct WaveformViewport final {
     std::uint32_t channel_count{0U};
     std::uint64_t source_frame_count{0U};
     std::uint64_t start_frame{0U};
-    std::uint64_t end_frame{0U}; // Exclusive.
+    std::uint64_t end_frame{0U}; // Exclusive source-media frame.
+    std::uint64_t timeline_start_frame{0U}; // Set by the timeline-region adapter.
+    std::uint64_t timeline_end_frame{0U}; // Exclusive; zero for source-only viewports.
     std::uint64_t frames_per_peak{0U};
     std::size_t source_level_index{0U};
     std::size_t column_count{0U};

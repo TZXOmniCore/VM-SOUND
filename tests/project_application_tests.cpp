@@ -436,6 +436,19 @@ TEST_CASE("AudioApplication edits timeline regions transactionally and persists 
         {"region-second", "asset-main", 16U, 0U, 2U}));
     REQUIRE(application->track_region_count("track-main") == 2U);
     REQUIRE(application->track_duration_frames("track-main") == 18U);
+    REQUIRE(application->set_timeline_region_processing(
+        "track-main", "region-second", -6.0F, 1U, 1U));
+    const auto processed_region = application->track_region(
+        "track-main", "region-second");
+    REQUIRE(processed_region.has_value());
+    REQUIRE(processed_region->gain_db == -6.0F);
+    REQUIRE(processed_region->fade_in_frames == 1U);
+    REQUIRE(processed_region->fade_out_frames == 1U);
+
+    const auto overlapping_fades = application->set_timeline_region_processing(
+        "track-main", "region-second", 0.0F, 2U, 1U);
+    REQUIRE_FALSE(overlapping_fades);
+    REQUIRE(overlapping_fades.error().code == vmsound::core::ErrorCode::Validation);
 
     const auto duplicate_region = application->add_timeline_region(
         "track-main",
@@ -465,6 +478,10 @@ TEST_CASE("AudioApplication edits timeline regions transactionally and persists 
         {"region-live", "asset-main", 20U, 0U, 1U});
     REQUIRE_FALSE(edit_while_running);
     REQUIRE(edit_while_running.error().code == vmsound::core::ErrorCode::InvalidState);
+    const auto process_while_running = application->set_timeline_region_processing(
+        "track-main", "region-second", -3.0F, 0U, 0U);
+    REQUIRE_FALSE(process_while_running);
+    REQUIRE(process_while_running.error().code == vmsound::core::ErrorCode::InvalidState);
     REQUIRE(application->stop());
 
     REQUIRE(application->save_project());
@@ -475,6 +492,9 @@ TEST_CASE("AudioApplication edits timeline regions transactionally and persists 
     REQUIRE(saved.value().tracks.front().regions.front().timeline_start_frame == 16U);
     REQUIRE(saved.value().tracks.front().regions.front().source_start_frame == 0U);
     REQUIRE(saved.value().tracks.front().regions.front().length_frames == 2U);
+    REQUIRE(saved.value().tracks.front().regions.front().gain_db == -6.0F);
+    REQUIRE(saved.value().tracks.front().regions.front().fade_in_frames == 1U);
+    REQUIRE(saved.value().tracks.front().regions.front().fade_out_frames == 1U);
 
     application.reset();
     auto reopened = vmsound::app::AudioApplication::create_for_project(
@@ -488,6 +508,9 @@ TEST_CASE("AudioApplication edits timeline regions transactionally and persists 
         "track-main", "region-second");
     REQUIRE(persisted_region.has_value());
     REQUIRE(persisted_region->timeline_start_frame == 16U);
+    REQUIRE(persisted_region->gain_db == -6.0F);
+    REQUIRE(persisted_region->fade_in_frames == 1U);
+    REQUIRE(persisted_region->fade_out_frames == 1U);
 }
 
 TEST_CASE("AudioApplication creates renames removes and persists project tracks") {

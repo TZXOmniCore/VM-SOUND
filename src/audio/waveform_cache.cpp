@@ -15,6 +15,7 @@
 #include <limits>
 #include <new>
 #include <span>
+#include <stdexcept>
 #include <stop_token>
 #include <string>
 #include <system_error>

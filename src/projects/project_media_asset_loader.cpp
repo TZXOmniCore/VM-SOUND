@@ -95,7 +95,7 @@ using core::Result;
 Result<DecodedAudioAssetMap> ProjectMediaAssetLoader::load(
     const std::filesystem::path& project_root,
     const ProjectDocument& document,
-    audio::WavDecodeOptions options,
+    audio::AudioDecodeOptions options,
     std::size_t max_total_decoded_bytes) {
     try {
         const auto validation = ProjectCodec::validate(document);

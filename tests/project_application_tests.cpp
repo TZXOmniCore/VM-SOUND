@@ -900,5 +900,22 @@ TEST_CASE("AudioApplication schedules waveform analysis for decoded project medi
     REQUIRE(completion->waveform->channel_count == 1U);
     REQUIRE(completion->waveform->levels.size() == 2U);
     REQUIRE_FALSE(completion->error.has_value());
+    REQUIRE_FALSE(completion->cache_hit);
+    REQUIRE_FALSE(completion->cache_warning.has_value());
     REQUIRE_FALSE(application->cancel_waveform_analysis(request.value()));
+
+    // A second request for the same immutable media and analysis options
+    // must load the persisted pyramid rather than scanning the PCM again.
+    const auto cached_request = application->request_waveform_analysis(
+        "asset-main", vmsound::audio::WaveformBuildOptions{2U, 8U, 1024U});
+    REQUIRE(cached_request);
+    const auto cached_completion = application->wait_take_waveform_analysis(
+        std::chrono::seconds(5));
+    REQUIRE(cached_completion.has_value());
+    REQUIRE(cached_completion->id == cached_request.value());
+    REQUIRE(cached_completion->state ==
+        vmsound::audio::WaveformAnalysisJobState::Completed);
+    REQUIRE(cached_completion->waveform.has_value());
+    REQUIRE(cached_completion->cache_hit);
+    REQUIRE_FALSE(cached_completion->cache_warning.has_value());
 }

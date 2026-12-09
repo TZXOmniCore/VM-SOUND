@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <limits>
 #include <span>
+#include <string>
+#include <utility>
 #include <vector>
 
 using namespace vmsound::editor;
@@ -111,19 +113,21 @@ TEST_CASE("Timeline hit testing distinguishes clip body and both trim edges") {
 
 TEST_CASE("Timeline hit testing chooses nearest visible edge and topmost overlapping region") {
     const std::vector tracks{
-        make_track("track-a", {make_region("lower", 100U, 400U)}),
-        make_track("track-b", {make_region("upper", 200U, 200U)})
+        make_track("track-a", {
+            make_region("lower", 100U, 400U),
+            make_region("upper", 200U, 200U)
+        })
     };
     const auto layout = build_timeline_layout(tracks, request());
     REQUIRE(layout);
 
-    // Different tracks occupy different rows, so hit each target by row.
-    const auto upper = hit_test_timeline_region(layout.value(), 400.0F, 140.0F, 10.0F);
+    // Later project entries are drawn above earlier entries on the same track.
+    const auto upper = hit_test_timeline_region(layout.value(), 400.0F, 60.0F, 10.0F);
     REQUIRE(upper);
     REQUIRE(upper.value().has_value());
     REQUIRE(upper.value()->region_id == "upper");
 
-    const auto lower = hit_test_timeline_region(layout.value(), 400.0F, 60.0F, 10.0F);
+    const auto lower = hit_test_timeline_region(layout.value(), 250.0F, 60.0F, 10.0F);
     REQUIRE(lower);
     REQUIRE(lower.value().has_value());
     REQUIRE(lower.value()->region_id == "lower");
@@ -135,7 +139,7 @@ TEST_CASE("Timeline hit testing chooses nearest visible edge and topmost overlap
     const auto short_layout = build_timeline_layout(short_tracks, request());
     REQUIRE(short_layout);
     const auto nearest = hit_test_timeline_region(
-        short_layout.value(), 152.0F, 60.0F, 4.0F);
+        short_layout.value(), 203.0F, 60.0F, 4.0F);
     REQUIRE(nearest);
     REQUIRE(nearest.value().has_value());
     REQUIRE(nearest.value()->part == TimelineHitPart::EndEdge);

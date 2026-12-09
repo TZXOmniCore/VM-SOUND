@@ -658,6 +658,59 @@ core::Result<void> AudioApplication::update_timeline_region(
     return rebuild_project_session(std::move(document));
 }
 
+core::Result<void> AudioApplication::set_timeline_region_processing(
+    std::string_view track_id,
+    std::string_view region_id,
+    float gain_db,
+    std::uint64_t fade_in_frames,
+    std::uint64_t fade_out_frames) {
+    if (application_.state() != core::ApplicationState::Stopped ||
+        audio_state() != audio::AudioEngineState::Stopped) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "Stop the application and audio engine before editing clip processing.");
+    }
+
+    if (!std::isfinite(gain_db) || gain_db < -90.0F || gain_db > 12.0F) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Validation,
+            "Clip region gain must be finite and within [-90, +12] dB.");
+    }
+
+    auto snapshot = snapshot_project_document();
+    if (!snapshot) {
+        return core::Result<void>::failure(
+            snapshot.error().code, snapshot.error().message);
+    }
+    auto document = std::move(snapshot).value();
+    const auto track = std::find_if(
+        document.tracks.begin(), document.tracks.end(),
+        [track_id](const projects::TrackDefinition& item) {
+            return item.id == track_id;
+        });
+    if (track == document.tracks.end()) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidArgument,
+            "The requested project track ID does not exist.");
+    }
+
+    const auto region = std::find_if(
+        track->regions.begin(), track->regions.end(),
+        [region_id](const projects::ClipRegionDefinition& item) {
+            return item.id == region_id;
+        });
+    if (region == track->regions.end()) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidArgument,
+            "The requested timeline region ID does not exist on this track.");
+    }
+
+    region->gain_db = gain_db;
+    region->fade_in_frames = fade_in_frames;
+    region->fade_out_frames = fade_out_frames;
+    return rebuild_project_session(std::move(document));
+}
+
 core::Result<void> AudioApplication::remove_timeline_region(
     std::string_view track_id,
     std::string_view region_id) {

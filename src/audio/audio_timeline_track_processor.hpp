@@ -48,7 +48,10 @@ public:
         std::shared_ptr<const DecodedAudioClip> clip,
         std::uint64_t timeline_start_frame,
         std::uint64_t source_start_frame,
-        std::uint64_t timeline_length_frames);
+        std::uint64_t timeline_length_frames,
+        float gain_db = 0.0F,
+        std::uint64_t fade_in_frames = 0U,
+        std::uint64_t fade_out_frames = 0U);
 
     [[nodiscard]] core::Result<void> remove_region(std::size_t index);
 
@@ -89,6 +92,9 @@ private:
         std::uint64_t timeline_start_frame{0U};
         std::uint64_t source_start_frame{0U};
         std::uint64_t timeline_length_frames{0U};
+        float gain_linear{1.0F};
+        std::uint64_t fade_in_frames{0U};
+        std::uint64_t fade_out_frames{0U};
         std::array<std::vector<float>, 2U> scratch;
         std::array<float*, 2U> output_channels{nullptr, nullptr};
     };

@@ -17,6 +17,8 @@ This pyramid lets a timeline renderer select a resolution appropriate to its hor
 - Selects the coarsest available pyramid level whose bucket width does not exceed the viewport's average frames-per-pixel. If the base bucket is already wider than a pixel at extreme zoom-in, it is reused conservatively.
 - Aggregates every selected source bucket intersecting each pixel's frame interval, preserving peaks at column boundaries and across stereo channels.
 - Uses integer frame partitioning; when there are more display pixels than source frames, source-frame buckets are repeated rather than returning undefined/empty columns.
+- `build_timeline_region_waveform_viewport` accepts a region's timeline start, source start, timeline length, project sample rate and an already-clipped visible timeline interval. It maps project frames into decoded source frames using the source clip's sample rate, floors the inclusive start and ceils the exclusive end, and validates the complete region against the decoded asset before preparing columns.
+- The rate conversion avoids floating-point drift and multiplication overflow by splitting the integer multiply/divide into quotient and remainder components. Project timeline coordinates are capped at the same 2^52-frame bound used by the timeline processor.
 - Rejects empty/out-of-range frame windows, malformed pyramid layouts, invalid peak values and widths above 32,768 columns.
 - Returns column-major, channel-minor data with the chosen LOD index and source bucket width so a renderer can draw without touching decoded PCM.
 
@@ -32,4 +34,4 @@ The adapter is a control/UI-thread operation. It allocates its output and is not
 
 ## Current boundary
 
-This module produces waveform data and supports cooperative cancellation through a stop token. `WaveformAnalysisService` in [WAVEFORM_ANALYSIS_SERVICE.md](WAVEFORM_ANALYSIS_SERVICE.md) runs analysis on a dedicated bounded worker and delivers terminal results to the control thread. `WaveformCacheStore` persists derived waveform peaks under the project cache directory; see [WAVEFORM_CACHE.md](WAVEFORM_CACHE.md). The new viewport adapter performs LOD selection and column reduction, but does not yet draw a waveform or bind to a GUI timeline component.
+This module produces waveform data and supports cooperative cancellation through a stop token. `WaveformAnalysisService` in [WAVEFORM_ANALYSIS_SERVICE.md](WAVEFORM_ANALYSIS_SERVICE.md) runs analysis on a dedicated bounded worker and delivers terminal results to the control thread. `WaveformCacheStore` persists derived waveform peaks under the project cache directory; see [WAVEFORM_CACHE.md](WAVEFORM_CACHE.md). The viewport adapter now performs LOD selection, source-frame column reduction and timeline-region-to-source-frame mapping, but does not yet draw a waveform or bind to a GUI timeline component.

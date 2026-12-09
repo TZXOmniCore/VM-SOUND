@@ -35,13 +35,15 @@ struct WaveformAnalysisService::Job final {
 
 WaveformAnalysisService::WaveformAnalysisService(
     std::size_t max_outstanding_jobs)
-    : WaveformAnalysisService(std::filesystem::path{}, max_outstanding_jobs) {}
+    : WaveformAnalysisService(std::filesystem::path{}, max_outstanding_jobs, 0U) {}
 
 WaveformAnalysisService::WaveformAnalysisService(
     std::filesystem::path project_root,
-    std::size_t max_outstanding_jobs)
+    std::size_t max_outstanding_jobs,
+    std::uint64_t project_generation)
     : max_outstanding_jobs_(max_outstanding_jobs),
-      project_root_(std::move(project_root)) {
+      project_root_(std::move(project_root)),
+      project_generation_(project_generation) {
     if (max_outstanding_jobs_ == 0U || max_outstanding_jobs_ > 64U) {
         throw std::invalid_argument(
             "Waveform analysis service capacity must be between 1 and 64 jobs.");
@@ -191,6 +193,7 @@ void WaveformAnalysisService::worker_loop() noexcept {
 
         WaveformAnalysisCompletion completion;
         completion.id = job->id;
+        completion.project_generation = project_generation_;
         // Transfer the already-owned identifier without allocating inside this
         // noexcept worker loop; cache operations use the completion's copy.
         completion.asset_id = std::move(job->asset_id);

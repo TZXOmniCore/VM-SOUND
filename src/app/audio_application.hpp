@@ -57,8 +57,14 @@ public:
     [[nodiscard]] core::Result<void> start();
     [[nodiscard]] core::Result<void> stop();
     [[nodiscard]] core::Result<void> save_project();
-    // Copies and validates a WAV into Media/Imported, then registers its metadata
-    // in the current stopped project. Persist the project with save_project().
+    // Copies and validates supported uncompressed media into Media/Imported,
+    // then registers metadata in the current stopped project. Persist with save_project().
+    [[nodiscard]] core::Result<projects::MediaAssetReference> import_audio_asset(
+        const std::filesystem::path& source_file,
+        audio::AudioDecodeOptions decode_options = {},
+        std::size_t max_total_decoded_bytes =
+            projects::ProjectMediaAssetLoader::default_max_total_decoded_bytes);
+    // Compatibility entry point restricted to WAV.
     [[nodiscard]] core::Result<projects::MediaAssetReference> import_wav_asset(
         const std::filesystem::path& source_file,
         audio::WavDecodeOptions decode_options = {},

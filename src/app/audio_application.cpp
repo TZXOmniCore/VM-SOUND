@@ -1435,6 +1435,77 @@ std::optional<projects::MediaAssetReference> AudioApplication::media_asset(
     return *asset;
 }
 
+core::Result<audio::WaveformViewport>
+AudioApplication::build_region_waveform_viewport(
+    std::string_view track_id,
+    std::string_view region_id,
+    std::uint64_t visible_timeline_start_frame,
+    std::uint64_t visible_timeline_end_frame,
+    std::size_t pixel_width,
+    const audio::WaveformPyramid& waveform) const {
+    if (!project_document_) {
+        return core::Result<audio::WaveformViewport>::failure(
+            core::ErrorCode::InvalidState,
+            "A project must be open before preparing a timeline waveform viewport.");
+    }
+    if (track_id.empty() || region_id.empty()) {
+        return core::Result<audio::WaveformViewport>::failure(
+            core::ErrorCode::InvalidArgument,
+            "Stable track and region IDs are required for a timeline waveform viewport.");
+    }
+
+    const auto track = std::find_if(
+        project_document_->tracks.begin(), project_document_->tracks.end(),
+        [track_id](const projects::TrackDefinition& item) {
+            return item.id == track_id;
+        });
+    if (track == project_document_->tracks.end()) {
+        return core::Result<audio::WaveformViewport>::failure(
+            core::ErrorCode::InvalidArgument,
+            "The requested timeline waveform track does not exist.");
+    }
+
+    const auto region = std::find_if(
+        track->regions.begin(), track->regions.end(),
+        [region_id](const projects::ClipRegionDefinition& item) {
+            return item.id == region_id;
+        });
+    if (region == track->regions.end()) {
+        return core::Result<audio::WaveformViewport>::failure(
+            core::ErrorCode::InvalidArgument,
+            "The requested timeline waveform region does not exist on this track.");
+    }
+
+    const auto decoded_asset = decoded_assets_.find(region->asset_id);
+    if (decoded_asset == decoded_assets_.end() || !decoded_asset->second) {
+        return core::Result<audio::WaveformViewport>::failure(
+            core::ErrorCode::InvalidState,
+            "The timeline region's media asset is not decoded in the active project.");
+    }
+
+    const auto& clip = *decoded_asset->second;
+    if (!clip.is_valid() ||
+        waveform.sample_rate != clip.sample_rate ||
+        waveform.channel_count != clip.channel_count ||
+        waveform.frame_count != static_cast<std::uint64_t>(clip.frame_count)) {
+        return core::Result<audio::WaveformViewport>::failure(
+            core::ErrorCode::Validation,
+            "Waveform analysis metadata does not match the decoded media referenced by this region.");
+    }
+
+    return audio::build_timeline_region_waveform_viewport(
+        waveform,
+        {
+            project_document_->settings.sample_rate,
+            region->timeline_start_frame,
+            region->source_start_frame,
+            region->length_frames,
+            visible_timeline_start_frame,
+            visible_timeline_end_frame,
+            pixel_width
+        });
+}
+
 core::Result<audio::WaveformAnalysisJobId>
 AudioApplication::request_waveform_analysis(
     std::string_view asset_id,

@@ -191,6 +191,7 @@ void WaveformAnalysisService::worker_loop() noexcept {
 
         WaveformAnalysisCompletion completion;
         completion.id = job->id;
+        completion.asset_id = job->asset_id;
         if (job->cancellation.stop_requested()) {
             completion.state = WaveformAnalysisJobState::Cancelled;
         } else {

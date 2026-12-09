@@ -358,6 +358,19 @@ core::Result<projects::MediaAssetReference> AudioApplication::import_wav_asset(
     const std::filesystem::path& source_file,
     audio::WavDecodeOptions decode_options,
     std::size_t max_total_decoded_bytes) {
+    if (!audio::is_wav_file_extension(source_file)) {
+        return core::Result<projects::MediaAssetReference>::failure(
+            core::ErrorCode::InvalidArgument,
+            "The WAV-only import entry point requires a .wav file.");
+    }
+    return import_audio_asset(
+        source_file, decode_options, max_total_decoded_bytes);
+}
+
+core::Result<projects::MediaAssetReference> AudioApplication::import_audio_asset(
+    const std::filesystem::path& source_file,
+    audio::WavDecodeOptions decode_options,
+    std::size_t max_total_decoded_bytes) {
     if (!project_document_ || project_file_.empty()) {
         return core::Result<projects::MediaAssetReference>::failure(
             core::ErrorCode::InvalidState,
@@ -369,11 +382,19 @@ core::Result<projects::MediaAssetReference> AudioApplication::import_wav_asset(
             core::ErrorCode::InvalidState,
             "Stop the application and audio engine before importing media.");
     }
-    if (source_file.empty() || !has_wav_extension(source_file)) {
+    if (source_file.empty() ||
+        !audio::is_supported_audio_file_extension(source_file)) {
         return core::Result<projects::MediaAssetReference>::failure(
             core::ErrorCode::InvalidArgument,
-            "Media import currently accepts WAV files only.");
+            "Media import accepts WAV or uncompressed AIFF (.aif/.aiff) files only.");
     }
+    auto normalized_extension = source_file.extension().string();
+    std::transform(
+        normalized_extension.begin(), normalized_extension.end(),
+        normalized_extension.begin(),
+        [](unsigned char character) {
+            return static_cast<char>(std::tolower(character));
+        });
     if (max_total_decoded_bytes == 0U) {
         return core::Result<projects::MediaAssetReference>::failure(
             core::ErrorCode::InvalidArgument,
@@ -391,7 +412,7 @@ core::Result<projects::MediaAssetReference> AudioApplication::import_wav_asset(
         decode_options.max_channels == 0U || decode_options.max_channels > 64U) {
         return core::Result<projects::MediaAssetReference>::failure(
             core::ErrorCode::InvalidArgument,
-            "WAV decoder limits must be non-zero and max_channels cannot exceed 64.");
+            "Audio decoder limits must be non-zero and max_channels cannot exceed 64.");
     }
 
     try {
@@ -400,7 +421,7 @@ core::Result<projects::MediaAssetReference> AudioApplication::import_wav_asset(
         if (error) {
             return core::Result<projects::MediaAssetReference>::failure(
                 core::ErrorCode::Io,
-                "Unable to resolve the source WAV file: " + error.message());
+                "Unable to resolve the source audio file: " + error.message());
         }
         if (!std::filesystem::is_regular_file(canonical_source, error) || error) {
             return core::Result<projects::MediaAssetReference>::failure(
@@ -411,7 +432,7 @@ core::Result<projects::MediaAssetReference> AudioApplication::import_wav_asset(
         if (error) {
             return core::Result<projects::MediaAssetReference>::failure(
                 core::ErrorCode::Io,
-                "Unable to inspect the source WAV file size: " + error.message());
+                "Unable to inspect the source audio file size: " + error.message());
         }
         if (source_size > decode_options.max_file_bytes) {
             return core::Result<projects::MediaAssetReference>::failure(
@@ -470,7 +491,7 @@ core::Result<projects::MediaAssetReference> AudioApplication::import_wav_asset(
                 });
             if (duplicate_id) continue;
 
-            destination = canonical_import_directory / (asset_id + ".wav");
+            destination = canonical_import_directory / (asset_id + normalized_extension);
             error.clear();
             const bool already_exists = std::filesystem::exists(destination, error);
             if (error) {
@@ -490,7 +511,7 @@ core::Result<projects::MediaAssetReference> AudioApplication::import_wav_asset(
             if (error == std::errc::file_exists) continue;
             return core::Result<projects::MediaAssetReference>::failure(
                 core::ErrorCode::Io,
-                "Unable to copy the WAV into the project: " + error.message());
+                "Unable to copy the audio into the project: " + error.message());
         }
 
         if (!copied) {
@@ -515,21 +536,21 @@ core::Result<projects::MediaAssetReference> AudioApplication::import_wav_asset(
             copied_size > decode_options.max_file_bytes) {
             return core::Result<projects::MediaAssetReference>::failure(
                 core::ErrorCode::Validation,
-                "The source WAV changed during import or the copied file exceeds its size limit.");
+                "The source audio file changed during import or the copied file exceeds its size limit.");
         }
 
-        auto decoded = audio::decode_wav_file(canonical_destination, decode_options);
+        auto decoded = audio::decode_audio_file(canonical_destination, decode_options);
         if (!decoded) {
             return core::Result<projects::MediaAssetReference>::failure(
                 decoded.error().code,
-                "The selected file is not a supported WAV asset: " +
+                "The selected file is not a supported audio asset: " +
                     decoded.error().message);
         }
         const auto& clip = decoded.value();
         if (!clip.is_valid() || clip.channel_count == 0U || clip.channel_count > 2U) {
             return core::Result<projects::MediaAssetReference>::failure(
                 core::ErrorCode::Validation,
-                "The current project playback graph accepts mono or stereo WAV assets only.");
+                "The current project playback graph accepts mono or stereo decoded audio only.");
         }
 
         std::size_t existing_decoded_bytes = 0U;
@@ -557,13 +578,13 @@ core::Result<projects::MediaAssetReference> AudioApplication::import_wav_asset(
         if (sample_count > remaining_decoded_bytes / sizeof(float)) {
             return core::Result<projects::MediaAssetReference>::failure(
                 core::ErrorCode::Validation,
-                "The imported WAV exceeds the configured aggregate decoded-audio memory limit.");
+                "The imported audio exceeds the configured aggregate decoded-audio memory limit.");
         }
 
         projects::MediaAssetReference imported_asset{
             asset_id,
             (std::filesystem::path("Media") / "Imported" /
-                (asset_id + ".wav")).generic_string(),
+                (asset_id + normalized_extension)).generic_string(),
             clip.sample_rate,
             clip.channel_count,
             static_cast<double>(clip.frame_count) /
@@ -581,7 +602,7 @@ core::Result<projects::MediaAssetReference> AudioApplication::import_wav_asset(
             audio_state() != audio::AudioEngineState::Stopped) {
             return core::Result<projects::MediaAssetReference>::failure(
                 core::ErrorCode::InvalidState,
-                "The audio engine started while the WAV import was being prepared.");
+                "The audio engine started while the media import was being prepared.");
         }
 
         // The newly registered asset is not yet referenced by a timeline
@@ -597,15 +618,15 @@ core::Result<projects::MediaAssetReference> AudioApplication::import_wav_asset(
     } catch (const std::bad_alloc&) {
         return core::Result<projects::MediaAssetReference>::failure(
             core::ErrorCode::Internal,
-            "Insufficient memory while importing the WAV asset.");
+            "Insufficient memory while importing the audio asset.");
     } catch (const std::exception& exception) {
         return core::Result<projects::MediaAssetReference>::failure(
             core::ErrorCode::Internal,
-            std::string("WAV media import failed: ") + exception.what());
+            std::string("Audio media import failed: ") + exception.what());
     } catch (...) {
         return core::Result<projects::MediaAssetReference>::failure(
             core::ErrorCode::Internal,
-            "WAV media import failed with an unknown exception.");
+            "Audio media import failed with an unknown exception.");
     }
 }
 

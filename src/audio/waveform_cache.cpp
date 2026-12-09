@@ -384,18 +384,27 @@ core::Result<std::optional<WaveformPyramid>> WaveformCacheStore::load(
     std::string_view asset_id,
     const DecodedAudioClip& clip,
     WaveformBuildOptions options,
-    WaveformCacheLimits limits) {
+    WaveformCacheLimits limits,
+    std::stop_token cancellation) {
+    if (cancellation.stop_requested()) {
+        return core::Result<std::optional<WaveformPyramid>>::failure(
+            core::ErrorCode::InvalidState, "Waveform cache load was cancelled.");
+    }
     const auto limits_valid = validate_limits(options, limits);
     if (!limits_valid) {
         return core::Result<std::optional<WaveformPyramid>>::failure(
             limits_valid.error().code, limits_valid.error().message);
     }
-    auto resolved = resolve_cache_file(project_root, asset_id, clip, options);
+    auto resolved = resolve_cache_file(project_root, asset_id, clip, options, cancellation);
     if (!resolved) {
         return core::Result<std::optional<WaveformPyramid>>::failure(
             resolved.error().code, resolved.error().message);
     }
 
+    if (cancellation.stop_requested()) {
+        return core::Result<std::optional<WaveformPyramid>>::failure(
+            core::ErrorCode::InvalidState, "Waveform cache load was cancelled.");
+    }
     const auto path = resolved.value().path;
     std::error_code error;
     const auto status = std::filesystem::symlink_status(path, error);
@@ -444,23 +453,44 @@ core::Result<std::optional<WaveformPyramid>> WaveformCacheStore::load(
                 core::ErrorCode::Io, "Unable to open waveform cache file.");
         }
         std::vector<std::byte> bytes(static_cast<std::size_t>(file_size));
-        stream.read(reinterpret_cast<char*>(bytes.data()),
-            static_cast<std::streamsize>(bytes.size()));
-        if (!stream || stream.gcount() != static_cast<std::streamsize>(bytes.size())) {
-            const auto removed = remove_invalid_cache(path);
-            if (!removed) {
+        constexpr std::size_t read_chunk_size = 1024U * 1024U;
+        std::size_t read_offset = 0U;
+        while (read_offset < bytes.size()) {
+            if (cancellation.stop_requested()) {
                 return core::Result<std::optional<WaveformPyramid>>::failure(
-                    removed.error().code, removed.error().message);
+                    core::ErrorCode::InvalidState, "Waveform cache load was cancelled.");
             }
-            return core::Result<std::optional<WaveformPyramid>>::success(std::nullopt);
+            const auto chunk_size = std::min(
+                read_chunk_size, bytes.size() - read_offset);
+            stream.read(
+                reinterpret_cast<char*>(bytes.data() + read_offset),
+                static_cast<std::streamsize>(chunk_size));
+            if (!stream || stream.gcount() != static_cast<std::streamsize>(chunk_size)) {
+                const auto removed = remove_invalid_cache(path);
+                if (!removed) {
+                    return core::Result<std::optional<WaveformPyramid>>::failure(
+                        removed.error().code, removed.error().message);
+                }
+                return core::Result<std::optional<WaveformPyramid>>::success(std::nullopt);
+            }
+            read_offset += chunk_size;
         }
 
+        if (cancellation.stop_requested()) {
+            return core::Result<std::optional<WaveformPyramid>>::failure(
+                core::ErrorCode::InvalidState, "Waveform cache load was cancelled.");
+        }
         const auto content_bytes = std::span<const std::byte>(
             bytes.data(), bytes.size() - digest_size);
-        const auto actual_checksum = sha256(content_bytes);
+        const auto actual_checksum = checksum_with_cancellation(
+            content_bytes, cancellation);
+        if (!actual_checksum) {
+            return core::Result<std::optional<WaveformPyramid>>::failure(
+                actual_checksum.error().code, actual_checksum.error().message);
+        }
         const auto stored_checksum = std::span<const std::byte>(
             bytes.data() + bytes.size() - digest_size, digest_size);
-        if (!digest_equal(stored_checksum, actual_checksum)) {
+        if (!digest_equal(stored_checksum, actual_checksum.value())) {
             const auto removed = remove_invalid_cache(path);
             if (!removed) {
                 return core::Result<std::optional<WaveformPyramid>>::failure(
@@ -534,6 +564,10 @@ core::Result<std::optional<WaveformPyramid>> WaveformCacheStore::load(
         std::uint64_t total_values = 0U;
 
         for (std::uint32_t level_index = 0U; level_index < level_count; ++level_index) {
+            if (cancellation.stop_requested()) {
+                return core::Result<std::optional<WaveformPyramid>>::failure(
+                    core::ErrorCode::InvalidState, "Waveform cache load was cancelled.");
+            }
             std::uint64_t frames_per_peak = 0U;
             std::uint64_t peak_count = 0U;
             if (!read_u64(content_bytes, cursor, frames_per_peak) ||
@@ -605,7 +639,12 @@ core::Result<void> WaveformCacheStore::store(
     const DecodedAudioClip& clip,
     const WaveformPyramid& waveform,
     WaveformBuildOptions options,
-    WaveformCacheLimits limits) {
+    WaveformCacheLimits limits,
+    std::stop_token cancellation) {
+    if (cancellation.stop_requested()) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState, "Waveform cache store was cancelled.");
+    }
     const auto limits_valid = validate_limits(options, limits);
     if (!limits_valid) return limits_valid;
     if (!clip.is_valid() || clip.frame_count == 0U ||
@@ -620,7 +659,8 @@ core::Result<void> WaveformCacheStore::store(
     }
 
     try {
-        auto resolved = resolve_cache_file(project_root, asset_id, clip, options);
+        auto resolved = resolve_cache_file(
+            project_root, asset_id, clip, options, cancellation);
         if (!resolved) {
             return core::Result<void>::failure(
                 resolved.error().code, resolved.error().message);
@@ -639,7 +679,8 @@ core::Result<void> WaveformCacheStore::store(
                     destination_error.message());
         }
         if (destination_exists) {
-            auto existing = load(project_root, asset_id, clip, options, limits);
+            auto existing = load(
+                project_root, asset_id, clip, options, limits, cancellation);
             if (!existing) return core::Result<void>::failure(
                 existing.error().code, existing.error().message);
             if (existing.value().has_value()) {
@@ -654,6 +695,10 @@ core::Result<void> WaveformCacheStore::store(
         std::size_t serialized_size = fixed_header_size + digest_size;
         for (std::size_t level_index = 0U;
              level_index < waveform.levels.size(); ++level_index) {
+            if (cancellation.stop_requested()) {
+                return core::Result<void>::failure(
+                    core::ErrorCode::InvalidState, "Waveform cache store was cancelled.");
+            }
             const auto& level = waveform.levels[level_index];
             if (level.frames_per_peak != expected_frames_per_peak ||
                 level.peak_count != expected_count ||
@@ -683,7 +728,14 @@ core::Result<void> WaveformCacheStore::store(
             total_values += level_values;
             serialized_size += level_header_bytes +
                 static_cast<std::size_t>(level_values) * 8U;
+            std::size_t peak_index = 0U;
             for (const auto& peak : level.peaks) {
+                if ((peak_index++ & 0x3FFU) == 0U &&
+                    cancellation.stop_requested()) {
+                    return core::Result<void>::failure(
+                        core::ErrorCode::InvalidState,
+                        "Waveform cache store was cancelled.");
+                }
                 if (!std::isfinite(peak.minimum) ||
                     !std::isfinite(peak.maximum) ||
                     peak.minimum > peak.maximum) {
@@ -717,6 +769,10 @@ core::Result<void> WaveformCacheStore::store(
                 "Waveform cache entry exceeds its configured disk budget.");
         }
 
+        if (cancellation.stop_requested()) {
+            return core::Result<void>::failure(
+                core::ErrorCode::InvalidState, "Waveform cache store was cancelled.");
+        }
         std::vector<std::byte> bytes;
         bytes.reserve(serialized_size);
         bytes.insert(bytes.end(), cache_magic.begin(), cache_magic.end());
@@ -730,22 +786,40 @@ core::Result<void> WaveformCacheStore::store(
         append_u32(bytes, options.max_levels);
         append_u64(bytes, static_cast<std::uint64_t>(options.max_peak_values));
         append_u32(bytes, static_cast<std::uint32_t>(waveform.levels.size()));
+        std::size_t serialized_peak_index = 0U;
         for (const auto& level : waveform.levels) {
+            if (cancellation.stop_requested()) {
+                return core::Result<void>::failure(
+                    core::ErrorCode::InvalidState, "Waveform cache store was cancelled.");
+            }
             append_u64(bytes, level.frames_per_peak);
             append_u64(bytes, level.peak_count);
             for (const auto& peak : level.peaks) {
+                if ((serialized_peak_index++ & 0x3FFU) == 0U &&
+                    cancellation.stop_requested()) {
+                    return core::Result<void>::failure(
+                        core::ErrorCode::InvalidState, "Waveform cache store was cancelled.");
+                }
                 append_u32(bytes, std::bit_cast<std::uint32_t>(peak.minimum));
                 append_u32(bytes, std::bit_cast<std::uint32_t>(peak.maximum));
             }
         }
-        const auto checksum = sha256(bytes);
-        bytes.insert(bytes.end(), checksum.begin(), checksum.end());
+        const auto checksum = checksum_with_cancellation(bytes, cancellation);
+        if (!checksum) {
+            return core::Result<void>::failure(
+                checksum.error().code, checksum.error().message);
+        }
+        bytes.insert(bytes.end(), checksum.value().begin(), checksum.value().end());
         if (bytes.size() != serialized_size) {
             return core::Result<void>::failure(
                 core::ErrorCode::Internal,
                 "Waveform cache serialization size calculation was inconsistent.");
         }
 
+        if (cancellation.stop_requested()) {
+            return core::Result<void>::failure(
+                core::ErrorCode::InvalidState, "Waveform cache store was cancelled.");
+        }
         std::error_code error;
         std::filesystem::path temporary;
         bool temporary_created = false;
@@ -764,10 +838,27 @@ core::Result<void> WaveformCacheStore::store(
                 error.clear();
                 std::ofstream stream(temporary, std::ios::binary | std::ios::out);
                 if (!stream) continue;
-                stream.write(reinterpret_cast<const char*>(bytes.data()),
-                    static_cast<std::streamsize>(bytes.size()));
+                std::size_t write_offset = 0U;
+                constexpr std::size_t write_chunk_size = 1024U * 1024U;
+                while (write_offset < bytes.size()) {
+                    if (cancellation.stop_requested()) {
+                        stream.close();
+                        std::error_code ignored;
+                        std::filesystem::remove(temporary, ignored);
+                        return core::Result<void>::failure(
+                            core::ErrorCode::InvalidState,
+                            "Waveform cache store was cancelled.");
+                    }
+                    const auto chunk_size = std::min(
+                        write_chunk_size, bytes.size() - write_offset);
+                    stream.write(
+                        reinterpret_cast<const char*>(bytes.data() + write_offset),
+                        static_cast<std::streamsize>(chunk_size));
+                    if (!stream) break;
+                    write_offset += chunk_size;
+                }
                 stream.flush();
-                if (!stream) {
+                if (!stream || write_offset != bytes.size()) {
                     stream.close();
                     std::filesystem::remove(temporary, error);
                     return core::Result<void>::failure(
@@ -791,12 +882,17 @@ core::Result<void> WaveformCacheStore::store(
                 "Unable to allocate a unique waveform cache temporary path.");
         }
 
+        if (cancellation.stop_requested()) {
+            std::filesystem::remove(temporary, error);
+            return core::Result<void>::failure(
+                core::ErrorCode::InvalidState, "Waveform cache store was cancelled.");
+        }
         std::filesystem::rename(temporary, destination, error);
         if (error) {
             std::error_code ignored;
             std::filesystem::remove(temporary, ignored);
             if (std::filesystem::exists(destination, ignored) && !ignored) {
-                auto raced = load(project_root, asset_id, clip, options, limits);
+                auto raced = load(project_root, asset_id, clip, options, limits, cancellation);
                 if (raced && raced.value().has_value()) {
                     return core::Result<void>::success();
                 }

@@ -893,6 +893,7 @@ TEST_CASE("AudioApplication schedules waveform analysis for decoded project medi
         std::chrono::seconds(5));
     REQUIRE(completion.has_value());
     REQUIRE(completion->id == request.value());
+    REQUIRE(completion->asset_id == "asset-main");
     REQUIRE(completion->state ==
             vmsound::audio::WaveformAnalysisJobState::Completed);
     REQUIRE(completion->waveform.has_value());
@@ -956,6 +957,7 @@ TEST_CASE("AudioApplication schedules waveform analysis for decoded project medi
         std::chrono::seconds(5));
     REQUIRE(cached_completion.has_value());
     REQUIRE(cached_completion->id == cached_request.value());
+    REQUIRE(cached_completion->asset_id == "asset-main");
     REQUIRE(cached_completion->state ==
         vmsound::audio::WaveformAnalysisJobState::Completed);
     REQUIRE(cached_completion->waveform.has_value());

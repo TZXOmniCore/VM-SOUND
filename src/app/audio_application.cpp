@@ -785,6 +785,10 @@ core::Result<void> AudioApplication::rebuild_project_session(
             return replaced;
         }
 
+        // Rebuilt media can differ from the prior decoded snapshot. Drop
+        // in-flight and completed analyses tied to the previous snapshot.
+        waveform_analysis_service_.reset();
+
         project_document_.swap(replacement_document);
         decoded_assets_.swap(replacement_assets);
         runtime_tracks_.swap(replacement_tracks);

@@ -1442,7 +1442,7 @@ AudioApplication::build_region_waveform_viewport(
     std::uint64_t visible_timeline_start_frame,
     std::uint64_t visible_timeline_end_frame,
     std::size_t pixel_width,
-    const audio::WaveformPyramid& waveform) const {
+    const audio::WaveformAnalysisCompletion& analysis) const {
     if (!project_document_) {
         return core::Result<audio::WaveformViewport>::failure(
             core::ErrorCode::InvalidState,
@@ -1476,6 +1476,18 @@ AudioApplication::build_region_waveform_viewport(
             "The requested timeline waveform region does not exist on this track.");
     }
 
+    if (analysis.state != audio::WaveformAnalysisJobState::Completed ||
+        !analysis.waveform.has_value()) {
+        return core::Result<audio::WaveformViewport>::failure(
+            core::ErrorCode::InvalidState,
+            "A completed waveform analysis result is required to prepare the timeline viewport.");
+    }
+    if (analysis.asset_id.empty() || analysis.asset_id != region->asset_id) {
+        return core::Result<audio::WaveformViewport>::failure(
+            core::ErrorCode::Validation,
+            "Waveform analysis belongs to a different media asset than the timeline region.");
+    }
+
     const auto decoded_asset = decoded_assets_.find(region->asset_id);
     if (decoded_asset == decoded_assets_.end() || !decoded_asset->second) {
         return core::Result<audio::WaveformViewport>::failure(
@@ -1485,16 +1497,16 @@ AudioApplication::build_region_waveform_viewport(
 
     const auto& clip = *decoded_asset->second;
     if (!clip.is_valid() ||
-        waveform.sample_rate != clip.sample_rate ||
-        waveform.channel_count != clip.channel_count ||
-        waveform.frame_count != static_cast<std::uint64_t>(clip.frame_count)) {
+        analysis.waveform->sample_rate != clip.sample_rate ||
+        analysis.waveform->channel_count != clip.channel_count ||
+        analysis.waveform->frame_count != static_cast<std::uint64_t>(clip.frame_count)) {
         return core::Result<audio::WaveformViewport>::failure(
             core::ErrorCode::Validation,
             "Waveform analysis metadata does not match the decoded media referenced by this region.");
     }
 
     return audio::build_timeline_region_waveform_viewport(
-        waveform,
+        *analysis.waveform,
         {
             project_document_->settings.sample_rate,
             region->timeline_start_frame,

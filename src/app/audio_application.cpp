@@ -57,17 +57,6 @@ std::atomic<std::uint64_t> g_media_import_sequence{0U};
     }
     return true;
 }
-
-[[nodiscard]] bool has_wav_extension(const std::filesystem::path& path) {
-    auto extension = path.extension().string();
-    std::transform(
-        extension.begin(), extension.end(), extension.begin(),
-        [](unsigned char character) {
-            return static_cast<char>(std::tolower(character));
-        });
-    return extension == ".wav";
-}
-
 class ScopedImportedMediaFile final {
 public:
     explicit ScopedImportedMediaFile(std::filesystem::path path)
@@ -437,7 +426,7 @@ core::Result<projects::MediaAssetReference> AudioApplication::import_audio_asset
         if (source_size > decode_options.max_file_bytes) {
             return core::Result<projects::MediaAssetReference>::failure(
                 core::ErrorCode::Validation,
-                "The source WAV exceeds the configured input-size limit.");
+                "The source audio exceeds the configured input-size limit.");
         }
 
         const auto canonical_root = std::filesystem::canonical(

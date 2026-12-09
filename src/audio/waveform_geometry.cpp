@@ -35,6 +35,26 @@ namespace {
     return std::isfinite(result);
 }
 
+[[nodiscard]] std::size_t first_column_at_or_after(
+    double target_x,
+    double bounds_left,
+    double column_width,
+    std::size_t column_count) noexcept {
+    std::size_t first = 0U;
+    std::size_t last = column_count;
+    while (first < last) {
+        const auto middle = first + (last - first) / 2U;
+        const double center = bounds_left +
+            (static_cast<double>(middle) + 0.5) * column_width;
+        if (center < target_x) {
+            first = middle + 1U;
+        } else {
+            last = middle;
+        }
+    }
+    return first;
+}
+
 } // namespace
 
 core::Result<WaveformGeometry> build_waveform_geometry(
@@ -95,21 +115,25 @@ core::Result<WaveformGeometry> build_waveform_geometry(
             destination_height / static_cast<double>(viewport.channel_count);
         const double scale = static_cast<double>(options.vertical_scale);
 
-        if (viewport.column_count >
-            std::numeric_limits<std::size_t>::max() /
-                static_cast<std::size_t>(viewport.channel_count)) {
+        const auto first_visible_column = first_column_at_or_after(
+            clip_left, bounds_left, column_width, viewport.column_count);
+        const auto end_visible_column = first_column_at_or_after(
+            clip_right, bounds_left, column_width, viewport.column_count);
+        const auto visible_column_count =
+            end_visible_column - first_visible_column;
+        const auto channel_count =
+            static_cast<std::size_t>(viewport.channel_count);
+        if (visible_column_count >
+            std::numeric_limits<std::size_t>::max() / channel_count) {
             return invalid_geometry(
-                "Waveform geometry segment count exceeds container limits.");
+                "Visible waveform geometry segment count exceeds container limits.");
         }
-        geometry.segments.reserve(
-            viewport.column_count * static_cast<std::size_t>(viewport.channel_count));
+        geometry.segments.reserve(visible_column_count * channel_count);
 
-        for (std::size_t column = 0U; column < viewport.column_count; ++column) {
+        for (std::size_t column = first_visible_column;
+             column < end_visible_column; ++column) {
             const double x = bounds_left +
                 (static_cast<double>(column) + 0.5) * column_width;
-            if (x < clip_left || x >= clip_right) {
-                continue;
-            }
 
             for (std::uint32_t channel = 0U;
                  channel < viewport.channel_count; ++channel) {

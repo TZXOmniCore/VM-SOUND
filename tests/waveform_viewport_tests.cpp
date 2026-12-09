@@ -14,9 +14,10 @@ namespace {
 
 [[nodiscard]] DecodedAudioClip make_clip(
     std::uint32_t channels,
-    std::vector<float> samples) {
+    std::vector<float> samples,
+    std::uint32_t sample_rate = 48000U) {
     const auto frames = channels == 0U ? 0U : samples.size() / channels;
-    return DecodedAudioClip{48000U, channels, frames, std::move(samples)};
+    return DecodedAudioClip{sample_rate, channels, frames, std::move(samples)};
 }
 
 } // namespace
@@ -130,7 +131,7 @@ TEST_CASE("Timeline waveform viewport maps project frames to source frames at eq
 }
 
 TEST_CASE("Timeline waveform viewport maps sample-rate conversion with floor and ceil bounds") {
-    const auto high_rate_clip = make_clip(1U, std::vector<float>(20U, 0.0F));
+    const auto high_rate_clip = make_clip(1U, std::vector<float>(20U, 0.0F), 96000U);
     const auto high_rate_analysis = build_waveform_pyramid(
         high_rate_clip, {1U, 8U, 256U});
     REQUIRE(high_rate_analysis);
@@ -140,7 +141,7 @@ TEST_CASE("Timeline waveform viewport maps sample-rate conversion with floor and
     REQUIRE(high_rate_viewport.value().start_frame == 4U);
     REQUIRE(high_rate_viewport.value().end_frame == 8U);
 
-    const auto low_rate_clip = make_clip(1U, std::vector<float>(10U, 0.0F));
+    const auto low_rate_clip = make_clip(1U, std::vector<float>(10U, 0.0F), 24000U);
     const auto low_rate_analysis = build_waveform_pyramid(
         low_rate_clip, {1U, 8U, 128U});
     REQUIRE(low_rate_analysis);

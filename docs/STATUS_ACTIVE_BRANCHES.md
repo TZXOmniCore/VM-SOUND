@@ -98,7 +98,7 @@ Added eight viewport regression cases covering LOD selection, partial-window agg
 
 ## Application-to-timeline waveform binding
 
-`AudioApplication::build_region_waveform_viewport()` resolves the selected project track and region by stable IDs, confirms the supplied analysis completion is successful, checks its source asset ID against the region's media reference, and verifies sample-rate/channel/frame metadata against the active decoded clip. It then maps the requested visible project-frame interval and pixel width to source peaks using the project's sample rate. The returned viewport includes both source-frame and visible timeline-frame bounds.
+`AudioApplication::build_region_waveform_viewport()` resolves the selected project track and region by stable IDs, confirms the supplied analysis completion is successful and carries the active process-unique project-session generation, checks its source asset ID against the region's media reference, and verifies sample-rate/channel/frame metadata against the active decoded clip. It then maps the requested visible project-frame interval and pixel width to source peaks using the project's sample rate. The returned viewport includes both source-frame and visible timeline-frame bounds.
 
 Scroll and zoom are explicit requests: the UI calls the method again with the updated visible interval or pixel width. No hidden viewport cache can return data for an older view. The operation is control/UI-thread only; it does not run inside audio processing.
 

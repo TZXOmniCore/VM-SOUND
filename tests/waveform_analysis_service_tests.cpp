@@ -38,6 +38,7 @@ TEST_CASE("Waveform service processes asynchronously and applies backpressure") 
     REQUIRE(completion.has_value());
     REQUIRE(completion->id == submitted.value());
     REQUIRE(completion->asset_id.empty());
+    REQUIRE(completion->project_generation == 0U);
     REQUIRE(completion->state == WaveformAnalysisJobState::Completed);
     REQUIRE(completion->waveform.has_value());
     REQUIRE(completion->waveform->levels.size() == 3U);

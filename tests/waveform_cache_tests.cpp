@@ -12,6 +12,7 @@
 #include <stdexcept>
 #include <string>
 #include <system_error>
+#include <stop_token>
 #include <vector>
 
 #ifdef _WIN32
@@ -223,4 +224,29 @@ TEST_CASE("Waveform cache prunes oldest entries to enforce the project disk budg
         project.root(), "asset-two", second_clip, options, limits);
     REQUIRE(second_loaded);
     REQUIRE(second_loaded.value().has_value());
+}
+
+
+TEST_CASE("Waveform cache load and store honor cancellation before filesystem work") {
+    TemporaryCacheProject project;
+    const auto clip = make_clip();
+    constexpr vmsound::audio::WaveformBuildOptions options{2U, 8U, 1024U};
+    constexpr vmsound::audio::WaveformCacheLimits limits{4096U, 8192U};
+    const auto waveform = vmsound::audio::build_waveform_pyramid(clip, options);
+    REQUIRE(waveform);
+
+    std::stop_source cancellation;
+    cancellation.request_stop();
+    const auto loaded = vmsound::audio::WaveformCacheStore::load(
+        project.root(), "asset-cancel", clip, options, limits,
+        cancellation.get_token());
+    REQUIRE_FALSE(loaded);
+    REQUIRE(loaded.error().code == vmsound::core::ErrorCode::InvalidState);
+
+    const auto stored = vmsound::audio::WaveformCacheStore::store(
+        project.root(), "asset-cancel", clip, waveform.value(), options, limits,
+        cancellation.get_token());
+    REQUIRE_FALSE(stored);
+    REQUIRE(stored.error().code == vmsound::core::ErrorCode::InvalidState);
+    REQUIRE_FALSE(std::filesystem::exists(project.root() / ".vmsound"));
 }

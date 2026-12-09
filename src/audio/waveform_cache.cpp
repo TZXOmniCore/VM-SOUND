@@ -270,7 +270,8 @@ void append_u64(std::vector<std::byte>& bytes, std::uint64_t value) {
 [[nodiscard]] core::Result<void> prune_cache_directory(
     const std::filesystem::path& directory,
     const std::filesystem::path& keep_file,
-    std::size_t maximum_total_bytes) {
+    std::size_t maximum_total_bytes,
+    std::stop_token cancellation) {
     struct Entry final {
         std::filesystem::path path;
         std::uintmax_t size{0U};
@@ -282,6 +283,10 @@ void append_u64(std::vector<std::byte>& bytes, std::uint64_t value) {
 
     for (std::filesystem::directory_iterator iterator(directory, error), end;
          !error && iterator != end; iterator.increment(error)) {
+        if (cancellation.stop_requested()) {
+            return core::Result<void>::failure(
+                core::ErrorCode::InvalidState, "Waveform cache pruning was cancelled.");
+        }
         const auto status = iterator->symlink_status(error);
         if (error) break;
         if (std::filesystem::is_symlink(status) ||
@@ -311,6 +316,10 @@ void append_u64(std::vector<std::byte>& bytes, std::uint64_t value) {
             return left.modified < right.modified;
         });
     for (const auto& entry : entries) {
+        if (cancellation.stop_requested()) {
+            return core::Result<void>::failure(
+                core::ErrorCode::InvalidState, "Waveform cache pruning was cancelled.");
+        }
         if (total <= maximum_total_bytes) break;
         if (entry.path == keep_file) continue;
         error.clear();
@@ -589,7 +598,14 @@ core::Result<std::optional<WaveformPyramid>> WaveformCacheStore::load(
             level.peak_count = peak_count;
             level.channel_count = channels;
             level.peaks.resize(static_cast<std::size_t>(value_count));
+            std::size_t loaded_peak_index = 0U;
             for (auto& peak : level.peaks) {
+                if ((loaded_peak_index++ & 0x3FFU) == 0U &&
+                    cancellation.stop_requested()) {
+                    return core::Result<std::optional<WaveformPyramid>>::failure(
+                        core::ErrorCode::InvalidState,
+                        "Waveform cache load was cancelled.");
+                }
                 std::uint32_t minimum_bits = 0U;
                 std::uint32_t maximum_bits = 0U;
                 if (!read_u32(content_bytes, cursor, minimum_bits) ||
@@ -630,6 +646,10 @@ core::Result<std::optional<WaveformPyramid>> WaveformCacheStore::load(
         return core::Result<std::optional<WaveformPyramid>>::failure(
             core::ErrorCode::Internal,
             "Insufficient memory to load waveform cache data.");
+    } catch (const std::length_error&) {
+        return core::Result<std::optional<WaveformPyramid>>::failure(
+            core::ErrorCode::Validation,
+            "Waveform cache exceeds the supported in-memory container limits.");
     }
 }
 
@@ -904,7 +924,7 @@ core::Result<void> WaveformCacheStore::store(
 
         auto cache_directory = destination.parent_path();
         return prune_cache_directory(
-            cache_directory, destination, limits.max_total_cache_bytes);
+            cache_directory, destination, limits.max_total_cache_bytes, cancellation);
     } catch (const std::bad_alloc&) {
         return core::Result<void>::failure(
             core::ErrorCode::Internal,

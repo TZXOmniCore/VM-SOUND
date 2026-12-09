@@ -5,6 +5,7 @@
 #include <new>
 #include <stdexcept>
 #include <string>
+#include <stop_token>
 #include <utility>
 namespace vmsound::audio {
 namespace {
@@ -21,7 +22,14 @@ namespace {
 }
 } // namespace
 core::Result<WaveformPyramid> build_waveform_pyramid(
-    const DecodedAudioClip& clip, WaveformBuildOptions options) {
+    const DecodedAudioClip& clip,
+    WaveformBuildOptions options,
+    std::stop_token cancellation) {
+    const auto cancelled = [] {
+        return core::Result<WaveformPyramid>::failure(
+            core::ErrorCode::InvalidState, "Waveform analysis was cancelled.");
+    };
+    if (cancellation.stop_requested()) return cancelled();
     if (!clip.is_valid() || clip.frame_count == 0U ||
         clip.channel_count == 0U || clip.sample_rate == 0U)
         return invalid_waveform("Waveform analysis requires a valid, non-empty decoded clip.");
@@ -31,7 +39,10 @@ core::Result<WaveformPyramid> build_waveform_pyramid(
     if (clip.frame_count > static_cast<std::size_t>(
             std::numeric_limits<std::uint64_t>::max()))
         return invalid_waveform("Audio frame count exceeds the waveform index range.");
+    std::size_t validation_index = 0U;
     for (const float sample : clip.interleaved_samples) {
+        if ((validation_index++ & 0xFFFU) == 0U && cancellation.stop_requested())
+            return cancelled();
         if (!std::isfinite(sample))
             return invalid_waveform("Waveform source contains a non-finite sample.");
     }
@@ -56,6 +67,8 @@ core::Result<WaveformPyramid> build_waveform_pyramid(
             level.peaks.resize(value_count);
             if (level_index == 0U) {
                 for (std::uint64_t peak_index = 0U; peak_index < peak_count; ++peak_index) {
+                    if ((peak_index & 0xFFU) == 0U && cancellation.stop_requested())
+                        return cancelled();
                     const auto first_frame = peak_index * frames_per_peak;
                     const auto bucket_frames = std::min(
                         frames_per_peak, result.frame_count - first_frame);
@@ -63,6 +76,8 @@ core::Result<WaveformPyramid> build_waveform_pyramid(
                         auto minimum = std::numeric_limits<float>::max();
                         auto maximum = std::numeric_limits<float>::lowest();
                         for (std::uint64_t offset = 0U; offset < bucket_frames; ++offset) {
+                            if ((offset & 0x3FFU) == 0U && cancellation.stop_requested())
+                                return cancelled();
                             const auto frame = first_frame + offset;
                             const auto sample_index = static_cast<std::size_t>(frame) *
                                 clip.channel_count + channel;
@@ -77,6 +92,8 @@ core::Result<WaveformPyramid> build_waveform_pyramid(
             } else {
                 const auto& finer = result.levels.back();
                 for (std::uint64_t peak_index = 0U; peak_index < peak_count; ++peak_index) {
+                    if ((peak_index & 0xFFU) == 0U && cancellation.stop_requested())
+                        return cancelled();
                     const auto first_child = peak_index * 2U;
                     const auto second_child = first_child + 1U;
                     for (std::uint32_t channel = 0U; channel < clip.channel_count; ++channel) {
@@ -100,6 +117,7 @@ core::Result<WaveformPyramid> build_waveform_pyramid(
             peak_count = 1U + (peak_count - 1U) / 2U;
             frames_per_peak *= 2U;
         }
+        if (cancellation.stop_requested()) return cancelled();
         return core::Result<WaveformPyramid>::success(std::move(result));
     } catch (const std::bad_alloc&) {
         return core::Result<WaveformPyramid>::failure(

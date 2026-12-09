@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <limits>
 #include <vector>
 
 using namespace vmsound::audio;
@@ -179,6 +180,32 @@ TEST_CASE("Timeline track can be hosted in AudioGraphProcessor and reaches the m
     REQUIRE_FALSE(timeline_view->is_prepared());
 }
 
+
+TEST_CASE("Timeline applies per-region gain and linear fades without modifying source media") {
+    AudioTimelineTrackProcessor timeline(48000U);
+    const auto clip = make_shared_clip({
+        1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F
+    });
+    REQUIRE(timeline.add_region(clip, 0U, 0U, 8U, -6.0205999F, 2U, 2U));
+    REQUIRE(timeline.prepare(stereo_config()));
+    REQUIRE(timeline.play());
+
+    std::array<float, 8U> left{};
+    std::array<float, 8U> right{};
+    std::array<float*, 2U> outputs{left.data(), right.data()};
+    timeline.process({nullptr, outputs.data(), 0U, 2U, 8U, 48000.0});
+
+    const std::array<float, 8U> expected{
+        0.0F, 0.25F, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F, 0.25F
+    };
+    for (std::size_t frame = 0U; frame < expected.size(); ++frame) {
+        REQUIRE(std::fabs(left[frame] - expected[frame]) < 2.0e-5F);
+        REQUIRE(std::fabs(right[frame] - expected[frame]) < 2.0e-5F);
+    }
+    REQUIRE(clip->interleaved_samples.front() == 1.0F);
+    REQUIRE(clip->interleaved_samples.back() == 1.0F);
+}
+
 TEST_CASE("Timeline rejects invalid region ranges and excessive region counts") {
     AudioTimelineTrackProcessor timeline(48000U);
     const auto clip = make_shared_clip({0.1F, 0.2F, 0.3F, 0.4F});
@@ -193,6 +220,14 @@ TEST_CASE("Timeline rejects invalid region ranges and excessive region counts") 
         clip, AudioTimelineTrackProcessor::maximum_timeline_frame - 1U,
         0U, 2U);
     REQUIRE_FALSE(timeline_overflow);
+
+    const auto overlapping_fades = timeline.add_region(
+        clip, 0U, 0U, 4U, 0.0F, 3U, 2U);
+    REQUIRE_FALSE(overlapping_fades);
+
+    const auto invalid_gain = timeline.add_region(
+        clip, 0U, 0U, 4U, std::numeric_limits<float>::quiet_NaN());
+    REQUIRE_FALSE(invalid_gain);
 
     for (std::size_t index = 0U;
          index < AudioTimelineTrackProcessor::maximum_regions;

@@ -976,4 +976,17 @@ TEST_CASE("AudioApplication schedules waveform analysis for decoded project medi
     REQUIRE(cached_completion->waveform.has_value());
     REQUIRE(cached_completion->cache_hit);
     REQUIRE_FALSE(cached_completion->cache_warning.has_value());
+
+    // Replacing the project with another session that deliberately reuses the
+    // same track ID, region ID, asset ID and media metadata must still reject
+    // the completion retained from the former project generation.
+    TemporaryProject replacement;
+    const auto replacement_file = replacement.create_project_file();
+    REQUIRE(application->replace_project(replacement_file));
+    const auto prior_session_viewport =
+        application->build_region_waveform_viewport(
+            "track-main", "region-main", 0U, 4U, 2U, *completion);
+    REQUIRE_FALSE(prior_session_viewport);
+    REQUIRE(prior_session_viewport.error().code ==
+        vmsound::core::ErrorCode::Validation);
 }

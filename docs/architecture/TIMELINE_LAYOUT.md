@@ -9,7 +9,7 @@
 - Horizontal coordinates map an exclusive project-frame viewport `[visible_start_frame, visible_end_frame)` onto supplied pixel bounds.
 - Region rectangles are intersected with that visible interval. True project-frame start/end values are retained separately from the clipped visible range.
 - A start/end trim edge is exposed only when the corresponding real region boundary is inside the visible interval. A clip continuing beyond the viewport edge cannot accidentally expose a trim handle at the viewport boundary.
-- Tracks use fixed row height and configurable non-negative row gap. A partially visible last row is clipped to the timeline bounds.
+- Tracks use fixed row height and configurable non-negative row gap. `first_track_index` selects the first visible project track, allowing vertical scrolling while retaining absolute track indices in hit targets. A partially visible last row is clipped to the timeline bounds.
 - Sub-pixel regions that collapse at Float32 precision are omitted rather than returned as zero-width hit targets.
 
 ## Pointer behavior

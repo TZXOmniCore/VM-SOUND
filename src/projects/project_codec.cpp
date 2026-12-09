@@ -97,6 +97,18 @@ Result<void> ProjectCodec::validate(const ProjectDocument& document) {
             if (!region_ids.insert(region.id).second)
                 return Result<void>::failure(
                     ErrorCode::Validation, "Clip region ids must be unique across the project.");
+            if (!std::isfinite(region.gain_db) ||
+                region.gain_db < -90.0F || region.gain_db > 12.0F) {
+                return Result<void>::failure(
+                    ErrorCode::Validation,
+                    "Clip region gain must be finite and between -90 and +12 dB.");
+            }
+            if (region.fade_in_frames > region.length_frames ||
+                region.fade_out_frames > region.length_frames - region.fade_in_frames) {
+                return Result<void>::failure(
+                    ErrorCode::Validation,
+                    "Clip region fades must fit within its timeline duration without overlapping.");
+            }
             if (region.length_frames == 0U ||
                 region.timeline_start_frame > kMaximumProjectTimelineFrame ||
                 region.length_frames >
@@ -166,7 +178,10 @@ Result<std::string> ProjectCodec::encode(const ProjectDocument& document) {
                     {"asset_id", region.asset_id},
                     {"timeline_start_frame", region.timeline_start_frame},
                     {"source_start_frame", region.source_start_frame},
-                    {"length_frames", region.length_frames}
+                    {"length_frames", region.length_frames},
+                    {"gain_db", region.gain_db},
+                    {"fade_in_frames", region.fade_in_frames},
+                    {"fade_out_frames", region.fade_out_frames}
                 });
             }
             root["tracks"].push_back(std::move(track_json));
@@ -201,8 +216,8 @@ Result<ProjectDocument> ProjectCodec::decode(std::string_view json_text) {
         }
 
         // Schema 1 had no timeline regions; schema 2 added them. Schema 3
-        // adds master-mix settings. Both legacy versions receive neutral master
-        // defaults so existing projects retain their previous playback level.
+        // added master-mix settings. Schema 4 adds per-region gain and linear
+        // fades; legacy regions receive unity gain and zero-length fades.
         document.schema_version = kCurrentProjectSchemaVersion;
 
         const auto& project = root.at("project");
@@ -229,13 +244,21 @@ Result<ProjectDocument> ProjectCodec::decode(std::string_view json_text) {
             };
             if (item.contains("regions") && !item.at("regions").is_null()) {
                 for (const auto& region_item : item.at("regions")) {
-                    track.regions.push_back({
+                    ClipRegionDefinition region{
                         region_item.at("id").get<std::string>(),
                         region_item.at("asset_id").get<std::string>(),
                         region_item.at("timeline_start_frame").get<std::uint64_t>(),
                         region_item.at("source_start_frame").get<std::uint64_t>(),
                         region_item.at("length_frames").get<std::uint64_t>()
-                    });
+                    };
+                    if (source_schema_version >= 4U) {
+                        region.gain_db = region_item.at("gain_db").get<float>();
+                        region.fade_in_frames =
+                            region_item.at("fade_in_frames").get<std::uint64_t>();
+                        region.fade_out_frames =
+                            region_item.at("fade_out_frames").get<std::uint64_t>();
+                    }
+                    track.regions.push_back(std::move(region));
                 }
             }
             document.tracks.push_back(std::move(track));

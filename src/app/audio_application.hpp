@@ -37,7 +37,7 @@ public:
         std::unique_ptr<audio::IAudioDeviceBackend> backend,
         const std::filesystem::path& project_file,
         audio::AudioDeviceConfig config,
-        audio::WavDecodeOptions decode_options = {},
+        audio::AudioDecodeOptions decode_options = {},
         std::size_t max_total_decoded_bytes =
             projects::ProjectMediaAssetLoader::default_max_total_decoded_bytes);
 
@@ -45,7 +45,7 @@ public:
         const std::filesystem::path& project_file,
         audio::AudioDeviceConfig config,
         std::wstring endpoint_id = {},
-        audio::WavDecodeOptions decode_options = {},
+        audio::AudioDecodeOptions decode_options = {},
         std::size_t max_total_decoded_bytes =
             projects::ProjectMediaAssetLoader::default_max_total_decoded_bytes);
 
@@ -106,7 +106,7 @@ public:
     // only while the application and audio engine are stopped.
     [[nodiscard]] core::Result<void> replace_project(
         const std::filesystem::path& project_file,
-        audio::WavDecodeOptions decode_options = {},
+        audio::AudioDecodeOptions decode_options = {},
         std::size_t max_total_decoded_bytes =
             projects::ProjectMediaAssetLoader::default_max_total_decoded_bytes);
 
@@ -183,8 +183,8 @@ private:
     snapshot_project_document() const;
     [[nodiscard]] core::Result<void> rebuild_project_session(
         projects::ProjectDocument document,
-        audio::WavDecodeOptions decode_options =
-            audio::WavDecodeOptions{},
+        audio::AudioDecodeOptions decode_options =
+            audio::AudioDecodeOptions{},
         std::size_t max_total_decoded_bytes =
             projects::ProjectMediaAssetLoader::default_max_total_decoded_bytes);
 

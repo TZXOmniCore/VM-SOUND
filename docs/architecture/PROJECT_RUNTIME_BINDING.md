@@ -20,7 +20,7 @@ The factory itself does not resolve file paths, open files or decode PCM; it con
 6. Index media asset records by ID once, then resolve only assets referenced by regions.
 7. Verify decoded sample rate, channel count and duration against the project asset metadata. The current clip renderer accepts mono and stereo assets.
 8. Construct one `AudioTimelineTrackProcessor` for each project track, including empty tracks.
-9. Add each region using its timeline start, source start and duration in frames.
+9. Add each region using timeline start, source start and duration, then apply its persistent gain and fade-in/fade-out envelope in project-frame units.
 10. Restore each track's gain, pan, mute and solo controls.
 11. Return the graph and stable runtime track bindings. The graph remains unprepared.
 
@@ -71,19 +71,20 @@ Removing a track does not automatically delete media-asset table entries or file
 The application exposes non-destructive region operations by stable track/region ID:
 - `add_timeline_region()` adds a region that references an existing project media-asset ID.
 - `update_timeline_region()` changes the region's timeline start, source start and duration while retaining its region and asset IDs.
+- `set_timeline_region_processing()` changes a region's gain and linear fade-in/fade-out durations while retaining its timeline and media references.
 - `remove_timeline_region()` removes the selected region.
 - `track_region_count()` and `track_region()` expose the current document-level region definitions to the UI/control layer.
 
 Timeline structure changes are accepted only while both the application and audio engine are stopped. Each operation:
 1. Takes a project-document snapshot that includes the currently published track and master mixer settings.
-2. Applies the edit to the snapshot and validates it with `ProjectCodec`, including global region-ID uniqueness, asset references, frame bounds and source ranges.
+2. Applies the edit to the snapshot and validates it with `ProjectCodec`, including global region-ID uniqueness, asset references, frame bounds, source ranges, region gain and non-overlapping fade bounds.
 3. Reloads the WAV assets referenced by the edited document under the same canonical-root and resource-budget protections.
 4. Builds a complete replacement graph before changing the currently active processor.
 5. Replaces the stopped runtime processor and publishes the new document, decoded-asset map and stable bindings only after graph construction succeeds.
 
 If validation, media loading or graph construction fails, the existing graph and document are retained. Adding a region can reference an existing asset that was previously unused; the media loader then loads that asset as part of the rebuilt session. Adding/importing new media files or asset-table entries is a separate workflow and is not provided by these region APIs.
 
-This is a stopped-state rebuild rather than a live edit: playback must stop, the graph is reconstructed, and the next start prepares it with the device's negotiated audio format. Seamless live region changes, crossfades and automation are not implemented.
+This is a stopped-state rebuild rather than a live edit: playback must stop, the graph is reconstructed, and the next start prepares it with the device's negotiated audio format. Region fades are currently linear in amplitude and use project-sample frames; equal-power fade curves and clip automation are not implemented. Seamless live region changes and graph crossfades are not implemented.
 
 ## Project transport
 
@@ -99,7 +100,7 @@ After the application reports successful start, callers address timeline control
 - `ProjectAudioGraph` exposes a non-owning master `MixerChannel` binding owned by its processor. `AudioApplication` retains it only while the runtime graph remains alive.
 - `save_project()` snapshots each track's current gain, pan, mute and solo values plus master gain, pan and mute into a copy of the project document, then persists that copy through `ProjectStore::save()`. The in-memory document is updated only after the disk save succeeds.
 
-Transport position, transient playback state and live meter readings are deliberately not persisted. Region definitions are saved as part of the project document; region edits require a stopped-state graph rebuild. Seamless live project hot-swap/crossfades remain unsupported.
+Transport position, transient playback state and live meter readings are deliberately not persisted. Region gain and linear fade durations are saved with each region definition; region edits require a stopped-state graph rebuild. Seamless live project hot-swap/crossfades remain unsupported.
 
 Transport, region editing and lookup operations are control-plane calls and must not be made from the audio callback. Mixer parameter setters publish atomic values and do not lock or allocate in the callback. Both project replacement and timeline-structure editing require the application to be stopped.
 

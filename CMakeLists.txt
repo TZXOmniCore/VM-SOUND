@@ -22,6 +22,7 @@ FetchContent_MakeAvailable(nlohmann_json)
 
 add_library(vmsound_core
     src/app/audio_application.cpp
+    src/editor/timeline_layout.cpp
     src/core/application.cpp
     src/core/event_bus.cpp
     src/projects/project_codec.cpp
@@ -100,6 +101,7 @@ if(VMSOUND_BUILD_TESTS)
         tests/audio_graph_tests.cpp
         tests/clip_playback_tests.cpp
         tests/audio_timeline_tests.cpp
+        tests/timeline_layout_tests.cpp
     )
     target_link_libraries(vmsound_tests PRIVATE VMSound::Core Catch2::Catch2WithMain)
     if(MSVC)

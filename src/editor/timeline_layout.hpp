@@ -25,6 +25,7 @@ struct TimelineLayoutRequest final {
     TimelineRect bounds;
     float track_row_height{64.0F};
     float track_row_gap{4.0F};
+    std::size_t first_track_index{0U};
 };
 
 struct TimelineRegionGeometry final {

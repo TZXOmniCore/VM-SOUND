@@ -1,4 +1,5 @@
 #include "audio/waveform_analysis_service.hpp"
+#include "audio/waveform_cache.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -26,6 +27,7 @@ std::atomic<WaveformAnalysisJobId> g_next_waveform_job_id{1U};
 
 struct WaveformAnalysisService::Job final {
     WaveformAnalysisJobId id{0U};
+    std::string asset_id;
     std::shared_ptr<const DecodedAudioClip> clip;
     WaveformBuildOptions options;
     std::stop_source cancellation;
@@ -33,7 +35,13 @@ struct WaveformAnalysisService::Job final {
 
 WaveformAnalysisService::WaveformAnalysisService(
     std::size_t max_outstanding_jobs)
-    : max_outstanding_jobs_(max_outstanding_jobs) {
+    : WaveformAnalysisService(std::filesystem::path{}, max_outstanding_jobs) {}
+
+WaveformAnalysisService::WaveformAnalysisService(
+    std::filesystem::path project_root,
+    std::size_t max_outstanding_jobs)
+    : max_outstanding_jobs_(max_outstanding_jobs),
+      project_root_(std::move(project_root)) {
     if (max_outstanding_jobs_ == 0U || max_outstanding_jobs_ > 64U) {
         throw std::invalid_argument(
             "Waveform analysis service capacity must be between 1 and 64 jobs.");
@@ -63,6 +71,13 @@ WaveformAnalysisService::~WaveformAnalysisService() {
 core::Result<WaveformAnalysisJobId> WaveformAnalysisService::submit(
     std::shared_ptr<const DecodedAudioClip> clip,
     WaveformBuildOptions options) {
+    return submit({}, std::move(clip), options);
+}
+
+core::Result<WaveformAnalysisJobId> WaveformAnalysisService::submit(
+    std::string asset_id,
+    std::shared_ptr<const DecodedAudioClip> clip,
+    WaveformBuildOptions options) {
     if (!clip || !clip->is_valid() || clip->frame_count == 0U) {
         return core::Result<WaveformAnalysisJobId>::failure(
             core::ErrorCode::InvalidArgument,
@@ -71,6 +86,7 @@ core::Result<WaveformAnalysisJobId> WaveformAnalysisService::submit(
 
     try {
         auto job = std::make_shared<Job>();
+        job->asset_id = std::move(asset_id);
         job->clip = std::move(clip);
         job->options = options;
 
@@ -179,24 +195,53 @@ void WaveformAnalysisService::worker_loop() noexcept {
             completion.state = WaveformAnalysisJobState::Cancelled;
         } else {
             try {
-                auto result = build_waveform_pyramid(
-                    *job->clip, job->options, job->cancellation.get_token());
-                if (job->cancellation.stop_requested()) {
-                    completion.state = WaveformAnalysisJobState::Cancelled;
-                } else if (result) {
-                    completion.state = WaveformAnalysisJobState::Completed;
-                    completion.waveform.emplace(std::move(result).value());
-                } else {
-                    completion.state = WaveformAnalysisJobState::Failed;
-                    completion.error.emplace(result.error());
+                const bool cache_enabled =
+                    !project_root_.empty() && !job->asset_id.empty();
+
+                if (cache_enabled) {
+                    auto cached = WaveformCacheStore::load(
+                        project_root_, job->asset_id, *job->clip, job->options);
+                    if (!cached) {
+                        completion.cache_warning.emplace(cached.error());
+                    } else if (cached.value().has_value()) {
+                        completion.state = WaveformAnalysisJobState::Completed;
+                        completion.cache_hit = true;
+                        completion.waveform.emplace(
+                            std::move(*cached.value()));
+                    }
+                }
+
+                if (!completion.waveform.has_value() &&
+                    !job->cancellation.stop_requested()) {
+                    auto result = build_waveform_pyramid(
+                        *job->clip, job->options, job->cancellation.get_token());
+                    if (job->cancellation.stop_requested()) {
+                        completion.state = WaveformAnalysisJobState::Cancelled;
+                    } else if (result) {
+                        completion.state = WaveformAnalysisJobState::Completed;
+                        completion.waveform.emplace(std::move(result).value());
+                        if (cache_enabled) {
+                            const auto saved = WaveformCacheStore::store(
+                                project_root_, job->asset_id, *job->clip,
+                                *completion.waveform, job->options);
+                            if (!saved && !completion.cache_warning.has_value()) {
+                                completion.cache_warning.emplace(saved.error());
+                            }
+                        }
+                    } else {
+                        completion.state = WaveformAnalysisJobState::Failed;
+                        completion.error.emplace(result.error());
+                    }
                 }
             } catch (const std::exception& exception) {
                 completion.state = WaveformAnalysisJobState::Failed;
+                completion.waveform.reset();
                 completion.error.emplace(core::Error{
                     core::ErrorCode::Internal,
                     std::string("Waveform worker failed: ") + exception.what()});
             } catch (...) {
                 completion.state = WaveformAnalysisJobState::Failed;
+                completion.waveform.reset();
                 completion.error.emplace(core::Error{
                     core::ErrorCode::Internal,
                     "Waveform worker failed with an unknown exception."});
@@ -213,6 +258,7 @@ void WaveformAnalysisService::worker_loop() noexcept {
                 completion.state = WaveformAnalysisJobState::Cancelled;
                 completion.waveform.reset();
                 completion.error.reset();
+                completion.cache_hit = false;
             }
             // Every accepted job occupies one outstanding slot until its
             // completion is consumed, so this vector never exceeds its reserve.

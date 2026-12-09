@@ -6,14 +6,14 @@
 - A schema-validated `ProjectDocument`.
 - A map of immutable, already-decoded `DecodedAudioClip` assets, keyed by the project media asset ID.
 
-The media loader and factory are separate control-plane stages. `ProjectMediaAssetLoader` canonicalizes referenced WAV paths under the project root, verifies the resolved file remains inside that root (including after symlink resolution), decodes under configured per-file limits and a configurable 2 GiB aggregate decoded-sample-payload budget, verifies audio metadata and caches identical canonical files. The aggregate budget counts each unique canonical WAV payload once. It skips media assets that no timeline region references. All file operations and decoding run on the calling control or worker thread, never on the audio callback.
+The media loader and factory are separate control-plane stages. `ProjectMediaAssetLoader` canonicalizes referenced supported-media paths under the project root, verifies the resolved file remains inside that root (including after symlink resolution), decodes under configured per-file limits and a configurable 2 GiB aggregate decoded-sample-payload budget, verifies audio metadata and caches identical canonical files. The aggregate budget counts each unique canonical media payload once. It skips media assets that no timeline region references. All file operations and decoding run on the calling control or worker thread, never on the audio callback.
 
 The factory itself does not resolve file paths, open files or decode PCM; it consumes the resulting immutable decoded-asset map.
 
 ## Construction sequence
 
 1. Load the versioned project with `ProjectStore::load()`.
-2. Load referenced WAV assets with `ProjectMediaAssetLoader::load(project_root, document)`. Path traversal and symlink escapes are rejected after canonical resolution.
+2. Load referenced supported media assets with `ProjectMediaAssetLoader::load(project_root, document)`. Path traversal and symlink escapes are rejected after canonical resolution.
 3. Pass the project and decoded immutable assets to `ProjectAudioGraphFactory::build()`.
 4. Validate the project schema and region references.
 5. Reject more than 32 tracks for the current runtime graph. The project format can preserve up to 512 tracks for future engine expansion; the factory never silently truncates a session.
@@ -24,7 +24,7 @@ The factory itself does not resolve file paths, open files or decode PCM; it con
 10. Restore each track's gain, pan, mute and solo controls.
 11. Return the graph and stable runtime track bindings. The graph remains unprepared.
 
-The factory constructs an asset-ID hash index once, then resolves each region in expected constant time. Region storage remains in project order; overlaps are preserved and rendered additively. The media loader also caches by canonical path, so different project asset IDs referencing the same WAV share one decoded sample allocation.
+The factory constructs an asset-ID hash index once, then resolves each region in expected constant time. Region storage remains in project order; overlaps are preserved and rendered additively. The media loader also caches by canonical path, so different project asset IDs referencing the same canonical audio file share one decoded sample allocation.
 
 ## Ownership and lifetime
 
@@ -38,7 +38,7 @@ The factory constructs an asset-ID hash index once, then resolves each region in
 `AudioApplication::create_for_project()` now composes the control-plane sequence:
 1. Resolve the project file to a canonical regular-file path.
 2. Deserialize the project with `ProjectStore::load()`.
-3. Decode referenced WAV media under the loader's per-file and aggregate budgets.
+3. Decode referenced supported media under the loader's per-file and aggregate budgets.
 4. Build the graph and timeline bindings with `ProjectAudioGraphFactory`.
 5. Transfer graph ownership to `AudioRuntimeService`, while retaining the project document, decoded-asset references and non-owning track bindings in the application object.
 
@@ -69,19 +69,19 @@ Removing a track does not automatically delete media-asset table entries or file
 
 ## Project media import
 
-`AudioApplication::import_wav_asset()` registers a new WAV in the active project while the application and audio engine are stopped:
+`AudioApplication::import_audio_asset()` registers WAV or uncompressed AIFF media in the active project while the application and audio engine are stopped:
 
-1. Resolve the selected source to a canonical regular file and reject non-WAV extensions.
+1. Resolve the selected source to a canonical regular file and accept only `.wav`, `.aif` and `.aiff` extensions.
 2. Check decoder options and source file size before copying.
 3. Create `Media/Imported`, canonicalize the destination directory and reject it when it resolves outside the canonical project root.
 4. Copy to a collision-resistant generated asset filename without overwriting an existing file.
-5. Re-check the copied path and size, then decode the copied file with the existing WAV decoder. Only mono and stereo assets are accepted by the current playback graph.
+5. Re-check the copied path and size, then decode the copied file through the container dispatcher. WAV and uncompressed AIFF are supported; only mono and stereo assets are accepted by the current playback graph.
 6. Enforce the configured aggregate decoded-sample budget against the unique currently loaded assets plus the new clip.
 7. Validate the extended project document and publish the new media-asset reference only after the copy and decode succeed.
 
 A failed import removes the staged copy and leaves the project document unchanged. The new asset is initially unreferenced, so it does not require an audio-graph rebuild until a timeline region uses it. Adding a region then goes through the normal canonical-path loader and transactional stopped-state graph rebuild. `media_asset_count()` and `media_asset()` expose the project asset table to the application/UI layer.
 
-Import updates the in-memory project document. Call `save_project()` to persist the asset reference; the copied WAV already resides under the project directory. Only WAV/RIFF files supported by the current decoder are accepted; compressed codecs, RF64 and RIFX remain unsupported.
+Import updates the in-memory project document. Call `save_project()` to persist the asset reference; the copied WAV already resides under the project directory. WAV/RIFF and uncompressed AIFF/FORM are accepted. AIFF-C, compressed WAV codecs, RF64 and RIFX remain unsupported.
 
 ## Timeline region editing
 
@@ -95,11 +95,11 @@ The application exposes non-destructive region operations by stable track/region
 Timeline structure changes are accepted only while both the application and audio engine are stopped. Each operation:
 1. Takes a project-document snapshot that includes the currently published track and master mixer settings.
 2. Applies the edit to the snapshot and validates it with `ProjectCodec`, including global region-ID uniqueness, asset references, frame bounds, source ranges, region gain and non-overlapping fade bounds.
-3. Reloads the WAV assets referenced by the edited document under the same canonical-root and resource-budget protections.
+3. Reloads the supported media assets referenced by the edited document under the same canonical-root and resource-budget protections.
 4. Builds a complete replacement graph before changing the currently active processor.
 5. Replaces the stopped runtime processor and publishes the new document, decoded-asset map and stable bindings only after graph construction succeeds.
 
-If validation, media loading or graph construction fails, the existing graph and document are retained. Adding a region can reference an existing asset that was previously unused; the media loader then loads that asset as part of the rebuilt session. New media files can be added through the stopped-state WAV import workflow described above.
+If validation, media loading or graph construction fails, the existing graph and document are retained. Adding a region can reference an existing asset that was previously unused; the media loader then loads that asset as part of the rebuilt session. New media files can be added through the stopped-state media import workflow described above.
 
 This is a stopped-state rebuild rather than a live edit: playback must stop, the graph is reconstructed, and the next start prepares it with the device's negotiated audio format. Region fades are currently linear in amplitude and use project-sample frames; equal-power fade curves and clip automation are not implemented. Seamless live region changes and graph crossfades are not implemented.
 

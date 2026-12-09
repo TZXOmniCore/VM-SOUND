@@ -1,0 +1,76 @@
+#pragma once
+
+#include "audio/waveform_analysis.hpp"
+#include "core/result.hpp"
+
+#include <chrono>
+#include <condition_variable>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <thread>
+#include <vector>
+
+namespace vmsound::audio {
+
+using WaveformAnalysisJobId = std::uint64_t;
+
+enum class WaveformAnalysisJobState {
+    Completed,
+    Failed,
+    Cancelled
+};
+
+struct WaveformAnalysisCompletion final {
+    WaveformAnalysisJobId id{0U};
+    WaveformAnalysisJobState state{WaveformAnalysisJobState::Failed};
+    std::optional<WaveformPyramid> waveform;
+    std::optional<core::Error> error;
+};
+
+// A bounded single-worker service for waveform analysis. The worker owns no
+// device or engine resources and never runs from the audio callback. Results
+// are delivered through polling or a control-thread timed wait, not callbacks.
+class WaveformAnalysisService final {
+public:
+    explicit WaveformAnalysisService(std::size_t max_outstanding_jobs = 2U);
+    ~WaveformAnalysisService();
+
+    WaveformAnalysisService(const WaveformAnalysisService&) = delete;
+    WaveformAnalysisService& operator=(const WaveformAnalysisService&) = delete;
+    WaveformAnalysisService(WaveformAnalysisService&&) = delete;
+    WaveformAnalysisService& operator=(WaveformAnalysisService&&) = delete;
+
+    [[nodiscard]] core::Result<WaveformAnalysisJobId> submit(
+        std::shared_ptr<const DecodedAudioClip> clip,
+        WaveformBuildOptions options = {});
+
+    // Returns false when the job is unknown or its completion is already ready.
+    [[nodiscard]] bool cancel(WaveformAnalysisJobId id);
+    void cancel_all();
+
+    [[nodiscard]] std::optional<WaveformAnalysisCompletion> try_take_completed();
+    [[nodiscard]] std::optional<WaveformAnalysisCompletion> wait_take_completed(
+        std::chrono::milliseconds timeout);
+
+    [[nodiscard]] std::size_t outstanding_job_count() const;
+
+private:
+    struct Job;
+    void worker_loop() noexcept;
+
+    const std::size_t max_outstanding_jobs_;
+    mutable std::mutex mutex_;
+    std::condition_variable condition_;
+    std::vector<std::shared_ptr<Job>> pending_;
+    std::shared_ptr<Job> active_;
+    std::vector<WaveformAnalysisCompletion> completed_;
+    std::thread worker_;
+    std::size_t outstanding_jobs_{0U};
+    WaveformAnalysisJobId next_job_id_{1U};
+    bool stopping_{false};
+};
+
+} // namespace vmsound::audio

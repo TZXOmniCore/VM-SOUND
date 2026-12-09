@@ -1460,9 +1460,11 @@ AudioApplication::request_waveform_analysis(
 
         if (!waveform_analysis_service_) {
             waveform_analysis_service_ =
-                std::make_unique<audio::WaveformAnalysisService>();
+                std::make_unique<audio::WaveformAnalysisService>(
+                    project_file_.parent_path());
         }
-        return waveform_analysis_service_->submit(asset->second, options);
+        return waveform_analysis_service_->submit(
+            std::string(asset_id), asset->second, options);
     } catch (const std::bad_alloc&) {
         return core::Result<audio::WaveformAnalysisJobId>::failure(
             core::ErrorCode::Internal,

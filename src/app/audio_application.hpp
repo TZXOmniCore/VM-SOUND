@@ -239,7 +239,7 @@ private:
     std::vector<projects::RuntimeTrackBinding> runtime_tracks_;
     // Declared last so it is cancelled and joined before project media is
     // released during object destruction.
-    std::uint64_t waveform_session_generation_{1U};
+    std::uint64_t waveform_session_generation_{0U};
     std::unique_ptr<audio::WaveformAnalysisService> waveform_analysis_service_;
 };
 

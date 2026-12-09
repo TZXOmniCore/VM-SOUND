@@ -200,7 +200,8 @@ void WaveformAnalysisService::worker_loop() noexcept {
 
                 if (cache_enabled) {
                     auto cached = WaveformCacheStore::load(
-                        project_root_, job->asset_id, *job->clip, job->options);
+                        project_root_, job->asset_id, *job->clip, job->options,
+                        WaveformCacheLimits{}, job->cancellation.get_token());
                     if (!cached) {
                         completion.cache_warning.emplace(cached.error());
                     } else if (cached.value().has_value()) {
@@ -223,7 +224,8 @@ void WaveformAnalysisService::worker_loop() noexcept {
                         if (cache_enabled) {
                             const auto saved = WaveformCacheStore::store(
                                 project_root_, job->asset_id, *job->clip,
-                                *completion.waveform, job->options);
+                                *completion.waveform, job->options,
+                                WaveformCacheLimits{}, job->cancellation.get_token());
                             if (!saved && !completion.cache_warning.has_value()) {
                                 completion.cache_warning.emplace(saved.error());
                             }
@@ -258,6 +260,7 @@ void WaveformAnalysisService::worker_loop() noexcept {
                 completion.state = WaveformAnalysisJobState::Cancelled;
                 completion.waveform.reset();
                 completion.error.reset();
+                completion.cache_warning.reset();
                 completion.cache_hit = false;
             }
             // Every accepted job occupies one outstanding slot until its

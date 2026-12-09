@@ -154,3 +154,19 @@ TEST_CASE("Waveform geometry clamps over-range floating point peaks to the lane"
     REQUIRE(geometry.value().segments[0].y_top == 0.0F);
     REQUIRE(geometry.value().segments[0].y_bottom == 20.0F);
 }
+
+TEST_CASE("Waveform geometry selects exact visible columns in a maximum-width viewport") {
+    std::vector<WaveformPeak> peaks(
+        WaveformViewport::maximum_columns, WaveformPeak{0.0F, 0.0F});
+    const auto viewport = make_viewport(1U, std::move(peaks));
+    const auto geometry = build_waveform_geometry(
+        viewport,
+        render_options(
+            {0.0F, 0.0F, 32768.0F, 100.0F},
+            {16383.5F, 0.0F, 16384.5F, 100.0F}));
+    REQUIRE(geometry);
+    REQUIRE(geometry.value().source_column_count == WaveformViewport::maximum_columns);
+    REQUIRE(geometry.value().segments.size() == 1U);
+    REQUIRE(geometry.value().segments[0].column_index == 16383U);
+    REQUIRE(geometry.value().segments[0].x == 16383.5F);
+}

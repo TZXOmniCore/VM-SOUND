@@ -15,6 +15,7 @@
 #include <limits>
 #include <new>
 #include <span>
+#include <stop_token>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -110,10 +111,16 @@ void hash_u64(Sha256& hash, std::uint64_t value) noexcept {
     hash.update(bytes);
 }
 
-[[nodiscard]] Sha256Digest make_cache_key(
+[[nodiscard]] core::Result<Sha256Digest> make_cache_key(
     std::string_view asset_id,
     const DecodedAudioClip& clip,
-    WaveformBuildOptions options) noexcept {
+    WaveformBuildOptions options,
+    std::stop_token cancellation) {
+    if (cancellation.stop_requested()) {
+        return core::Result<Sha256Digest>::failure(
+            core::ErrorCode::InvalidState,
+            "Waveform cache key calculation was cancelled.");
+    }
     Sha256 hash;
     constexpr char domain[] = "VM-SOUND-WAVEFORM-CACHE-KEY-V1";
     hash.update(std::span<const std::byte>(
@@ -132,7 +139,13 @@ void hash_u64(Sha256& hash, std::uint64_t value) noexcept {
     // millions of tiny update() calls.
     std::array<std::byte, 4096U> sample_bytes{};
     std::size_t buffered = 0U;
+    std::size_t sample_index = 0U;
     for (const auto sample : clip.interleaved_samples) {
+        if ((sample_index++ & 0x3FFU) == 0U && cancellation.stop_requested()) {
+            return core::Result<Sha256Digest>::failure(
+                core::ErrorCode::InvalidState,
+                "Waveform cache key calculation was cancelled.");
+        }
         const auto bits = std::bit_cast<std::uint32_t>(sample);
         for (std::size_t byte_index = 0U; byte_index < 4U; ++byte_index) {
             sample_bytes[buffered++] = static_cast<std::byte>(
@@ -146,7 +159,36 @@ void hash_u64(Sha256& hash, std::uint64_t value) noexcept {
     if (buffered != 0U) {
         hash.update(std::span<const std::byte>(sample_bytes.data(), buffered));
     }
-    return hash.finish();
+    if (cancellation.stop_requested()) {
+        return core::Result<Sha256Digest>::failure(
+            core::ErrorCode::InvalidState,
+            "Waveform cache key calculation was cancelled.");
+    }
+    return core::Result<Sha256Digest>::success(hash.finish());
+}
+
+[[nodiscard]] core::Result<Sha256Digest> checksum_with_cancellation(
+    std::span<const std::byte> bytes,
+    std::stop_token cancellation) {
+    Sha256 hash;
+    constexpr std::size_t chunk_size = 1024U * 1024U;
+    std::size_t offset = 0U;
+    while (offset < bytes.size()) {
+        if (cancellation.stop_requested()) {
+            return core::Result<Sha256Digest>::failure(
+                core::ErrorCode::InvalidState,
+                "Waveform cache checksum calculation was cancelled.");
+        }
+        const auto count = std::min(chunk_size, bytes.size() - offset);
+        hash.update(bytes.subspan(offset, count));
+        offset += count;
+    }
+    if (cancellation.stop_requested()) {
+        return core::Result<Sha256Digest>::failure(
+            core::ErrorCode::InvalidState,
+            "Waveform cache checksum calculation was cancelled.");
+    }
+    return core::Result<Sha256Digest>::success(hash.finish());
 }
 
 [[nodiscard]] std::string digest_hex(const Sha256Digest& digest) {
@@ -298,7 +340,8 @@ struct ResolvedCacheFile final {
     const std::filesystem::path& project_root,
     std::string_view asset_id,
     const DecodedAudioClip& clip,
-    WaveformBuildOptions options) {
+    WaveformBuildOptions options,
+    std::stop_token cancellation) {
     if (asset_id.empty() || asset_id.size() > 1024U || !clip.is_valid() ||
         clip.frame_count == 0U || clip.sample_rate == 0U ||
         clip.channel_count == 0U) {
@@ -311,10 +354,15 @@ struct ResolvedCacheFile final {
         return core::Result<ResolvedCacheFile>::failure(
             directory.error().code, directory.error().message);
     }
-    const auto key = make_cache_key(asset_id, clip, options);
+    auto key = make_cache_key(asset_id, clip, options, cancellation);
+    if (!key) {
+        return core::Result<ResolvedCacheFile>::failure(
+            key.error().code, key.error().message);
+    }
     return core::Result<ResolvedCacheFile>::success(
         ResolvedCacheFile{
-            directory.value() / (digest_hex(key) + ".vmwf"), key});
+            directory.value() / (digest_hex(key.value()) + ".vmwf"),
+            std::move(key).value()});
 }
 
 [[nodiscard]] core::Result<void> remove_invalid_cache(

@@ -143,6 +143,12 @@ TEST_CASE("Timeline hit testing chooses nearest visible edge and topmost overlap
     REQUIRE(nearest);
     REQUIRE(nearest.value().has_value());
     REQUIRE(nearest.value()->part == TimelineHitPart::EndEdge);
+
+    const auto tie = hit_test_timeline_region(
+        short_layout.value(), 202.0F, 60.0F, 4.0F);
+    REQUIRE(tie);
+    REQUIRE(tie.value().has_value());
+    REQUIRE(tie.value()->part == TimelineHitPart::StartEdge);
 }
 
 TEST_CASE("Timeline x mapping clamps viewport edges and maps frame positions") {
@@ -168,6 +174,10 @@ TEST_CASE("Timeline x mapping clamps viewport edges and maps frame positions") {
 TEST_CASE("Timeline layout rejects invalid rows, IDs and overflowing region ranges") {
     const std::vector tracks{make_track("", {})};
     REQUIRE_FALSE(build_timeline_layout(tracks, request()));
+    const std::vector missing_region_id{
+        make_track("track-a", {make_region("", 10U, 20U)})
+    };
+    REQUIRE_FALSE(build_timeline_layout(missing_region_id, request()));
     REQUIRE_FALSE(build_timeline_layout(
         std::span<const TrackDefinition>{},
         TimelineLayoutRequest{0U, 0U, {0.0F, 0.0F, 10.0F, 10.0F}, 10.0F, 0.0F}));

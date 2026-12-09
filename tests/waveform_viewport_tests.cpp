@@ -49,10 +49,12 @@ TEST_CASE("Waveform viewport aggregates source buckets for each visible column")
     REQUIRE(viewport.value().frames_per_peak == 2U);
     REQUIRE(viewport.value().peaks.size() == 3U);
 
+    // The selected two-frame buckets straddle some pixel boundaries. Their
+    // complete min/max envelopes are retained rather than under-reporting peaks.
     REQUIRE(viewport.value().peaks[0].minimum == -0.8F);
-    REQUIRE(viewport.value().peaks[0].maximum == 0.2F);
+    REQUIRE(viewport.value().peaks[0].maximum == 0.7F);
     REQUIRE(viewport.value().peaks[1].minimum == -0.4F);
-    REQUIRE(viewport.value().peaks[1].maximum == 0.7F);
+    REQUIRE(viewport.value().peaks[1].maximum == 0.9F);
     REQUIRE(viewport.value().peaks[2].minimum == -0.4F);
     REQUIRE(viewport.value().peaks[2].maximum == 0.9F);
 }

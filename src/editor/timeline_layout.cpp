@@ -242,12 +242,15 @@ core::Result<std::optional<TimelineHitTarget>> hit_test_timeline_region(
     float x,
     float y,
     float edge_tolerance_pixels) {
-    if (!std::isfinite(x) || !std::isfinite(y) ||
+    if (!valid_rect(layout.bounds) ||
+        layout.visible_start_frame >= layout.visible_end_frame ||
+        layout.visible_end_frame > projects::kMaximumProjectTimelineFrame ||
+        !std::isfinite(x) || !std::isfinite(y) ||
         !std::isfinite(edge_tolerance_pixels) ||
         edge_tolerance_pixels < 0.0F) {
         return core::Result<std::optional<TimelineHitTarget>>::failure(
             core::ErrorCode::Validation,
-            "Timeline hit-test coordinates and edge tolerance must be finite and non-negative.");
+            "Timeline hit-test viewport and pointer coordinates must be finite; edge tolerance must be non-negative.");
     }
 
     if (x < layout.bounds.left || x > layout.bounds.right ||

@@ -336,6 +336,11 @@ core::Result<void> AudioApplication::replace_project(
         decoded_assets_.swap(replacement_assets);
         runtime_tracks_.swap(replacement_tracks);
         master_mixer_ = replacement_master;
+        if (waveform_session_generation_ == std::numeric_limits<std::uint64_t>::max()) {
+            waveform_session_generation_ = 1U;
+        } else {
+            ++waveform_session_generation_;
+        }
         return core::Result<void>::success();
     } catch (const std::exception& exception) {
         return core::Result<void>::failure(
@@ -793,6 +798,11 @@ core::Result<void> AudioApplication::rebuild_project_session(
         decoded_assets_.swap(replacement_assets);
         runtime_tracks_.swap(replacement_tracks);
         master_mixer_ = replacement_master;
+        if (waveform_session_generation_ == std::numeric_limits<std::uint64_t>::max()) {
+            waveform_session_generation_ = 1U;
+        } else {
+            ++waveform_session_generation_;
+        }
         return core::Result<void>::success();
     } catch (const std::exception& exception) {
         return core::Result<void>::failure(
@@ -1476,6 +1486,11 @@ AudioApplication::build_region_waveform_viewport(
             "The requested timeline waveform region does not exist on this track.");
     }
 
+    if (analysis.project_generation != waveform_session_generation_) {
+        return core::Result<audio::WaveformViewport>::failure(
+            core::ErrorCode::Validation,
+            "Waveform analysis belongs to a different project-session generation.");
+    }
     if (analysis.state != audio::WaveformAnalysisJobState::Completed ||
         !analysis.waveform.has_value()) {
         return core::Result<audio::WaveformViewport>::failure(
@@ -1544,7 +1559,9 @@ AudioApplication::request_waveform_analysis(
         if (!waveform_analysis_service_) {
             waveform_analysis_service_ =
                 std::make_unique<audio::WaveformAnalysisService>(
-                    project_file_.parent_path());
+                    project_file_.parent_path(),
+                    2U,
+                    waveform_session_generation_);
         }
         return waveform_analysis_service_->submit(
             std::string(asset_id), asset->second, options);

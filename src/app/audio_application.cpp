@@ -325,6 +325,10 @@ core::Result<void> AudioApplication::replace_project(
             return replaced;
         }
 
+        // Do not publish a waveform result produced from the previous project's
+        // media into the newly opened project session.
+        waveform_analysis_service_.reset();
+
         // The service has destroyed its stopped AudioEngine and now owns the
         // new graph. Publish the new non-owning pointers and staged session.
         project_file_.swap(replacement_path);
@@ -1425,6 +1429,75 @@ std::optional<projects::MediaAssetReference> AudioApplication::media_asset(
         });
     if (asset == project_document_->assets.end()) return std::nullopt;
     return *asset;
+}
+
+core::Result<audio::WaveformAnalysisJobId>
+AudioApplication::request_waveform_analysis(
+    std::string_view asset_id,
+    audio::WaveformBuildOptions options) {
+    if (!project_document_) {
+        return core::Result<audio::WaveformAnalysisJobId>::failure(
+            core::ErrorCode::InvalidState,
+            "A project must be open before requesting waveform analysis.");
+    }
+    if (asset_id.empty()) {
+        return core::Result<audio::WaveformAnalysisJobId>::failure(
+            core::ErrorCode::InvalidArgument,
+            "A media asset ID is required for waveform analysis.");
+    }
+
+    try {
+        const auto asset = decoded_assets_.find(std::string(asset_id));
+        if (asset == decoded_assets_.end() || !asset->second) {
+            return core::Result<audio::WaveformAnalysisJobId>::failure(
+                core::ErrorCode::InvalidState,
+                "The asset is not decoded in the active runtime. Add it to a timeline region before requesting waveform analysis.");
+        }
+
+        if (!waveform_analysis_service_) {
+            waveform_analysis_service_ =
+                std::make_unique<audio::WaveformAnalysisService>();
+        }
+        return waveform_analysis_service_->submit(asset->second, options);
+    } catch (const std::bad_alloc&) {
+        return core::Result<audio::WaveformAnalysisJobId>::failure(
+            core::ErrorCode::Internal,
+            "Insufficient memory to schedule project waveform analysis.");
+    } catch (const std::exception& exception) {
+        return core::Result<audio::WaveformAnalysisJobId>::failure(
+            core::ErrorCode::Internal,
+            std::string("Unable to schedule project waveform analysis: ") +
+                exception.what());
+    } catch (...) {
+        return core::Result<audio::WaveformAnalysisJobId>::failure(
+            core::ErrorCode::Internal,
+            "Unable to schedule project waveform analysis due to an unknown exception.");
+    }
+}
+
+bool AudioApplication::cancel_waveform_analysis(
+    audio::WaveformAnalysisJobId job_id) {
+    return waveform_analysis_service_ &&
+        waveform_analysis_service_->cancel(job_id);
+}
+
+void AudioApplication::cancel_all_waveform_analyses() {
+    if (waveform_analysis_service_) {
+        waveform_analysis_service_->cancel_all();
+    }
+}
+
+std::optional<audio::WaveformAnalysisCompletion>
+AudioApplication::try_take_waveform_analysis() {
+    if (!waveform_analysis_service_) return std::nullopt;
+    return waveform_analysis_service_->try_take_completed();
+}
+
+std::optional<audio::WaveformAnalysisCompletion>
+AudioApplication::wait_take_waveform_analysis(
+    std::chrono::milliseconds timeout) {
+    if (!waveform_analysis_service_) return std::nullopt;
+    return waveform_analysis_service_->wait_take_completed(timeout);
 }
 
 core::ApplicationState AudioApplication::state() const noexcept {

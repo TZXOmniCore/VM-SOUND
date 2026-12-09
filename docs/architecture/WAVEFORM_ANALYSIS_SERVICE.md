@@ -4,7 +4,7 @@
 
 WaveformAnalysisService owns one dedicated worker thread and accepts immutable shared decoded clips. submit() returns a monotonically assigned job identifier and never performs PCM scanning on the caller. Results are delivered as WaveformAnalysisCompletion values through try_take_completed() or wait_take_completed(), so the consumer decides which control/UI thread publishes the data.
 
-The service does not call UI callbacks and does not depend on AudioEngine. `AudioApplication` lazily exposes request/cancel/completion APIs for assets decoded into the active project graph. Imported assets are currently eligible after a timeline region references them and the normal secure media loader decodes them. The service must never be owned by the real-time callback.
+The service does not call UI callbacks and does not depend on AudioEngine. `AudioApplication` lazily exposes request/cancel/completion APIs for assets decoded into the active project graph. Imported assets are currently eligible after a timeline region references them and the normal secure media loader decodes them. For project-backed jobs, the worker checks the persistent cache first, reports cache_hit on reuse and reports cache I/O problems separately through cache_warning; valid analysis is not failed solely because cache persistence is unavailable. The service must never be owned by the real-time callback.
 
 ## Bounded scheduling and ownership
 

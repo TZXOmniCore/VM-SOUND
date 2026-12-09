@@ -27,6 +27,9 @@ enum class WaveformAnalysisJobState {
 
 struct WaveformAnalysisCompletion final {
     WaveformAnalysisJobId id{0U};
+    // Stable identity of the submitted source; empty only for the clip-only
+    // submit overload that deliberately has no project asset identity.
+    std::string asset_id;
     WaveformAnalysisJobState state{WaveformAnalysisJobState::Failed};
     std::optional<WaveformPyramid> waveform;
     std::optional<core::Error> error;

@@ -10,8 +10,11 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <fstream>
 #include <limits>
+#include <new>
+#include <span>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -272,7 +275,12 @@ void append_u64(std::vector<std::byte>& bytes, std::uint64_t value) {
     return core::Result<void>::success();
 }
 
-[[nodiscard]] core::Result<std::filesystem::path> resolve_cache_file(
+struct ResolvedCacheFile final {
+    std::filesystem::path path;
+    Sha256Digest key{};
+};
+
+[[nodiscard]] core::Result<ResolvedCacheFile> resolve_cache_file(
     const std::filesystem::path& project_root,
     std::string_view asset_id,
     const DecodedAudioClip& clip,
@@ -280,14 +288,19 @@ void append_u64(std::vector<std::byte>& bytes, std::uint64_t value) {
     if (asset_id.empty() || asset_id.size() > 1024U || !clip.is_valid() ||
         clip.frame_count == 0U || clip.sample_rate == 0U ||
         clip.channel_count == 0U) {
-        return cache_error(core::ErrorCode::InvalidArgument,
+        return core::Result<ResolvedCacheFile>::failure(
+            core::ErrorCode::InvalidArgument,
             "Waveform cache requires a valid decoded clip and a non-empty asset ID.");
     }
     auto directory = resolve_cache_directory(project_root);
-    if (!directory) return directory;
+    if (!directory) {
+        return core::Result<ResolvedCacheFile>::failure(
+            directory.error().code, directory.error().message);
+    }
     const auto key = make_cache_key(asset_id, clip, options);
-    return core::Result<std::filesystem::path>::success(
-        directory.value() / (digest_hex(key) + ".vmwf"));
+    return core::Result<ResolvedCacheFile>::success(
+        ResolvedCacheFile{
+            directory.value() / (digest_hex(key) + ".vmwf"), key});
 }
 
 [[nodiscard]] core::Result<void> remove_invalid_cache(
@@ -321,7 +334,7 @@ core::Result<std::optional<WaveformPyramid>> WaveformCacheStore::load(
             resolved.error().code, resolved.error().message);
     }
 
-    const auto path = resolved.value();
+    const auto path = resolved.value().path;
     std::error_code error;
     const auto status = std::filesystem::symlink_status(path, error);
     if (error == std::errc::no_such_file_or_directory ||
@@ -394,7 +407,7 @@ core::Result<std::optional<WaveformPyramid>> WaveformCacheStore::load(
             return core::Result<std::optional<WaveformPyramid>>::success(std::nullopt);
         }
 
-        const auto expected_key = make_cache_key(asset_id, clip, options);
+        const auto& expected_key = resolved.value().key;
         std::size_t cursor = 0U;
         if (!std::equal(cache_magic.begin(), cache_magic.end(), bytes.begin())) {
             const auto removed = remove_invalid_cache(path);
@@ -550,12 +563,26 @@ core::Result<void> WaveformCacheStore::store(
             return core::Result<void>::failure(
                 resolved.error().code, resolved.error().message);
         }
-        const auto destination = resolved.value();
-        auto existing = load(project_root, asset_id, clip, options, limits);
-        if (!existing) return core::Result<void>::failure(
-            existing.error().code, existing.error().message);
-        if (existing.value().has_value()) {
-            return core::Result<void>::success();
+        const auto destination = resolved.value().path;
+        std::error_code destination_error;
+        const auto destination_status =
+            std::filesystem::symlink_status(destination, destination_error);
+        const bool destination_exists = !destination_error &&
+            std::filesystem::exists(destination_status);
+        if (destination_error &&
+            destination_error != std::errc::no_such_file_or_directory) {
+            return core::Result<void>::failure(
+                core::ErrorCode::Io,
+                "Unable to inspect destination waveform cache entry: " +
+                    destination_error.message());
+        }
+        if (destination_exists) {
+            auto existing = load(project_root, asset_id, clip, options, limits);
+            if (!existing) return core::Result<void>::failure(
+                existing.error().code, existing.error().message);
+            if (existing.value().has_value()) {
+                return core::Result<void>::success();
+            }
         }
 
         std::uint64_t expected_count =
@@ -627,7 +654,7 @@ core::Result<void> WaveformCacheStore::store(
         bytes.reserve(serialized_size);
         bytes.insert(bytes.end(), cache_magic.begin(), cache_magic.end());
         append_u32(bytes, cache_version);
-        const auto key = make_cache_key(asset_id, clip, options);
+        const auto& key = resolved.value().key;
         bytes.insert(bytes.end(), key.begin(), key.end());
         append_u32(bytes, waveform.sample_rate);
         append_u32(bytes, waveform.channel_count);

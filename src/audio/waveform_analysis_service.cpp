@@ -1,6 +1,7 @@
 #include "audio/waveform_analysis_service.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <exception>
 #include <new>
 #include <string>
@@ -9,6 +10,19 @@
 #include <utility>
 
 namespace vmsound::audio {
+namespace {
+
+std::atomic<WaveformAnalysisJobId> g_next_waveform_job_id{1U};
+
+[[nodiscard]] WaveformAnalysisJobId allocate_waveform_job_id() noexcept {
+    auto id = g_next_waveform_job_id.fetch_add(1U, std::memory_order_relaxed);
+    if (id == 0U) {
+        id = g_next_waveform_job_id.fetch_add(1U, std::memory_order_relaxed);
+    }
+    return id;
+}
+
+} // namespace
 
 struct WaveformAnalysisService::Job final {
     WaveformAnalysisJobId id{0U};
@@ -74,11 +88,7 @@ core::Result<WaveformAnalysisJobId> WaveformAnalysisService::submit(
                     "Waveform analysis queue is full; consume a result before submitting more work.");
             }
 
-            auto id = next_job_id_++;
-            if (id == 0U) {
-                id = next_job_id_++;
-            }
-            if (next_job_id_ == 0U) next_job_id_ = 1U;
+            const auto id = allocate_waveform_job_id();
             job->id = id;
             submitted_id = id;
             pending_.push_back(std::move(job));

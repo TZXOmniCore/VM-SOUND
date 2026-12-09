@@ -117,7 +117,10 @@ Result<ProjectAudioGraph> ProjectAudioGraphFactory::build(
                     std::move(resolved_asset).value(),
                     region_definition.timeline_start_frame,
                     region_definition.source_start_frame,
-                    region_definition.length_frames);
+                    region_definition.length_frames,
+                    region_definition.gain_db,
+                    region_definition.fade_in_frames,
+                    region_definition.fade_out_frames);
                 if (!added_region) {
                     return Result<ProjectAudioGraph>::failure(
                         added_region.error().code,

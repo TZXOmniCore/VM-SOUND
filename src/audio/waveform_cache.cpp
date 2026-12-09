@@ -608,14 +608,19 @@ core::Result<void> WaveformCacheStore::store(
                     "Waveform cache levels do not match the requested pyramid layout.");
             }
             const auto level_values = level.peak_count * level.channel_count;
+            constexpr std::size_t level_header_bytes = 16U;
             if (level_values > options.max_peak_values - total_values ||
-                level_values > (std::numeric_limits<std::size_t>::max() - serialized_size) / 8U) {
+                serialized_size > std::numeric_limits<std::size_t>::max() -
+                    level_header_bytes ||
+                level_values > (std::numeric_limits<std::size_t>::max() -
+                    serialized_size - level_header_bytes) / 8U) {
                 return core::Result<void>::failure(
                     core::ErrorCode::Validation,
                     "Waveform cache exceeds the configured peak-value or file-size limit.");
             }
             total_values += level_values;
-            serialized_size += static_cast<std::size_t>(level_values) * 8U;
+            serialized_size += level_header_bytes +
+                static_cast<std::size_t>(level_values) * 8U;
             for (const auto& peak : level.peaks) {
                 if (!std::isfinite(peak.minimum) ||
                     !std::isfinite(peak.maximum) ||

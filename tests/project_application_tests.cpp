@@ -938,6 +938,19 @@ TEST_CASE("AudioApplication schedules waveform analysis for decoded project medi
     REQUIRE(stale_media_viewport.error().code ==
         vmsound::core::ErrorCode::Validation);
 
+    auto old_session_analysis = *completion;
+    if (old_session_analysis.project_generation ==
+        std::numeric_limits<std::uint64_t>::max()) {
+        old_session_analysis.project_generation = 1U;
+    } else {
+        ++old_session_analysis.project_generation;
+    }
+    const auto old_session_viewport = application->build_region_waveform_viewport(
+        "track-main", "region-main", 0U, 4U, 2U, old_session_analysis);
+    REQUIRE_FALSE(old_session_viewport);
+    REQUIRE(old_session_viewport.error().code ==
+        vmsound::core::ErrorCode::Validation);
+
     auto failed_analysis = *completion;
     failed_analysis.state = vmsound::audio::WaveformAnalysisJobState::Failed;
     const auto incomplete_viewport = application->build_region_waveform_viewport(

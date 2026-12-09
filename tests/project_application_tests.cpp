@@ -904,7 +904,7 @@ TEST_CASE("AudioApplication schedules waveform analysis for decoded project medi
     REQUIRE_FALSE(completion->cache_warning.has_value());
 
     const auto initial_viewport = application->build_region_waveform_viewport(
-        "track-main", "region-main", 0U, 4U, 2U, *completion->waveform);
+        "track-main", "region-main", 0U, 4U, 2U, *completion);
     REQUIRE(initial_viewport);
     REQUIRE(initial_viewport.value().timeline_start_frame == 0U);
     REQUIRE(initial_viewport.value().timeline_end_frame == 4U);
@@ -915,7 +915,7 @@ TEST_CASE("AudioApplication schedules waveform analysis for decoded project medi
     // A scroll/zoom change is an explicit new viewport request. It must
     // return the new visible source window rather than reuse stale columns.
     const auto scrolled_viewport = application->build_region_waveform_viewport(
-        "track-main", "region-main", 1U, 4U, 3U, *completion->waveform);
+        "track-main", "region-main", 1U, 4U, 3U, *completion);
     REQUIRE(scrolled_viewport);
     REQUIRE(scrolled_viewport.value().timeline_start_frame == 1U);
     REQUIRE(scrolled_viewport.value().timeline_end_frame == 4U);
@@ -924,21 +924,26 @@ TEST_CASE("AudioApplication schedules waveform analysis for decoded project medi
     REQUIRE(scrolled_viewport.value().column_count == 3U);
 
     const auto unknown_region_viewport = application->build_region_waveform_viewport(
-        "track-main", "missing-region", 0U, 1U, 1U, *completion->waveform);
+        "track-main", "missing-region", 0U, 1U, 1U, *completion);
     REQUIRE_FALSE(unknown_region_viewport);
     REQUIRE(unknown_region_viewport.error().code ==
         vmsound::core::ErrorCode::InvalidArgument);
 
-    const auto mismatched_waveform = [&completion] {
-        auto copy = *completion->waveform;
-        copy.sample_rate = 44100U;
-        return copy;
-    }();
+    auto mismatched_analysis = *completion;
+    mismatched_analysis.asset_id = "different-asset-with-identical-audio-metadata";
     const auto stale_media_viewport = application->build_region_waveform_viewport(
-        "track-main", "region-main", 0U, 4U, 2U, mismatched_waveform);
+        "track-main", "region-main", 0U, 4U, 2U, mismatched_analysis);
     REQUIRE_FALSE(stale_media_viewport);
     REQUIRE(stale_media_viewport.error().code ==
         vmsound::core::ErrorCode::Validation);
+
+    auto failed_analysis = *completion;
+    failed_analysis.state = vmsound::audio::WaveformAnalysisJobState::Failed;
+    const auto incomplete_viewport = application->build_region_waveform_viewport(
+        "track-main", "region-main", 0U, 4U, 2U, failed_analysis);
+    REQUIRE_FALSE(incomplete_viewport);
+    REQUIRE(incomplete_viewport.error().code ==
+        vmsound::core::ErrorCode::InvalidState);
 
     REQUIRE_FALSE(application->cancel_waveform_analysis(request.value()));
 

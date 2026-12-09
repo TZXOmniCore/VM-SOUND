@@ -4,7 +4,7 @@
 
 The initial `AudioGraphProcessor` is a source-track orchestration layer for the Windows audio engine. It owns at most 32 track processors and produces a two-channel Float32 output. Each track is an independent `IAudioProcessor` source. The graph renders tracks into private planar scratch buffers, routes those buffers through the track `StereoMixer`, then routes the track sum through a second `StereoMixer` master stage using separate preallocated planar buffers.
 
-Each track may host either a single source processor or an `AudioTimelineTrackProcessor`. A timeline track schedules up to 64 decoded clip regions on the project-frame clock; regions can be disjoint or overlapping. Overlap is summed and gaps remain silent. The graph still does not provide a visual timeline editor, fades, time-stretching, clip automation or advanced edit operations. Buses, sends, sidechains, plugin inserts and graph editing remain separate layers.
+Each track may host either a single source processor or an `AudioTimelineTrackProcessor`. A timeline track schedules up to 64 decoded clip regions on the project-frame clock; regions can be disjoint or overlapping. Overlap is summed and gaps remain silent. Schema 4 region processing applies per-region gain and linear-amplitude fade-in/fade-out envelopes before overlap summing. These are non-destructive playback parameters; source assets remain immutable. The graph still does not provide a visual timeline editor, time-stretching, clip automation or advanced edit operations. Buses, sends, sidechains, plugin inserts and graph editing remain separate layers.
 
 ## Processing sequence
 
@@ -37,7 +37,7 @@ Each track may host either a single source processor or an `AudioTimelineTrackPr
 
 ## Current limitations
 
-- The timeline processor supports up to 64 frame-addressed regions per track, including overlaps and gaps. There is no visual editor, fades, non-unity time-stretch, loop/comp lanes or per-region automation yet.
+- The timeline processor supports up to 64 frame-addressed regions per track, including overlaps and gaps, per-region gain and linear-amplitude fades. There is no visual editor, non-unity time-stretch, loop/comp lanes, equal-power fade curves or per-region automation yet.
 - Additional buses, sends, sidechains and the master-effects chain are not implemented; the current master stage only provides stereo gain, pan, mute and meters.
 - All tracks currently receive the same capture-input view; independent input routing is not implemented.
 - Track processor order is insertion order. There is no routing graph, dependency scheduling or cycle detection.

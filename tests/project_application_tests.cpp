@@ -902,6 +902,44 @@ TEST_CASE("AudioApplication schedules waveform analysis for decoded project medi
     REQUIRE_FALSE(completion->error.has_value());
     REQUIRE_FALSE(completion->cache_hit);
     REQUIRE_FALSE(completion->cache_warning.has_value());
+
+    const auto initial_viewport = application->build_region_waveform_viewport(
+        "track-main", "region-main", 0U, 4U, 2U, *completion->waveform);
+    REQUIRE(initial_viewport);
+    REQUIRE(initial_viewport.value().timeline_start_frame == 0U);
+    REQUIRE(initial_viewport.value().timeline_end_frame == 4U);
+    REQUIRE(initial_viewport.value().start_frame == 0U);
+    REQUIRE(initial_viewport.value().end_frame == 4U);
+    REQUIRE(initial_viewport.value().column_count == 2U);
+
+    // A scroll/zoom change is an explicit new viewport request. It must
+    // return the new visible source window rather than reuse stale columns.
+    const auto scrolled_viewport = application->build_region_waveform_viewport(
+        "track-main", "region-main", 1U, 4U, 3U, *completion->waveform);
+    REQUIRE(scrolled_viewport);
+    REQUIRE(scrolled_viewport.value().timeline_start_frame == 1U);
+    REQUIRE(scrolled_viewport.value().timeline_end_frame == 4U);
+    REQUIRE(scrolled_viewport.value().start_frame == 1U);
+    REQUIRE(scrolled_viewport.value().end_frame == 4U);
+    REQUIRE(scrolled_viewport.value().column_count == 3U);
+
+    const auto unknown_region_viewport = application->build_region_waveform_viewport(
+        "track-main", "missing-region", 0U, 1U, 1U, *completion->waveform);
+    REQUIRE_FALSE(unknown_region_viewport);
+    REQUIRE(unknown_region_viewport.error().code ==
+        vmsound::core::ErrorCode::InvalidArgument);
+
+    const auto mismatched_waveform = [&completion] {
+        auto copy = *completion->waveform;
+        copy.sample_rate = 44100U;
+        return copy;
+    }();
+    const auto stale_media_viewport = application->build_region_waveform_viewport(
+        "track-main", "region-main", 0U, 4U, 2U, mismatched_waveform);
+    REQUIRE_FALSE(stale_media_viewport);
+    REQUIRE(stale_media_viewport.error().code ==
+        vmsound::core::ErrorCode::Validation);
+
     REQUIRE_FALSE(application->cancel_waveform_analysis(request.value()));
 
     // A second request for the same immutable media and analysis options

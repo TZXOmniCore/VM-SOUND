@@ -57,6 +57,13 @@ public:
     [[nodiscard]] core::Result<void> start();
     [[nodiscard]] core::Result<void> stop();
     [[nodiscard]] core::Result<void> save_project();
+    // Copies and validates a WAV into Media/Imported, then registers its metadata
+    // in the current stopped project. Persist the project with save_project().
+    [[nodiscard]] core::Result<projects::MediaAssetReference> import_wav_asset(
+        const std::filesystem::path& source_file,
+        audio::WavDecodeOptions decode_options = {},
+        std::size_t max_total_decoded_bytes =
+            projects::ProjectMediaAssetLoader::default_max_total_decoded_bytes);
     [[nodiscard]] core::Result<void> add_track(projects::TrackDefinition track);
     [[nodiscard]] core::Result<void> rename_track(
         std::string_view track_id, std::string name);
@@ -154,6 +161,11 @@ public:
     [[nodiscard]] std::size_t project_track_count() const noexcept {
         return runtime_tracks_.size();
     }
+    [[nodiscard]] std::size_t media_asset_count() const noexcept {
+        return project_document_ ? project_document_->assets.size() : 0U;
+    }
+    [[nodiscard]] std::optional<projects::MediaAssetReference> media_asset(
+        std::string_view asset_id) const;
 
     [[nodiscard]] core::ApplicationState state() const noexcept;
     [[nodiscard]] audio::AudioEngineState audio_state() const noexcept;

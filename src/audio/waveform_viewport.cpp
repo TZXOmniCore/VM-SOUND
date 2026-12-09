@@ -274,9 +274,16 @@ core::Result<WaveformViewport> build_timeline_region_waveform_viewport(
             "Visible timeline range maps to an empty or out-of-range source interval.");
     }
 
-    return build_waveform_viewport(
+    auto viewport = build_waveform_viewport(
         pyramid,
         {source_start_frame, source_end_frame, request.pixel_width});
+    if (!viewport) return viewport;
+
+    viewport.value().timeline_start_frame =
+        request.visible_timeline_start_frame;
+    viewport.value().timeline_end_frame =
+        request.visible_timeline_end_frame;
+    return viewport;
 }
 
 } // namespace vmsound::audio

@@ -66,6 +66,23 @@ Track creation, rename and removal require the application and audio engine to b
 
 Removing a track does not automatically delete media-asset table entries or files; unused assets remain project metadata and are not decoded unless a timeline region references them.
  
+
+## Project media import
+
+`AudioApplication::import_wav_asset()` registers a new WAV in the active project while the application and audio engine are stopped:
+
+1. Resolve the selected source to a canonical regular file and reject non-WAV extensions.
+2. Check decoder options and source file size before copying.
+3. Create `Media/Imported`, canonicalize the destination directory and reject it when it resolves outside the canonical project root.
+4. Copy to a collision-resistant generated asset filename without overwriting an existing file.
+5. Re-check the copied path and size, then decode the copied file with the existing WAV decoder. Only mono and stereo assets are accepted by the current playback graph.
+6. Enforce the configured aggregate decoded-sample budget against the unique currently loaded assets plus the new clip.
+7. Validate the extended project document and publish the new media-asset reference only after the copy and decode succeed.
+
+A failed import removes the staged copy and leaves the project document unchanged. The new asset is initially unreferenced, so it does not require an audio-graph rebuild until a timeline region uses it. Adding a region then goes through the normal canonical-path loader and transactional stopped-state graph rebuild. `media_asset_count()` and `media_asset()` expose the project asset table to the application/UI layer.
+
+Import updates the in-memory project document. Call `save_project()` to persist the asset reference; the copied WAV already resides under the project directory. Only WAV/RIFF files supported by the current decoder are accepted; compressed codecs, RF64 and RIFX remain unsupported.
+
 ## Timeline region editing
 
 The application exposes non-destructive region operations by stable track/region ID:
@@ -82,7 +99,7 @@ Timeline structure changes are accepted only while both the application and audi
 4. Builds a complete replacement graph before changing the currently active processor.
 5. Replaces the stopped runtime processor and publishes the new document, decoded-asset map and stable bindings only after graph construction succeeds.
 
-If validation, media loading or graph construction fails, the existing graph and document are retained. Adding a region can reference an existing asset that was previously unused; the media loader then loads that asset as part of the rebuilt session. Adding/importing new media files or asset-table entries is a separate workflow and is not provided by these region APIs.
+If validation, media loading or graph construction fails, the existing graph and document are retained. Adding a region can reference an existing asset that was previously unused; the media loader then loads that asset as part of the rebuilt session. New media files can be added through the stopped-state WAV import workflow described above.
 
 This is a stopped-state rebuild rather than a live edit: playback must stop, the graph is reconstructed, and the next start prepares it with the device's negotiated audio format. Region fades are currently linear in amplitude and use project-sample frames; equal-power fade curves and clip automation are not implemented. Seamless live region changes and graph crossfades are not implemented.
 

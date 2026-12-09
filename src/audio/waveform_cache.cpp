@@ -1,0 +1,724 @@
+#include "audio/waveform_cache.hpp"
+
+#include "audio/sha256.hpp"
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <bit>
+#include <chrono>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <fstream>
+#include <limits>
+#include <string>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+namespace vmsound::audio {
+namespace {
+
+constexpr std::array<std::byte, 8U> cache_magic{
+    std::byte{'V'}, std::byte{'M'}, std::byte{'W'}, std::byte{'F'},
+    std::byte{'C'}, std::byte{'A'}, std::byte{'C'}, std::byte{'H'}
+};
+constexpr std::uint32_t cache_version = 1U;
+constexpr std::size_t digest_size = 32U;
+constexpr std::size_t fixed_header_size = 8U + 4U + digest_size +
+    4U + 4U + 8U + 8U + 4U + 8U + 4U;
+std::atomic<std::uint64_t> temp_file_sequence{0U};
+
+[[nodiscard]] core::Result<std::filesystem::path> cache_error(
+    core::ErrorCode code, std::string message) {
+    return core::Result<std::filesystem::path>::failure(code, std::move(message));
+}
+
+[[nodiscard]] bool path_is_within(
+    const std::filesystem::path& candidate,
+    const std::filesystem::path& root) {
+    if (candidate == root) return true;
+    const auto relative = candidate.lexically_relative(root);
+    if (relative.empty() || relative.is_absolute() ||
+        relative.has_root_name() || relative.has_root_directory()) return false;
+    for (const auto& part : relative) {
+        if (part == "..") return false;
+    }
+    return true;
+}
+
+[[nodiscard]] core::Result<std::filesystem::path> resolve_cache_directory(
+    const std::filesystem::path& project_root) {
+    std::error_code error;
+    const auto root = std::filesystem::canonical(project_root, error);
+    if (error || !std::filesystem::is_directory(root, error) || error) {
+        return cache_error(core::ErrorCode::Io,
+            "Waveform cache project root is not an accessible directory.");
+    }
+
+    auto current = root;
+    for (const auto* name : {".vmsound", "cache", "waveforms"}) {
+        const auto next = current / name;
+        error.clear();
+        const auto status = std::filesystem::symlink_status(next, error);
+        if (error && error != std::errc::no_such_file_or_directory) {
+            return cache_error(core::ErrorCode::Io,
+                "Unable to inspect waveform cache directory: " + error.message());
+        }
+        if (!error && std::filesystem::exists(status)) {
+            if (std::filesystem::is_symlink(status) ||
+                !std::filesystem::is_directory(status)) {
+                return cache_error(core::ErrorCode::Validation,
+                    "Waveform cache path must contain real directories, not symbolic links or files.");
+            }
+        } else {
+            error.clear();
+            if (!std::filesystem::create_directory(next, error) && error) {
+                return cache_error(core::ErrorCode::Io,
+                    "Unable to create waveform cache directory: " + error.message());
+            }
+        }
+
+        error.clear();
+        current = std::filesystem::canonical(next, error);
+        if (error || !path_is_within(current, root) ||
+            !std::filesystem::is_directory(current, error) || error) {
+            return cache_error(core::ErrorCode::Validation,
+                "Resolved waveform cache directory escapes the project root.");
+        }
+    }
+    return core::Result<std::filesystem::path>::success(std::move(current));
+}
+
+void hash_u32(Sha256& hash, std::uint32_t value) noexcept {
+    std::array<std::byte, 4U> bytes{};
+    for (std::size_t index = 0U; index < bytes.size(); ++index) {
+        bytes[index] = static_cast<std::byte>((value >> (index * 8U)) & 0xFFU);
+    }
+    hash.update(bytes);
+}
+
+void hash_u64(Sha256& hash, std::uint64_t value) noexcept {
+    std::array<std::byte, 8U> bytes{};
+    for (std::size_t index = 0U; index < bytes.size(); ++index) {
+        bytes[index] = static_cast<std::byte>((value >> (index * 8U)) & 0xFFU);
+    }
+    hash.update(bytes);
+}
+
+[[nodiscard]] Sha256Digest make_cache_key(
+    std::string_view asset_id,
+    const DecodedAudioClip& clip,
+    WaveformBuildOptions options) noexcept {
+    Sha256 hash;
+    constexpr char domain[] = "VM-SOUND-WAVEFORM-CACHE-KEY-V1";
+    hash.update(std::span<const std::byte>(
+        reinterpret_cast<const std::byte*>(domain), sizeof(domain) - 1U));
+    hash_u64(hash, static_cast<std::uint64_t>(asset_id.size()));
+    hash.update(std::span<const std::byte>(
+        reinterpret_cast<const std::byte*>(asset_id.data()), asset_id.size()));
+    hash_u32(hash, clip.sample_rate);
+    hash_u32(hash, clip.channel_count);
+    hash_u64(hash, static_cast<std::uint64_t>(clip.frame_count));
+    hash_u64(hash, options.base_frames_per_peak);
+    hash_u32(hash, options.max_levels);
+    hash_u64(hash, static_cast<std::uint64_t>(options.max_peak_values));
+
+    for (const auto sample : clip.interleaved_samples) {
+        const auto bits = std::bit_cast<std::uint32_t>(sample);
+        hash_u32(hash, bits);
+    }
+    return hash.finish();
+}
+
+[[nodiscard]] std::string digest_hex(const Sha256Digest& digest) {
+    constexpr char digits[] = "0123456789abcdef";
+    std::string result;
+    result.reserve(digest.size() * 2U);
+    for (const auto value : digest) {
+        const auto byte = std::to_integer<std::uint8_t>(value);
+        result.push_back(digits[(byte >> 4U) & 0x0FU]);
+        result.push_back(digits[byte & 0x0FU]);
+    }
+    return result;
+}
+
+void append_u32(std::vector<std::byte>& bytes, std::uint32_t value) {
+    for (std::size_t index = 0U; index < 4U; ++index) {
+        bytes.push_back(static_cast<std::byte>((value >> (index * 8U)) & 0xFFU));
+    }
+}
+
+void append_u64(std::vector<std::byte>& bytes, std::uint64_t value) {
+    for (std::size_t index = 0U; index < 8U; ++index) {
+        bytes.push_back(static_cast<std::byte>((value >> (index * 8U)) & 0xFFU));
+    }
+}
+
+[[nodiscard]] bool read_u32(
+    std::span<const std::byte> bytes, std::size_t& cursor,
+    std::uint32_t& value) noexcept {
+    if (cursor > bytes.size() || bytes.size() - cursor < 4U) return false;
+    value = 0U;
+    for (std::size_t index = 0U; index < 4U; ++index) {
+        value |= static_cast<std::uint32_t>(
+            std::to_integer<std::uint8_t>(bytes[cursor + index])) << (index * 8U);
+    }
+    cursor += 4U;
+    return true;
+}
+
+[[nodiscard]] bool read_u64(
+    std::span<const std::byte> bytes, std::size_t& cursor,
+    std::uint64_t& value) noexcept {
+    if (cursor > bytes.size() || bytes.size() - cursor < 8U) return false;
+    value = 0U;
+    for (std::size_t index = 0U; index < 8U; ++index) {
+        value |= static_cast<std::uint64_t>(
+            std::to_integer<std::uint8_t>(bytes[cursor + index])) << (index * 8U);
+    }
+    cursor += 8U;
+    return true;
+}
+
+[[nodiscard]] bool digest_equal(
+    std::span<const std::byte> bytes,
+    const Sha256Digest& expected) noexcept {
+    if (bytes.size() != expected.size()) return false;
+    std::uint8_t difference = 0U;
+    for (std::size_t index = 0U; index < expected.size(); ++index) {
+        difference |= static_cast<std::uint8_t>(
+            std::to_integer<std::uint8_t>(bytes[index]) ^
+            std::to_integer<std::uint8_t>(expected[index]));
+    }
+    return difference == 0U;
+}
+
+[[nodiscard]] core::Result<void> validate_limits(
+    WaveformBuildOptions options, WaveformCacheLimits limits) {
+    if (options.base_frames_per_peak == 0U || options.max_levels == 0U ||
+        options.max_levels > 64U || options.max_peak_values == 0U ||
+        limits.max_cache_file_bytes < fixed_header_size ||
+        limits.max_total_cache_bytes == 0U) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidArgument,
+            "Waveform cache limits and analysis options are invalid.");
+    }
+    return core::Result<void>::success();
+}
+
+[[nodiscard]] core::Result<void> prune_cache_directory(
+    const std::filesystem::path& directory,
+    const std::filesystem::path& keep_file,
+    std::size_t maximum_total_bytes) {
+    struct Entry final {
+        std::filesystem::path path;
+        std::uintmax_t size{0U};
+        std::filesystem::file_time_type modified{};
+    };
+    std::vector<Entry> entries;
+    std::uintmax_t total = 0U;
+    std::error_code error;
+
+    for (std::filesystem::directory_iterator iterator(directory, error), end;
+         !error && iterator != end; iterator.increment(error)) {
+        const auto status = iterator->symlink_status(error);
+        if (error) break;
+        if (std::filesystem::is_symlink(status) ||
+            !std::filesystem::is_regular_file(status) ||
+            iterator->path().extension() != ".vmwf") continue;
+
+        const auto size = iterator->file_size(error);
+        if (error) break;
+        const auto modified = iterator->last_write_time(error);
+        if (error) break;
+        if (size > std::numeric_limits<std::uintmax_t>::max() - total) {
+            return core::Result<void>::failure(
+                core::ErrorCode::Validation,
+                "Waveform cache directory size overflows the supported range.");
+        }
+        total += size;
+        entries.push_back({iterator->path(), size, modified});
+    }
+    if (error) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Io,
+            "Unable to enumerate waveform cache files: " + error.message());
+    }
+
+    std::sort(entries.begin(), entries.end(),
+        [](const Entry& left, const Entry& right) {
+            return left.modified < right.modified;
+        });
+    for (const auto& entry : entries) {
+        if (total <= maximum_total_bytes) break;
+        if (entry.path == keep_file) continue;
+        error.clear();
+        if (std::filesystem::remove(entry.path, error) && !error) {
+            total -= entry.size;
+        } else if (error) {
+            return core::Result<void>::failure(
+                core::ErrorCode::Io,
+                "Unable to prune stale waveform cache file: " + error.message());
+        }
+    }
+
+    if (total > maximum_total_bytes) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Validation,
+            "Waveform cache total-size budget is smaller than the retained cache entries.");
+    }
+    return core::Result<void>::success();
+}
+
+[[nodiscard]] core::Result<std::filesystem::path> resolve_cache_file(
+    const std::filesystem::path& project_root,
+    std::string_view asset_id,
+    const DecodedAudioClip& clip,
+    WaveformBuildOptions options) {
+    if (asset_id.empty() || asset_id.size() > 1024U || !clip.is_valid()) {
+        return cache_error(core::ErrorCode::InvalidArgument,
+            "Waveform cache requires a valid decoded clip and a non-empty asset ID.");
+    }
+    auto directory = resolve_cache_directory(project_root);
+    if (!directory) return directory;
+    const auto key = make_cache_key(asset_id, clip, options);
+    return core::Result<std::filesystem::path>::success(
+        directory.value() / (digest_hex(key) + ".vmwf"));
+}
+
+[[nodiscard]] core::Result<void> remove_invalid_cache(
+    const std::filesystem::path& path) {
+    std::error_code error;
+    (void)std::filesystem::remove(path, error);
+    if (error) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Io,
+            "Unable to remove an invalid waveform cache file: " + error.message());
+    }
+    return core::Result<void>::success();
+}
+
+} // namespace
+
+core::Result<std::optional<WaveformPyramid>> WaveformCacheStore::load(
+    const std::filesystem::path& project_root,
+    std::string_view asset_id,
+    const DecodedAudioClip& clip,
+    WaveformBuildOptions options,
+    WaveformCacheLimits limits) {
+    const auto limits_valid = validate_limits(options, limits);
+    if (!limits_valid) {
+        return core::Result<std::optional<WaveformPyramid>>::failure(
+            limits_valid.error().code, limits_valid.error().message);
+    }
+    auto resolved = resolve_cache_file(project_root, asset_id, clip, options);
+    if (!resolved) {
+        return core::Result<std::optional<WaveformPyramid>>::failure(
+            resolved.error().code, resolved.error().message);
+    }
+
+    const auto path = resolved.value();
+    std::error_code error;
+    const auto status = std::filesystem::symlink_status(path, error);
+    if (error == std::errc::no_such_file_or_directory ||
+        (!error && !std::filesystem::exists(status))) {
+        return core::Result<std::optional<WaveformPyramid>>::success(std::nullopt);
+    }
+    if (error) {
+        return core::Result<std::optional<WaveformPyramid>>::failure(
+            core::ErrorCode::Io,
+            "Unable to inspect waveform cache file: " + error.message());
+    }
+    if (std::filesystem::is_symlink(status) ||
+        !std::filesystem::is_regular_file(status)) {
+        const auto removed = remove_invalid_cache(path);
+        if (!removed) {
+            return core::Result<std::optional<WaveformPyramid>>::failure(
+                removed.error().code, removed.error().message);
+        }
+        return core::Result<std::optional<WaveformPyramid>>::success(std::nullopt);
+    }
+
+    const auto file_size = std::filesystem::file_size(path, error);
+    if (error) {
+        return core::Result<std::optional<WaveformPyramid>>::failure(
+            core::ErrorCode::Io,
+            "Unable to inspect waveform cache size: " + error.message());
+    }
+    if (file_size < fixed_header_size + digest_size ||
+        file_size > limits.max_cache_file_bytes ||
+        file_size > std::numeric_limits<std::size_t>::max() ||
+        file_size > static_cast<std::uintmax_t>(
+            std::numeric_limits<std::streamsize>::max())) {
+        const auto removed = remove_invalid_cache(path);
+        if (!removed) {
+            return core::Result<std::optional<WaveformPyramid>>::failure(
+                removed.error().code, removed.error().message);
+        }
+        return core::Result<std::optional<WaveformPyramid>>::success(std::nullopt);
+    }
+
+    try {
+        std::ifstream stream(path, std::ios::binary);
+        if (!stream) {
+            return core::Result<std::optional<WaveformPyramid>>::failure(
+                core::ErrorCode::Io, "Unable to open waveform cache file.");
+        }
+        std::vector<std::byte> bytes(static_cast<std::size_t>(file_size));
+        stream.read(reinterpret_cast<char*>(bytes.data()),
+            static_cast<std::streamsize>(bytes.size()));
+        if (!stream || stream.gcount() != static_cast<std::streamsize>(bytes.size())) {
+            const auto removed = remove_invalid_cache(path);
+            if (!removed) {
+                return core::Result<std::optional<WaveformPyramid>>::failure(
+                    removed.error().code, removed.error().message);
+            }
+            return core::Result<std::optional<WaveformPyramid>>::success(std::nullopt);
+        }
+
+        const auto content_bytes = std::span<const std::byte>(
+            bytes.data(), bytes.size() - digest_size);
+        const auto actual_checksum = sha256(content_bytes);
+        const auto stored_checksum = std::span<const std::byte>(
+            bytes.data() + bytes.size() - digest_size, digest_size);
+        if (!digest_equal(stored_checksum, actual_checksum)) {
+            const auto removed = remove_invalid_cache(path);
+            if (!removed) {
+                return core::Result<std::optional<WaveformPyramid>>::failure(
+                    removed.error().code, removed.error().message);
+            }
+            return core::Result<std::optional<WaveformPyramid>>::success(std::nullopt);
+        }
+
+        const auto expected_key = make_cache_key(asset_id, clip, options);
+        std::size_t cursor = 0U;
+        if (!std::equal(cache_magic.begin(), cache_magic.end(), bytes.begin())) {
+            const auto removed = remove_invalid_cache(path);
+            if (!removed) return core::Result<std::optional<WaveformPyramid>>::failure(
+                removed.error().code, removed.error().message);
+            return core::Result<std::optional<WaveformPyramid>>::success(std::nullopt);
+        }
+        cursor += cache_magic.size();
+
+        std::uint32_t version = 0U;
+        std::uint32_t sample_rate = 0U;
+        std::uint32_t channels = 0U;
+        std::uint64_t frames = 0U;
+        std::uint64_t base_frames = 0U;
+        std::uint32_t max_levels = 0U;
+        std::uint64_t max_peak_values = 0U;
+        std::uint32_t level_count = 0U;
+        if (!read_u32(content_bytes, cursor, version) ||
+            cursor > content_bytes.size() ||
+            content_bytes.size() - cursor < digest_size) {
+            return core::Result<std::optional<WaveformPyramid>>::success(std::nullopt);
+        }
+        if (version != cache_version ||
+            !digest_equal(content_bytes.subspan(cursor, digest_size), expected_key)) {
+            const auto removed = remove_invalid_cache(path);
+            if (!removed) return core::Result<std::optional<WaveformPyramid>>::failure(
+                removed.error().code, removed.error().message);
+            return core::Result<std::optional<WaveformPyramid>>::success(std::nullopt);
+        }
+        cursor += digest_size;
+
+        if (!read_u32(content_bytes, cursor, sample_rate) ||
+            !read_u32(content_bytes, cursor, channels) ||
+            !read_u64(content_bytes, cursor, frames) ||
+            !read_u64(content_bytes, cursor, base_frames) ||
+            !read_u32(content_bytes, cursor, max_levels) ||
+            !read_u64(content_bytes, cursor, max_peak_values) ||
+            !read_u32(content_bytes, cursor, level_count)) {
+            return core::Result<std::optional<WaveformPyramid>>::success(std::nullopt);
+        }
+
+        if (sample_rate != clip.sample_rate || channels != clip.channel_count ||
+            frames != static_cast<std::uint64_t>(clip.frame_count) ||
+            base_frames != options.base_frames_per_peak ||
+            max_levels != options.max_levels ||
+            max_peak_values != options.max_peak_values ||
+            level_count == 0U || level_count > options.max_levels) {
+            const auto removed = remove_invalid_cache(path);
+            if (!removed) return core::Result<std::optional<WaveformPyramid>>::failure(
+                removed.error().code, removed.error().message);
+            return core::Result<std::optional<WaveformPyramid>>::success(std::nullopt);
+        }
+
+        WaveformPyramid waveform;
+        waveform.sample_rate = sample_rate;
+        waveform.channel_count = channels;
+        waveform.frame_count = frames;
+        waveform.levels.reserve(level_count);
+        std::uint64_t expected_count =
+            1U + (frames - 1U) / options.base_frames_per_peak;
+        std::uint64_t expected_frames_per_peak = options.base_frames_per_peak;
+        std::uint64_t total_values = 0U;
+
+        for (std::uint32_t level_index = 0U; level_index < level_count; ++level_index) {
+            std::uint64_t frames_per_peak = 0U;
+            std::uint64_t peak_count = 0U;
+            if (!read_u64(content_bytes, cursor, frames_per_peak) ||
+                !read_u64(content_bytes, cursor, peak_count) ||
+                frames_per_peak != expected_frames_per_peak ||
+                peak_count != expected_count || peak_count == 0U ||
+                peak_count > std::numeric_limits<std::uint64_t>::max() / channels) {
+                return core::Result<std::optional<WaveformPyramid>>::success(std::nullopt);
+            }
+
+            const auto value_count = peak_count * channels;
+            if (value_count > options.max_peak_values - total_values ||
+                value_count > std::numeric_limits<std::size_t>::max() ||
+                value_count > (content_bytes.size() - cursor) / 8U) {
+                return core::Result<std::optional<WaveformPyramid>>::success(std::nullopt);
+            }
+            WaveformLevel level;
+            level.frames_per_peak = frames_per_peak;
+            level.peak_count = peak_count;
+            level.channel_count = channels;
+            level.peaks.resize(static_cast<std::size_t>(value_count));
+            for (auto& peak : level.peaks) {
+                std::uint32_t minimum_bits = 0U;
+                std::uint32_t maximum_bits = 0U;
+                if (!read_u32(content_bytes, cursor, minimum_bits) ||
+                    !read_u32(content_bytes, cursor, maximum_bits)) {
+                    return core::Result<std::optional<WaveformPyramid>>::success(std::nullopt);
+                }
+                peak.minimum = std::bit_cast<float>(minimum_bits);
+                peak.maximum = std::bit_cast<float>(maximum_bits);
+                if (!std::isfinite(peak.minimum) ||
+                    !std::isfinite(peak.maximum) ||
+                    peak.minimum > peak.maximum) {
+                    return core::Result<std::optional<WaveformPyramid>>::success(std::nullopt);
+                }
+            }
+            total_values += value_count;
+            waveform.levels.push_back(std::move(level));
+
+            if (expected_count == 1U) {
+                if (level_index + 1U != level_count) {
+                    return core::Result<std::optional<WaveformPyramid>>::success(std::nullopt);
+                }
+            } else {
+                expected_count = 1U + (expected_count - 1U) / 2U;
+                if (expected_frames_per_peak >
+                    std::numeric_limits<std::uint64_t>::max() / 2U) {
+                    return core::Result<std::optional<WaveformPyramid>>::success(std::nullopt);
+                }
+                expected_frames_per_peak *= 2U;
+            }
+        }
+
+        if (cursor != content_bytes.size()) {
+            return core::Result<std::optional<WaveformPyramid>>::success(std::nullopt);
+        }
+        return core::Result<std::optional<WaveformPyramid>>::success(
+            std::optional<WaveformPyramid>(std::move(waveform)));
+    } catch (const std::bad_alloc&) {
+        return core::Result<std::optional<WaveformPyramid>>::failure(
+            core::ErrorCode::Internal,
+            "Insufficient memory to load waveform cache data.");
+    }
+}
+
+core::Result<void> WaveformCacheStore::store(
+    const std::filesystem::path& project_root,
+    std::string_view asset_id,
+    const DecodedAudioClip& clip,
+    const WaveformPyramid& waveform,
+    WaveformBuildOptions options,
+    WaveformCacheLimits limits) {
+    const auto limits_valid = validate_limits(options, limits);
+    if (!limits_valid) return limits_valid;
+    if (!clip.is_valid() || waveform.sample_rate != clip.sample_rate ||
+        waveform.channel_count != clip.channel_count ||
+        waveform.frame_count != clip.frame_count ||
+        waveform.levels.empty() || waveform.levels.size() > options.max_levels) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Validation,
+            "Waveform cache data does not match the decoded source or requested options.");
+    }
+
+    try {
+        auto resolved = resolve_cache_file(project_root, asset_id, clip, options);
+        if (!resolved) {
+            return core::Result<void>::failure(
+                resolved.error().code, resolved.error().message);
+        }
+        const auto destination = resolved.value();
+        auto existing = load(project_root, asset_id, clip, options, limits);
+        if (!existing) return core::Result<void>::failure(
+            existing.error().code, existing.error().message);
+        if (existing.value().has_value()) {
+            return core::Result<void>::success();
+        }
+
+        std::uint64_t expected_count =
+            1U + (waveform.frame_count - 1U) / options.base_frames_per_peak;
+        std::uint64_t expected_frames_per_peak = options.base_frames_per_peak;
+        std::uint64_t total_values = 0U;
+        std::size_t serialized_size = fixed_header_size + digest_size;
+        for (std::size_t level_index = 0U;
+             level_index < waveform.levels.size(); ++level_index) {
+            const auto& level = waveform.levels[level_index];
+            if (level.frames_per_peak != expected_frames_per_peak ||
+                level.peak_count != expected_count ||
+                level.channel_count != waveform.channel_count ||
+                level.peaks.size() != level.peak_count * level.channel_count ||
+                level.peak_count > (std::numeric_limits<std::uint64_t>::max() / 8U)) {
+                return core::Result<void>::failure(
+                    core::ErrorCode::Validation,
+                    "Waveform cache levels do not match the requested pyramid layout.");
+            }
+            const auto level_values = level.peak_count * level.channel_count;
+            if (level_values > options.max_peak_values - total_values ||
+                level_values > (std::numeric_limits<std::size_t>::max() - serialized_size) / 8U) {
+                return core::Result<void>::failure(
+                    core::ErrorCode::Validation,
+                    "Waveform cache exceeds the configured peak-value or file-size limit.");
+            }
+            total_values += level_values;
+            serialized_size += static_cast<std::size_t>(level_values) * 8U;
+            for (const auto& peak : level.peaks) {
+                if (!std::isfinite(peak.minimum) ||
+                    !std::isfinite(peak.maximum) ||
+                    peak.minimum > peak.maximum) {
+                    return core::Result<void>::failure(
+                        core::ErrorCode::Validation,
+                        "Waveform cache contains invalid peak values.");
+                }
+            }
+
+            if (expected_count == 1U) {
+                if (level_index + 1U != waveform.levels.size()) {
+                    return core::Result<void>::failure(
+                        core::ErrorCode::Validation,
+                        "Waveform pyramid continues after its coarsest possible level.");
+                }
+            } else {
+                expected_count = 1U + (expected_count - 1U) / 2U;
+                if (expected_frames_per_peak >
+                    std::numeric_limits<std::uint64_t>::max() / 2U) {
+                    return core::Result<void>::failure(
+                        core::ErrorCode::Validation,
+                        "Waveform peak frame width overflows the supported range.");
+                }
+                expected_frames_per_peak *= 2U;
+            }
+        }
+        if (serialized_size > limits.max_cache_file_bytes ||
+            serialized_size > limits.max_total_cache_bytes) {
+            return core::Result<void>::failure(
+                core::ErrorCode::Validation,
+                "Waveform cache entry exceeds its configured disk budget.");
+        }
+
+        std::vector<std::byte> bytes;
+        bytes.reserve(serialized_size);
+        bytes.insert(bytes.end(), cache_magic.begin(), cache_magic.end());
+        append_u32(bytes, cache_version);
+        const auto key = make_cache_key(asset_id, clip, options);
+        bytes.insert(bytes.end(), key.begin(), key.end());
+        append_u32(bytes, waveform.sample_rate);
+        append_u32(bytes, waveform.channel_count);
+        append_u64(bytes, waveform.frame_count);
+        append_u64(bytes, options.base_frames_per_peak);
+        append_u32(bytes, options.max_levels);
+        append_u64(bytes, static_cast<std::uint64_t>(options.max_peak_values));
+        append_u32(bytes, static_cast<std::uint32_t>(waveform.levels.size()));
+        for (const auto& level : waveform.levels) {
+            append_u64(bytes, level.frames_per_peak);
+            append_u64(bytes, level.peak_count);
+            for (const auto& peak : level.peaks) {
+                append_u32(bytes, std::bit_cast<std::uint32_t>(peak.minimum));
+                append_u32(bytes, std::bit_cast<std::uint32_t>(peak.maximum));
+            }
+        }
+        const auto checksum = sha256(bytes);
+        bytes.insert(bytes.end(), checksum.begin(), checksum.end());
+        if (bytes.size() != serialized_size) {
+            return core::Result<void>::failure(
+                core::ErrorCode::Internal,
+                "Waveform cache serialization size calculation was inconsistent.");
+        }
+
+        std::error_code error;
+        std::filesystem::path temporary;
+        bool temporary_created = false;
+        for (std::size_t attempt = 0U; attempt < 32U; ++attempt) {
+            const auto tick = std::chrono::steady_clock::now()
+                .time_since_epoch().count();
+            const auto sequence = temp_file_sequence.fetch_add(
+                1U, std::memory_order_relaxed);
+            temporary = destination;
+            temporary += ".tmp-" + std::to_string(tick) + "-" +
+                std::to_string(sequence);
+            error.clear();
+            const auto status = std::filesystem::symlink_status(temporary, error);
+            if (error == std::errc::no_such_file_or_directory ||
+                (!error && !std::filesystem::exists(status))) {
+                error.clear();
+                std::ofstream stream(temporary, std::ios::binary | std::ios::out);
+                if (!stream) continue;
+                stream.write(reinterpret_cast<const char*>(bytes.data()),
+                    static_cast<std::streamsize>(bytes.size()));
+                stream.flush();
+                if (!stream) {
+                    stream.close();
+                    std::filesystem::remove(temporary, error);
+                    return core::Result<void>::failure(
+                        core::ErrorCode::Io,
+                        "Unable to write complete waveform cache temporary file.");
+                }
+                stream.close();
+                if (!stream) {
+                    std::filesystem::remove(temporary, error);
+                    return core::Result<void>::failure(
+                        core::ErrorCode::Io,
+                        "Unable to close waveform cache temporary file.");
+                }
+                temporary_created = true;
+                break;
+            }
+        }
+        if (!temporary_created) {
+            return core::Result<void>::failure(
+                core::ErrorCode::Io,
+                "Unable to allocate a unique waveform cache temporary path.");
+        }
+
+        std::filesystem::rename(temporary, destination, error);
+        if (error) {
+            std::error_code ignored;
+            std::filesystem::remove(temporary, ignored);
+            if (std::filesystem::exists(destination, ignored) && !ignored) {
+                auto raced = load(project_root, asset_id, clip, options, limits);
+                if (raced && raced.value().has_value()) {
+                    return core::Result<void>::success();
+                }
+            }
+            return core::Result<void>::failure(
+                core::ErrorCode::Io,
+                "Unable to atomically publish waveform cache file: " + error.message());
+        }
+
+        auto cache_directory = destination.parent_path();
+        return prune_cache_directory(
+            cache_directory, destination, limits.max_total_cache_bytes);
+    } catch (const std::bad_alloc&) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Internal,
+            "Insufficient memory to serialize waveform cache.");
+    } catch (const std::exception& exception) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Internal,
+            std::string("Waveform cache operation failed: ") + exception.what());
+    } catch (...) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Internal,
+            "Waveform cache operation failed with an unknown exception.");
+    }
+}
+
+} // namespace vmsound::audio

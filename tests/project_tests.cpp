@@ -158,7 +158,7 @@ TEST_CASE("Project codec migrates schema 2 timelines to schema 4 neutral clip pr
 
     const auto migrated = vmsound::projects::ProjectCodec::decode(schema_two);
     REQUIRE(migrated);
-    REQUIRE(migrated.value().schema_version == 3U);
+    REQUIRE(migrated.value().schema_version == 4U);
     REQUIRE(migrated.value().tracks.size() == 1U);
     REQUIRE(migrated.value().tracks.front().regions.size() == 1U);
     REQUIRE(migrated.value().tracks.front().regions.front().timeline_start_frame == 10U);

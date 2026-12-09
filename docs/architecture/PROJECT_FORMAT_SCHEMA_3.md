@@ -1,4 +1,6 @@
-# VM SOUND Project Format — Schema 3
+# VM SOUND Project Format — Schema 3 (Historical)
+
+> Schema 3 is retained as a historical reference. The current project format is [Schema 4](PROJECT_FORMAT_SCHEMA_4.md), which adds persistent per-region gain and linear fade envelopes.
 
 ## Purpose
 

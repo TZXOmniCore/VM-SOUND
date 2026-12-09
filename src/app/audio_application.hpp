@@ -2,6 +2,7 @@
 
 #include "audio/audio_runtime_service.hpp"
 #include "audio/waveform_analysis_service.hpp"
+#include "audio/waveform_viewport.hpp"
 #include "core/application.hpp"
 #include "projects/decoded_audio_assets.hpp"
 #include "projects/project_audio_graph_factory.hpp"
@@ -182,6 +183,18 @@ public:
     [[nodiscard]] core::Result<audio::WaveformAnalysisJobId> request_waveform_analysis(
         std::string_view asset_id,
         audio::WaveformBuildOptions options = {});
+
+    // Prepares a visible timeline-region viewport from a completed analysis
+    // result. Call again with the new visible frame range or pixel width after
+    // horizontal scrolling or zooming; this is a control/UI-thread operation.
+    [[nodiscard]] core::Result<audio::WaveformViewport>
+    build_region_waveform_viewport(
+        std::string_view track_id,
+        std::string_view region_id,
+        std::uint64_t visible_timeline_start_frame,
+        std::uint64_t visible_timeline_end_frame,
+        std::size_t pixel_width,
+        const audio::WaveformPyramid& waveform) const;
     [[nodiscard]] bool cancel_waveform_analysis(audio::WaveformAnalysisJobId job_id);
     void cancel_all_waveform_analyses();
     [[nodiscard]] std::optional<audio::WaveformAnalysisCompletion>

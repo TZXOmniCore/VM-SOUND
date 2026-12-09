@@ -32,7 +32,10 @@ core::Result<std::size_t> AudioTimelineTrackProcessor::add_region(
     std::shared_ptr<const DecodedAudioClip> clip,
     std::uint64_t timeline_start_frame,
     std::uint64_t source_start_frame,
-    std::uint64_t timeline_length_frames) {
+    std::uint64_t timeline_length_frames,
+    float gain_db,
+    std::uint64_t fade_in_frames,
+    std::uint64_t fade_out_frames) {
     if (prepared_) {
         return core::Result<std::size_t>::failure(
             core::ErrorCode::InvalidState,
@@ -53,7 +56,15 @@ core::Result<std::size_t> AudioTimelineTrackProcessor::add_region(
             core::ErrorCode::Validation,
             "A timeline track cannot contain more than 64 regions.");
     }
+    if (!std::isfinite(gain_db) || gain_db < -90.0F || gain_db > 12.0F) {
+        return core::Result<std::size_t>::failure(
+            core::ErrorCode::Validation,
+            "Timeline region gain must be finite and between -90 and +12 dB.");
+    }
     if (timeline_length_frames == 0U ||
+        fade_in_frames > timeline_length_frames ||
+        fade_out_frames > timeline_length_frames -
+            std::min(fade_in_frames, timeline_length_frames) ||
         timeline_start_frame > maximum_timeline_frame ||
         timeline_length_frames > maximum_timeline_frame - timeline_start_frame) {
         return core::Result<std::size_t>::failure(
@@ -105,6 +116,10 @@ core::Result<std::size_t> AudioTimelineTrackProcessor::add_region(
     region.timeline_start_frame = timeline_start_frame;
     region.source_start_frame = source_start_frame;
     region.timeline_length_frames = timeline_length_frames;
+    region.gain_linear = static_cast<float>(
+        std::pow(10.0, static_cast<double>(gain_db) / 20.0));
+    region.fade_in_frames = fade_in_frames;
+    region.fade_out_frames = fade_out_frames;
     duration_frames_ = std::max(
         duration_frames_, timeline_start_frame + timeline_length_frames);
     ++region_count_;
@@ -461,10 +476,37 @@ void AudioTimelineTrackProcessor::render_chunk(
         auto* destination_right = context.output_channels[1] +
             output_offset + first_output_frame;
         for (std::uint32_t frame = 0U; frame < segment_frames; ++frame) {
+            const double project_frame = first_timeline_frame +
+                static_cast<double>(frame) * frames_per_output_frame;
+            const double local_frame = std::clamp(
+                project_frame - region_start,
+                0.0,
+                static_cast<double>(region.timeline_length_frames));
+            double envelope = static_cast<double>(region.gain_linear);
+            if (region.fade_in_frames > 0U &&
+                local_frame < static_cast<double>(region.fade_in_frames)) {
+                envelope *= local_frame /
+                    static_cast<double>(region.fade_in_frames);
+            }
+            if (region.fade_out_frames > 0U) {
+                const double remaining_frames =
+                    static_cast<double>(region.timeline_length_frames) - local_frame;
+                if (remaining_frames < static_cast<double>(region.fade_out_frames)) {
+                    envelope *= std::clamp(
+                        remaining_frames /
+                            static_cast<double>(region.fade_out_frames),
+                        0.0,
+                        1.0);
+                }
+            }
+            const float processed_left = static_cast<float>(
+                static_cast<double>(region.output_channels[0][frame]) * envelope);
+            const float processed_right = static_cast<float>(
+                static_cast<double>(region.output_channels[1][frame]) * envelope);
             destination_left[frame] = finite_float_sum(
-                destination_left[frame], region.output_channels[0][frame]);
+                destination_left[frame], processed_left);
             destination_right[frame] = finite_float_sum(
-                destination_right[frame], region.output_channels[1][frame]);
+                destination_right[frame], processed_right);
         }
     }
 }

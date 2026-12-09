@@ -34,6 +34,7 @@ add_library(vmsound_core
     src/audio/wav_decoder.cpp
     src/audio/aiff_decoder.cpp
     src/audio/audio_file_decoder.cpp
+    src/audio/waveform_analysis.cpp
     src/audio/clip_playback_processor.cpp
     src/audio/stereo_mixer.cpp
     src/audio/audio_graph_processor.cpp
@@ -83,6 +84,7 @@ if(VMSOUND_BUILD_TESTS)
         tests/project_media_asset_loader_tests.cpp
         tests/project_application_tests.cpp
         tests/aiff_decoder_tests.cpp
+        tests/waveform_analysis_tests.cpp
         tests/audio_tests.cpp
         tests/stereo_mixer_tests.cpp
         tests/audio_graph_tests.cpp

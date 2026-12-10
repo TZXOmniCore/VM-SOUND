@@ -1,4 +1,5 @@
 #include "app/audio_application.hpp"
+#include "support/temporary_directory.hpp"
 #include "audio/audio_engine.hpp"
 #include "audio/audio_runtime_service.hpp"
 #include "audio/pcm_conversion.hpp"
@@ -26,12 +27,6 @@
 #include <system_error>
 #include <vector>
 
-#ifdef _WIN32
-#include <Windows.h>
-#else
-#include <stdlib.h>
-#include <unistd.h>
-#endif
 
 namespace {
 
@@ -262,44 +257,6 @@ std::vector<std::byte> make_wav(
     return file;
 }
 
-[[nodiscard]] std::filesystem::path create_secure_temporary_file() {
-#ifdef _WIN32
-    std::array<wchar_t, MAX_PATH + 1U> directory{};
-    const auto directory_length = GetTempPathW(
-        static_cast<DWORD>(directory.size()), directory.data());
-    if (directory_length == 0U || directory_length >= directory.size()) {
-        throw std::runtime_error("Unable to obtain the Windows temporary directory.");
-    }
-
-    std::array<wchar_t, MAX_PATH + 1U> file_name{};
-    if (GetTempFileNameW(directory.data(), L"vms", 0U, file_name.data()) == 0U) {
-        throw std::runtime_error("Unable to create a unique Windows temporary file.");
-    }
-    return std::filesystem::path(file_name.data());
-#else
-    auto pattern = (std::filesystem::temp_directory_path() / "vmsound-wav-XXXXXX").string();
-    std::vector<char> writable_pattern(pattern.begin(), pattern.end());
-    writable_pattern.push_back('\0');
-    const int descriptor = ::mkstemp(writable_pattern.data());
-    if (descriptor < 0) {
-        throw std::runtime_error("Unable to create a unique POSIX temporary file.");
-    }
-    if (::close(descriptor) != 0) {
-        std::error_code error;
-        std::filesystem::remove(std::filesystem::path(writable_pattern.data()), error);
-        throw std::runtime_error("Unable to close the newly created temporary file.");
-    }
-    return std::filesystem::path(writable_pattern.data());
-#endif
-}
-
-struct ScopedTemporaryFile final {
-    std::filesystem::path path;
-    ~ScopedTemporaryFile() {
-        std::error_code error;
-        std::filesystem::remove(path, error);
-    }
-};
 
 } // namespace
 
@@ -732,10 +689,10 @@ TEST_CASE("WAV file loader reads a file outside the audio callback path") {
     append_u16(samples, 0x7FFFU);
     const auto file_bytes = make_wav(1U, 1U, 48000U, 16U, samples);
 
-    ScopedTemporaryFile temporary;
-    temporary.path = create_secure_temporary_file();
+    vmsound::test::TemporaryDirectory temporary("vmsound-wav");
+    const auto audio_file = temporary.path() / "clip.wav";
     {
-        std::ofstream stream(temporary.path, std::ios::binary | std::ios::trunc);
+        std::ofstream stream(audio_file, std::ios::binary | std::ios::trunc);
         REQUIRE(stream.good());
         stream.write(
             reinterpret_cast<const char*>(file_bytes.data()),
@@ -743,13 +700,13 @@ TEST_CASE("WAV file loader reads a file outside the audio callback path") {
         REQUIRE(stream.good());
     }
 
-    const auto decoded = decode_wav_file(temporary.path);
+    const auto decoded = decode_wav_file(audio_file);
     REQUIRE(decoded);
     REQUIRE(decoded.value().frame_count == 2U);
     REQUIRE(decoded.value().interleaved_samples[0] == -1.0F);
     REQUIRE(decoded.value().interleaved_samples[1] > 0.999F);
 
-    const auto missing = decode_wav_file(temporary.path.string() + ".missing");
+    const auto missing = decode_wav_file(audio_file.string() + ".missing");
     REQUIRE_FALSE(missing);
     REQUIRE(missing.error().code == vmsound::core::ErrorCode::Io);
 }

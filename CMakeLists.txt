@@ -85,6 +85,7 @@ if(VMSOUND_BUILD_TESTS)
 
     add_executable(vmsound_tests
         tests/core_tests.cpp
+        tests/temporary_directory_tests.cpp
         tests/project_tests.cpp
         tests/project_audio_graph_tests.cpp
         tests/project_media_asset_loader_tests.cpp

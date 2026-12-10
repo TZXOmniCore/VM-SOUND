@@ -22,6 +22,17 @@
 #include <utility>
 #include <vector>
 
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <cerrno>
+#include <fcntl.h>
+#include <unistd.h>
+#endif
+
 namespace vmsound::audio {
 namespace {
 
@@ -338,6 +349,123 @@ void append_u64(std::vector<std::byte>& bytes, std::uint64_t value) {
             core::ErrorCode::Validation,
             "Waveform cache total-size budget is smaller than the retained cache entries.");
     }
+    return core::Result<void>::success();
+}
+
+[[nodiscard]] core::Result<void> write_exclusive_temporary_file(
+    const std::filesystem::path& path,
+    std::span<const std::byte> bytes,
+    std::stop_token cancellation,
+    bool& already_exists) {
+    already_exists = false;
+#if defined(_WIN32)
+    HANDLE file = ::CreateFileW(
+        path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+        FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_WRITE_THROUGH, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        const DWORD error = ::GetLastError();
+        if (error == ERROR_FILE_EXISTS || error == ERROR_ALREADY_EXISTS) {
+            already_exists = true;
+            return core::Result<void>::success();
+        }
+        return core::Result<void>::failure(
+            core::ErrorCode::Io,
+            "Unable to exclusively create waveform cache temporary file (Windows error " +
+                std::to_string(error) + ").");
+    }
+
+    bool write_succeeded = true;
+    std::size_t offset = 0U;
+    constexpr std::size_t chunk_limit = 1024U * 1024U;
+    while (offset < bytes.size()) {
+        if (cancellation.stop_requested()) {
+            write_succeeded = false;
+            break;
+        }
+        const auto count = static_cast<DWORD>(
+            std::min(chunk_limit, bytes.size() - offset));
+        DWORD written = 0U;
+        if (!::WriteFile(file, bytes.data() + offset, count, &written, nullptr) ||
+            written != count) {
+            write_succeeded = false;
+            break;
+        }
+        offset += static_cast<std::size_t>(written);
+    }
+    if (write_succeeded && !cancellation.stop_requested()) {
+        write_succeeded = ::FlushFileBuffers(file) != 0;
+    } else {
+        write_succeeded = false;
+    }
+    const bool close_succeeded = ::CloseHandle(file) != 0;
+    if (!write_succeeded || !close_succeeded || offset != bytes.size()) {
+        std::error_code ignored;
+        std::filesystem::remove(path, ignored);
+        if (cancellation.stop_requested()) {
+            return core::Result<void>::failure(
+                core::ErrorCode::InvalidState,
+                "Waveform cache store was cancelled.");
+        }
+        return core::Result<void>::failure(
+            core::ErrorCode::Io,
+            "Unable to write and flush the complete waveform cache temporary file.");
+    }
+#else
+    const int file = ::open(
+        path.c_str(), O_WRONLY | O_CREAT | O_EXCL
+#ifdef O_NOFOLLOW
+            | O_NOFOLLOW
+#endif
+#ifdef O_CLOEXEC
+            | O_CLOEXEC
+#endif
+        , S_IRUSR | S_IWUSR);
+    if (file < 0) {
+        if (errno == EEXIST) {
+            already_exists = true;
+            return core::Result<void>::success();
+        }
+        return core::Result<void>::failure(
+            core::ErrorCode::Io,
+            "Unable to exclusively create waveform cache temporary file.");
+    }
+
+    bool write_succeeded = true;
+    std::size_t offset = 0U;
+    constexpr std::size_t chunk_limit = 1024U * 1024U;
+    while (offset < bytes.size()) {
+        if (cancellation.stop_requested()) {
+            write_succeeded = false;
+            break;
+        }
+        const auto count = std::min(chunk_limit, bytes.size() - offset);
+        const auto written = ::write(file, bytes.data() + offset, count);
+        if (written < 0 && errno == EINTR) continue;
+        if (written <= 0) {
+            write_succeeded = false;
+            break;
+        }
+        offset += static_cast<std::size_t>(written);
+    }
+    if (write_succeeded && !cancellation.stop_requested()) {
+        write_succeeded = ::fsync(file) == 0;
+    } else {
+        write_succeeded = false;
+    }
+    const bool close_succeeded = ::close(file) == 0;
+    if (!write_succeeded || !close_succeeded || offset != bytes.size()) {
+        std::error_code ignored;
+        std::filesystem::remove(path, ignored);
+        if (cancellation.stop_requested()) {
+            return core::Result<void>::failure(
+                core::ErrorCode::InvalidState,
+                "Waveform cache store was cancelled.");
+        }
+        return core::Result<void>::failure(
+            core::ErrorCode::Io,
+            "Unable to write and flush the complete waveform cache temporary file.");
+    }
+#endif
     return core::Result<void>::success();
 }
 
@@ -852,55 +980,22 @@ core::Result<void> WaveformCacheStore::store(
             temporary = destination;
             temporary += ".tmp-" + std::to_string(tick) + "-" +
                 std::to_string(sequence);
-            error.clear();
-            const auto status = std::filesystem::symlink_status(temporary, error);
-            if (error == std::errc::no_such_file_or_directory ||
-                (!error && !std::filesystem::exists(status))) {
-                error.clear();
-                std::ofstream stream(temporary, std::ios::binary | std::ios::out);
-                if (!stream) continue;
-                std::size_t write_offset = 0U;
-                constexpr std::size_t write_chunk_size = 1024U * 1024U;
-                while (write_offset < bytes.size()) {
-                    if (cancellation.stop_requested()) {
-                        stream.close();
-                        std::error_code ignored;
-                        std::filesystem::remove(temporary, ignored);
-                        return core::Result<void>::failure(
-                            core::ErrorCode::InvalidState,
-                            "Waveform cache store was cancelled.");
-                    }
-                    const auto chunk_size = std::min(
-                        write_chunk_size, bytes.size() - write_offset);
-                    stream.write(
-                        reinterpret_cast<const char*>(bytes.data() + write_offset),
-                        static_cast<std::streamsize>(chunk_size));
-                    if (!stream) break;
-                    write_offset += chunk_size;
-                }
-                stream.flush();
-                if (!stream || write_offset != bytes.size()) {
-                    stream.close();
-                    std::filesystem::remove(temporary, error);
-                    return core::Result<void>::failure(
-                        core::ErrorCode::Io,
-                        "Unable to write complete waveform cache temporary file.");
-                }
-                stream.close();
-                if (!stream) {
-                    std::filesystem::remove(temporary, error);
-                    return core::Result<void>::failure(
-                        core::ErrorCode::Io,
-                        "Unable to close waveform cache temporary file.");
-                }
-                temporary_created = true;
-                break;
+
+            bool already_exists = false;
+            const auto written = write_exclusive_temporary_file(
+                temporary, bytes, cancellation, already_exists);
+            if (!written) {
+                return core::Result<void>::failure(
+                    written.error().code, written.error().message);
             }
+            if (already_exists) continue;
+            temporary_created = true;
+            break;
         }
         if (!temporary_created) {
             return core::Result<void>::failure(
                 core::ErrorCode::Io,
-                "Unable to allocate a unique waveform cache temporary path.");
+                "Unable to allocate a unique waveform cache temporary file.");
         }
 
         if (cancellation.stop_requested()) {

@@ -1,6 +1,6 @@
 # VM SOUND — active draft branches
 
-Last updated: 2026-12-09
+Last updated: 2026-12-10
 
 This document distinguishes code committed to draft branches from code integrated into `main`. A GitHub commit or an open pull request is not evidence of a validated or released product feature.
 
@@ -67,7 +67,7 @@ Validation:
 - The graph translation unit was syntax-compiled in an earlier isolated stub build.
 - The C++20 standard-library session publication pattern used by stopped-state replacement (filesystem path, optional project document, decoded-asset map and runtime-track vector swaps) passed a minimal GCC 14.2 syntax check with `-Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror`; this is not a compile of `AudioApplication.cpp` or the full repository.
 - The project runtime factory and secure media-loader translation units were also syntax-compiled with GCC 14.2 as isolated C++20 units against minimal interface stubs using `-Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror`. These isolated checks do not replace a full repository build or compile against the integrated production headers.
-- The 9 project-application integration tests, 5 AIFF decoder tests, 4 waveform-analysis tests, 8 waveform-viewport tests, 4 waveform-service tests, 2 SHA-256 tests, 5 waveform-cache tests, 20 graph tests, 5 AudioEngine tests, 21 clip playback tests, 14 timeline tests, 12 project codec/store tests, 7 project runtime factory tests and 10 project media-loader tests have not been executed. Across the eighteen CMake test files, 183 Catch2 cases are registered; this is a test inventory, not a passing test result.
+- The 9 project-application integration tests, 5 AIFF decoder tests, 4 waveform-analysis tests, 8 waveform-viewport tests, 4 waveform-service tests, 2 SHA-256 tests, 5 waveform-cache tests, 20 graph tests, 5 AudioEngine tests, 21 clip playback tests, 14 timeline tests, 12 project codec/store tests, 7 project runtime factory tests and 10 project media-loader tests have not been executed. Across the nineteen CMake test files, 185 Catch2 cases are registered; this is a test inventory, not a passing test result.
 - The Windows CI workflow is configured to run on pull requests targeting `main`. PR #7 currently targets the mixer feature branch, so no CI run is expected for this stacked review branch.
 - The application-level project-opening, transport, track/master mixer controls, save, stopped-state project replacement, timeline-region editing, track management, schema 4 clip processing, WAV/AIFF media import, waveform cache integration and new waveform request/result APIs have not yet been compiled or run against the complete production headers. The waveform-analysis, SHA-256, cache and asynchronous waveform-service translation units and tests have also not yet been compiled or executed.
 - No MSVC/CTest validation is established for this branch.
@@ -119,3 +119,12 @@ Added `vmsound::editor::build_timeline_layout()` to convert project-frame region
 Added `timeline_frame_at_x()` with clamped viewport coordinates and deterministic floor mapping, plus `hit_test_timeline_region()` to identify the visually topmost region and distinguish body, start-edge and end-edge targets. Edge selection uses pixel tolerance and chooses the nearest handle (start edge on exact ties). Invalid IDs, empty/overflowing frame ranges, invalid row dimensions and non-finite pointer inputs are rejected. Sub-pixel clips that collapse to zero Float32 width are intentionally not presented as hit targets.
 
 Nine Catch2 cases are registered for frame-to-pixel layout, viewport clipping, body/trim hit targets, overlapping region draw order, short-clip handle priority, frame mapping/clamping, vertical scrolling with stable track indices, invalid ranges/IDs and non-finite pointer inputs. These tests are registered but not yet executed. The module is renderer-independent and control/UI-thread only; it does not yet implement drag transactions, snap, selection state, undo/redo, project mutation or a GUI painter.
+
+
+## Secure temporary test fixtures — current branch continuation
+
+Added the shared tests/support/temporary_directory.hpp helper. On POSIX it reserves directories with mkdtemp, which creates them exclusively with owner-only permissions. On Windows it generates a GUID name and reserves it with the atomic CreateDirectoryW operation under the OS temporary root. Directory names are sanitized, collision attempts are bounded, and an RAII owner removes the directory on scope exit.
+
+Migrated project persistence, media-loader, project-application, waveform-service, waveform-cache and WAV decoder tests to the common helper. This removes timestamp-only directory naming and avoids the previous Windows marker-file deletion/recreation window in test fixtures. Added two Catch2 cases for unique reservation, POSIX permission isolation, cleanup and prefix traversal resistance.
+
+The two new cases are registered in CMake. The complete Catch2 suite has not been executed for this branch; this update does not claim MSVC, CTest or SonarCloud validation. Existing production code and project data formats are unchanged by this security-focused test-fixture correction.

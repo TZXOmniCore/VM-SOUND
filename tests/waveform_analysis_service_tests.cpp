@@ -1,4 +1,5 @@
 #include "audio/waveform_analysis_service.hpp"
+#include "support/temporary_directory.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -81,29 +82,8 @@ TEST_CASE("Waveform analysis observes an already requested cancellation token") 
 
 
 TEST_CASE("Waveform service preserves successful analysis when persistent cache I/O fails") {
-    std::filesystem::path private_root;
-#ifdef _WIN32
-    std::array<wchar_t, MAX_PATH + 1U> temp_directory{};
-    const auto directory_length = GetTempPathW(
-        static_cast<DWORD>(temp_directory.size()), temp_directory.data());
-    REQUIRE(directory_length > 0U);
-    REQUIRE(directory_length < temp_directory.size());
-    std::array<wchar_t, MAX_PATH + 1U> marker{};
-    REQUIRE(GetTempFileNameW(temp_directory.data(), L"vwc", 0U, marker.data()) != 0U);
-    private_root = std::filesystem::path(marker.data());
-    private_root += L".dir";
-    REQUIRE(CreateDirectoryW(private_root.c_str(), nullptr) != 0);
-    REQUIRE(DeleteFileW(marker.data()) != 0);
-#else
-    auto pattern = (std::filesystem::temp_directory_path() /
-        "vmsound-cache-blocker-XXXXXX").string();
-    std::vector<char> writable_pattern(pattern.begin(), pattern.end());
-    writable_pattern.push_back('\\0');
-    const auto* created = ::mkdtemp(writable_pattern.data());
-    REQUIRE(created != nullptr);
-    private_root = std::filesystem::path(created);
-#endif
-    const auto cache_root = private_root / "not-a-directory";
+    vmsound::test::TemporaryDirectory temporary("vmsound-cache-blocker");
+    const auto cache_root = temporary.path() / "not-a-directory";
     {
         std::ofstream blocker(cache_root, std::ios::binary | std::ios::out);
         REQUIRE(blocker.good());
@@ -127,6 +107,4 @@ TEST_CASE("Waveform service preserves successful analysis when persistent cache 
     REQUIRE_FALSE(completion->cache_hit);
     REQUIRE(completion->cache_warning.has_value());
 
-    std::error_code ignored;
-    std::filesystem::remove_all(private_root, ignored);
 }

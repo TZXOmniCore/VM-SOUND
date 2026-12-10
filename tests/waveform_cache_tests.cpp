@@ -1,4 +1,5 @@
 #include "audio/waveform_cache.hpp"
+#include "support/temporary_directory.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -25,53 +26,18 @@ namespace {
 
 class TemporaryCacheProject final {
 public:
-    TemporaryCacheProject() {
-#ifdef _WIN32
-        std::array<wchar_t, MAX_PATH + 1U> directory{};
-        const auto length = GetTempPathW(
-            static_cast<DWORD>(directory.size()), directory.data());
-        if (length == 0U || length >= directory.size()) {
-            throw std::runtime_error("Unable to resolve Windows temp directory.");
-        }
-        std::array<wchar_t, MAX_PATH + 1U> marker{};
-        if (GetTempFileNameW(directory.data(), L"vmw", 0U, marker.data()) == 0U) {
-            throw std::runtime_error("Unable to reserve a unique temp path.");
-        }
-        root_ = std::filesystem::path(marker.data());
-        root_ += L".dir";
-        if (CreateDirectoryW(root_.c_str(), nullptr) == 0) {
-            (void)DeleteFileW(marker.data());
-            throw std::runtime_error("Unable to create private cache test directory.");
-        }
-        (void)DeleteFileW(marker.data());
-#else
-        auto pattern = (std::filesystem::temp_directory_path() /
-            "vmsound-waveform-cache-XXXXXX").string();
-        std::vector<char> writable(pattern.begin(), pattern.end());
-        writable.push_back('\0');
-        const auto* created = ::mkdtemp(writable.data());
-        if (created == nullptr) {
-            throw std::runtime_error("Unable to create private cache test directory.");
-        }
-        root_ = std::filesystem::path(created);
-#endif
-    }
-
-    ~TemporaryCacheProject() {
-        std::error_code ignored;
-        std::filesystem::remove_all(root_, ignored);
-    }
+    TemporaryCacheProject() : directory_("vmsound-waveform-cache") {}
 
     [[nodiscard]] const std::filesystem::path& root() const noexcept {
-        return root_;
+        return directory_.path();
     }
 
     [[nodiscard]] std::filesystem::path cache_directory() const {
-        return root_ / ".vmsound" / "cache" / "waveforms";
+        return root() / ".vmsound" / "cache" / "waveforms";
     }
 
 private:
-    std::filesystem::path root_;
+    vmsound::test::TemporaryDirectory directory_;
 };
 
 [[nodiscard]] vmsound::audio::DecodedAudioClip make_clip(

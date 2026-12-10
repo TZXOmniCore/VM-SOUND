@@ -14,6 +14,7 @@
 #include <string>
 #include <system_error>
 #include <stop_token>
+#include <thread>
 #include <vector>
 
 #ifdef _WIN32
@@ -192,6 +193,45 @@ TEST_CASE("Waveform cache prunes oldest entries to enforce the project disk budg
     REQUIRE(second_loaded.value().has_value());
 }
 
+
+TEST_CASE("Waveform cache concurrent writers publish one valid entry without temporary leftovers") {
+    TemporaryCacheProject project;
+    const auto clip = make_clip();
+    constexpr vmsound::audio::WaveformBuildOptions options{2U, 8U, 1024U};
+    constexpr vmsound::audio::WaveformCacheLimits limits{4096U, 8192U};
+    const auto waveform = vmsound::audio::build_waveform_pyramid(clip, options);
+    REQUIRE(waveform);
+
+    bool first_succeeded = false;
+    bool second_succeeded = false;
+    std::thread first([&] {
+        first_succeeded = static_cast<bool>(
+            vmsound::audio::WaveformCacheStore::store(
+                project.root(), "asset-concurrent", clip, waveform.value(),
+                options, limits));
+    });
+    std::thread second([&] {
+        second_succeeded = static_cast<bool>(
+            vmsound::audio::WaveformCacheStore::store(
+                project.root(), "asset-concurrent", clip, waveform.value(),
+                options, limits));
+    });
+    first.join();
+    second.join();
+
+    REQUIRE(first_succeeded);
+    REQUIRE(second_succeeded);
+    REQUIRE(cache_file_count(project.cache_directory()) == 1U);
+    for (const auto& entry : std::filesystem::directory_iterator(
+             project.cache_directory())) {
+        REQUIRE(entry.path().extension() == ".vmwf");
+    }
+
+    const auto loaded = vmsound::audio::WaveformCacheStore::load(
+        project.root(), "asset-concurrent", clip, options, limits);
+    REQUIRE(loaded);
+    REQUIRE(loaded.value().has_value());
+}
 
 TEST_CASE("Waveform cache load and store honor cancellation before filesystem work") {
     TemporaryCacheProject project;

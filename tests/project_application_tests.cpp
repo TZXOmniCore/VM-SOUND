@@ -1,5 +1,6 @@
 #include "app/audio_application.hpp"
 #include "projects/project_store.hpp"
+#include "support/temporary_directory.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -174,43 +175,10 @@ void append_aiff_chunk(
 }
 
 struct TemporaryProject final {
-    TemporaryProject() {
-#ifdef _WIN32
-        std::array<wchar_t, MAX_PATH + 1U> directory{};
-        const auto directory_length = GetTempPathW(
-            static_cast<DWORD>(directory.size()), directory.data());
-        if (directory_length == 0U || directory_length >= directory.size()) {
-            throw std::runtime_error("Unable to obtain the Windows temporary directory.");
-        }
-
-        std::array<wchar_t, MAX_PATH + 1U> marker{};
-        if (GetTempFileNameW(directory.data(), L"vms", 0U, marker.data()) == 0U) {
-            throw std::runtime_error("Unable to reserve a unique Windows temporary name.");
-        }
-        root = std::filesystem::path(marker.data());
-        root += L".dir";
-        if (CreateDirectoryW(root.c_str(), nullptr) == 0) {
-            (void)DeleteFileW(marker.data());
-            throw std::runtime_error("Unable to create the Windows temporary project directory.");
-        }
-        (void)DeleteFileW(marker.data());
-#else
-        auto pattern =
-            (std::filesystem::temp_directory_path() / "vmsound-app-session-XXXXXX").string();
-        std::vector<char> writable_pattern(pattern.begin(), pattern.end());
-        writable_pattern.push_back('\\0');
-        const auto* created = ::mkdtemp(writable_pattern.data());
-        if (created == nullptr) {
-            throw std::runtime_error("Unable to create a private temporary project directory.");
-        }
-        root = std::filesystem::path(created);
-#endif
+    TemporaryProject()
+        : directory("vmsound-app-session"),
+          root(directory.path()) {
         std::filesystem::create_directories(root / "Media");
-    }
-
-    ~TemporaryProject() {
-        std::error_code ignored;
-        std::filesystem::remove_all(root, ignored);
     }
 
     [[nodiscard]] std::filesystem::path create_project_file() const {
@@ -242,6 +210,7 @@ struct TemporaryProject final {
         return project_file;
     }
 
+    vmsound::test::TemporaryDirectory directory;
     std::filesystem::path root;
 };
 

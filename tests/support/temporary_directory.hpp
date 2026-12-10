@@ -50,7 +50,8 @@ private:
     [[nodiscard]] static std::string sanitize_prefix(std::string_view prefix) {
         std::string sanitized;
         sanitized.reserve(prefix.size());
-        for (const unsigned char character : prefix) {
+        for (const char raw_character : prefix) {
+            const auto character = static_cast<unsigned char>(raw_character);
             const bool allowed =
                 (character >= static_cast<unsigned char>('a') &&
                  character <= static_cast<unsigned char>('z')) ||

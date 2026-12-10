@@ -1,9 +1,9 @@
 #include "projects/project_media_asset_loader.hpp"
+#include "support/temporary_directory.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -17,25 +17,16 @@ namespace {
 
 class ScopedProjectDirectory final {
 public:
-    ScopedProjectDirectory() {
-        const auto stamp =
-            std::chrono::steady_clock::now().time_since_epoch().count();
-        path_ = std::filesystem::temp_directory_path() /
-            ("vmsound-project-media-" + std::to_string(stamp));
-        std::filesystem::create_directories(path_ / "Media");
-    }
-
-    ~ScopedProjectDirectory() {
-        std::error_code ignored;
-        std::filesystem::remove_all(path_, ignored);
+    ScopedProjectDirectory() : directory_("vmsound-project-media") {
+        std::filesystem::create_directories(path() / "Media");
     }
 
     [[nodiscard]] const std::filesystem::path& path() const noexcept {
-        return path_;
+        return directory_.path();
     }
 
 private:
-    std::filesystem::path path_;
+    vmsound::test::TemporaryDirectory directory_;
 };
 
 void append_tag(std::vector<std::byte>& bytes, const char* tag) {

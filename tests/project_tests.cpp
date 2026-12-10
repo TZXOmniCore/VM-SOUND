@@ -1,7 +1,7 @@
 #include "projects/project_codec.hpp"
 #include "projects/project_store.hpp"
+#include "support/temporary_directory.hpp"
 #include <catch2/catch_test_macros.hpp>
-#include <chrono>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -17,10 +17,6 @@ vmsound::projects::ProjectDocument make_project() {
     document.tracks.push_back({"track-1", "Lead", -3.0F, -0.25F, false, true});
     document.assets.push_back({"asset-1", "Media/audio/lead.wav", 48000, 2, 12.5});
     return document;
-}
-std::filesystem::path make_test_directory() {
-    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-    return std::filesystem::temp_directory_path() / ("vmsound-foundation-" + std::to_string(stamp));
 }
 } // namespace
 
@@ -60,8 +56,8 @@ TEST_CASE("Project codec reports malformed JSON without throwing") {
 
 TEST_CASE("ProjectStore saves, atomically replaces and loads project data") {
     using namespace vmsound::projects;
-    const auto directory = make_test_directory();
-    const auto path = directory / "Session.vmsproj";
+    const vmsound::test::TemporaryDirectory directory("vmsound-foundation");
+    const auto path = directory.path() / "Session.vmsproj";
     const auto original = make_project();
     REQUIRE(ProjectStore::save(path, original));
     REQUIRE(std::filesystem::exists(path));
@@ -72,8 +68,6 @@ TEST_CASE("ProjectStore saves, atomically replaces and loads project data") {
     REQUIRE(loaded);
     REQUIRE(loaded.value().name == "Updated Session");
     REQUIRE(loaded.value().tracks.size() == 1);
-    std::error_code ignored;
-    std::filesystem::remove_all(directory, ignored);
 }
 
 TEST_CASE("ProjectStore rejects missing files") {

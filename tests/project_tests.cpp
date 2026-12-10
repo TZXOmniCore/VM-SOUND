@@ -71,8 +71,9 @@ TEST_CASE("ProjectStore saves, atomically replaces and loads project data") {
 }
 
 TEST_CASE("ProjectStore rejects missing files") {
+    const vmsound::test::TemporaryDirectory directory("vmsound-missing-project");
     const auto missing = vmsound::projects::ProjectStore::load(
-        std::filesystem::temp_directory_path() / "vmsound-no-such-project.vmsproj");
+        directory.path() / "missing-project.vmsproj");
     REQUIRE_FALSE(missing);
     REQUIRE(missing.error().code == vmsound::core::ErrorCode::Io);
 }

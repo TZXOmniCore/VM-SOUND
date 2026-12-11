@@ -91,6 +91,7 @@ private:
         std::shared_ptr<AudioClipPlaybackProcessor> playback;
         std::uint64_t timeline_start_frame{0U};
         std::uint64_t source_start_frame{0U};
+        std::size_t source_end_frame{0U}; // Exclusive, rounded up in source frames.
         std::uint64_t timeline_length_frames{0U};
         float gain_linear{1.0F};
         std::uint64_t fade_in_frames{0U};

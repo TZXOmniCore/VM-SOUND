@@ -56,7 +56,7 @@ if(WIN32)
     target_sources(vmsound_core PRIVATE
         src/platform/windows/wasapi_render_backend.cpp
     )
-    target_link_libraries(vmsound_core PRIVATE ole32 uuid avrt propsys)
+    target_link_libraries(vmsound_core PRIVATE ole32 uuid avrt propsys bcrypt)
 
     # Developer-only hardware smoke test; not part of the DAW product or default build.
     add_executable(vmsound_wasapi_smoke EXCLUDE_FROM_ALL tools/wasapi_smoke.cpp)
@@ -105,6 +105,9 @@ if(VMSOUND_BUILD_TESTS)
         tests/timeline_layout_tests.cpp
     )
     target_link_libraries(vmsound_tests PRIVATE VMSound::Core Catch2::Catch2WithMain)
+    if(WIN32)
+        target_link_libraries(vmsound_tests PRIVATE advapi32)
+    endif()
     if(MSVC)
         target_compile_options(vmsound_tests PRIVATE /W4 /permissive- /Zc:preprocessor /EHsc)
     else()

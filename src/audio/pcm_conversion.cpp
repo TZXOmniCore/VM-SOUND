@@ -38,25 +38,21 @@ void write_sample(float input, PcmSampleFormat format, std::byte* output) noexce
         return;
     }
 
+    const auto container_bits = format.bytes_per_sample * 8U;
+    const auto valid_bits = format.valid_bits == 0U ? container_bits : format.valid_bits;
     const double sample = static_cast<double>(clip_integer_sample(input));
-    std::int64_t value = 0;
-    switch (format.encoding) {
-        case PcmEncoding::Signed16:
-            value = sample <= -1.0 ? -32768LL : static_cast<std::int64_t>(std::llround(sample * 32767.0));
-            break;
-        case PcmEncoding::Signed24:
-            value = sample <= -1.0 ? -8388608LL : static_cast<std::int64_t>(std::llround(sample * 8388607.0));
-            break;
-        case PcmEncoding::Signed32:
-            value = sample <= -1.0
-                ? static_cast<std::int64_t>(std::numeric_limits<std::int32_t>::min())
-                : static_cast<std::int64_t>(std::llround(sample * 2147483647.0));
-            break;
-        case PcmEncoding::Float32:
-            return;
-    }
+    const auto sign_bit = std::uint64_t{1} << (valid_bits - 1U);
+    const auto positive_max = static_cast<std::int64_t>(sign_bit - 1U);
+    const auto negative_min = -static_cast<std::int64_t>(sign_bit);
+    const std::int64_t value = sample <= -1.0
+        ? negative_min
+        : static_cast<std::int64_t>(std::llround(
+              sample * static_cast<double>(positive_max)));
 
-    const auto bits = static_cast<std::uint32_t>(static_cast<std::int32_t>(value));
+    const auto valid_mask = (std::uint64_t{1} << valid_bits) - 1U;
+    const auto encoded = (static_cast<std::uint64_t>(value) & valid_mask)
+        << (container_bits - valid_bits);
+    const auto bits = static_cast<std::uint32_t>(encoded);
     output[0] = static_cast<std::byte>(bits & 0xFFU);
     output[1] = static_cast<std::byte>((bits >> 8U) & 0xFFU);
     if (format.bytes_per_sample >= 3U) output[2] = static_cast<std::byte>((bits >> 16U) & 0xFFU);
@@ -75,6 +71,13 @@ bool convert_planar_float_to_interleaved(
     const auto bytes_per_sample = expected_bytes(format.encoding);
     if (bytes_per_sample == 0U || format.bytes_per_sample != bytes_per_sample || channel_count == 0U) {
         return false;
+    }
+    if (format.encoding == PcmEncoding::Float32) {
+        if (format.valid_bits != 0U && format.valid_bits != 32U) return false;
+    } else {
+        const auto container_bits = bytes_per_sample * 8U;
+        const auto valid_bits = format.valid_bits == 0U ? container_bits : format.valid_bits;
+        if (valid_bits == 0U || valid_bits > container_bits) return false;
     }
     if (frame_count == 0U) return true;
     if (input_channels == nullptr || destination == nullptr) return false;

@@ -84,10 +84,34 @@ core::Result<std::size_t> AudioTimelineTrackProcessor::add_region(
             core::ErrorCode::Validation,
             "Timeline region source range exceeds the decoded clip duration.");
     }
+    // Compute ceil(timeline_length * source_rate / project_rate) with
+    // integer quotient/remainder arithmetic. This avoids rounding an exact
+    // source-frame boundary up by one due to floating-point representation.
+    const auto project_rate = static_cast<std::uint64_t>(project_sample_rate_);
+    const auto source_rate = static_cast<std::uint64_t>(clip->sample_rate);
+    const auto whole_timeline_seconds = timeline_length_frames / project_rate;
+    const auto remaining_timeline_frames = timeline_length_frames % project_rate;
+    const auto maximum_u64 = std::numeric_limits<std::uint64_t>::max();
+    const auto available_source_frames = static_cast<std::uint64_t>(
+        clip->frame_count - static_cast<std::size_t>(source_start_frame));
+
+    std::uint64_t source_length_ceiling = maximum_u64;
+    if (whole_timeline_seconds <= maximum_u64 / source_rate) {
+        const auto whole_source_frames = whole_timeline_seconds * source_rate;
+        // project_rate is constrained to 8-384 kHz and source_rate is uint32,
+        // so this remainder product fits in uint64_t.
+        const auto remainder_product = remaining_timeline_frames * source_rate;
+        const auto remainder_ceiling =
+            remainder_product / project_rate +
+            (remainder_product % project_rate == 0U ? 0U : 1U);
+        if (whole_source_frames <= maximum_u64 - remainder_ceiling) {
+            source_length_ceiling = whole_source_frames + remainder_ceiling;
+        }
+    }
+    const auto bounded_source_length = std::min(
+        source_length_ceiling, available_source_frames);
     const auto exclusive_source_end = static_cast<std::size_t>(
-        std::min<long double>(
-            static_cast<long double>(clip->frame_count),
-            std::ceil(source_end)));
+        source_start_frame + bounded_source_length);
 
     std::shared_ptr<AudioClipPlaybackProcessor> shared_playback;
     for (std::size_t index = 0U; index < region_count_; ++index) {

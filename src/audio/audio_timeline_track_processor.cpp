@@ -84,6 +84,10 @@ core::Result<std::size_t> AudioTimelineTrackProcessor::add_region(
             core::ErrorCode::Validation,
             "Timeline region source range exceeds the decoded clip duration.");
     }
+    const auto exclusive_source_end = static_cast<std::size_t>(
+        std::min<long double>(
+            static_cast<long double>(clip->frame_count),
+            std::ceil(source_end)));
 
     std::shared_ptr<AudioClipPlaybackProcessor> shared_playback;
     for (std::size_t index = 0U; index < region_count_; ++index) {
@@ -115,6 +119,7 @@ core::Result<std::size_t> AudioTimelineTrackProcessor::add_region(
     region.playback = std::move(shared_playback);
     region.timeline_start_frame = timeline_start_frame;
     region.source_start_frame = source_start_frame;
+    region.source_end_frame = exclusive_source_end;
     region.timeline_length_frames = timeline_length_frames;
     region.gain_linear = static_cast<float>(
         std::pow(10.0, static_cast<double>(gain_db) / 20.0));
@@ -469,7 +474,11 @@ void AudioTimelineTrackProcessor::render_chunk(
             segment_frames,
             context.sample_rate
         };
-        region.playback->process_from_frame(region_context, source_frame_position);
+        region.playback->process_from_frame(
+            region_context,
+            source_frame_position,
+            static_cast<std::size_t>(region.source_start_frame),
+            region.source_end_frame);
 
         auto* destination_left = context.output_channels[0] +
             output_offset + first_output_frame;

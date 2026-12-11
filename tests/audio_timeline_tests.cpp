@@ -381,3 +381,25 @@ TEST_CASE("Timeline seek after EOF resumes from the requested frame") {
     REQUIRE(timeline.state() == TimelinePlaybackState::Finished);
     REQUIRE(timeline.position_frames() == 4U);
 }
+
+
+TEST_CASE("Timeline region resampling does not read samples outside trimmed source bounds") {
+    const auto clip = make_shared_clip(
+        {0.25F, 0.25F, 0.0F, 0.0F, 0.25F, 0.25F}, 24000U);
+
+    AudioTimelineTrackProcessor timeline(48000U);
+    REQUIRE(timeline.add_region(clip, 0U, 2U, 4U));
+    REQUIRE(timeline.prepare(stereo_config(8U, 48000.0)));
+    REQUIRE(timeline.play());
+
+    std::array<float, 4U> left{};
+    std::array<float, 4U> right{};
+    std::array<float*, 2U> outputs{left.data(), right.data()};
+    timeline.process({nullptr, outputs.data(), 0U, 2U, 4U, 48000.0});
+
+    for (std::size_t frame = 0U; frame < left.size(); ++frame) {
+        REQUIRE(std::fabs(left[frame]) < 1.0e-6F);
+        REQUIRE(std::fabs(right[frame]) < 1.0e-6F);
+    }
+    REQUIRE(timeline.state() == TimelinePlaybackState::Finished);
+}

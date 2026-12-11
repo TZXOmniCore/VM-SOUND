@@ -63,6 +63,12 @@ public:
     void process_from_frame(
         const AudioProcessContext& context,
         double source_frame_position) noexcept;
+    // Region rendering clamps FIR edge replication to [source_start_frame, source_end_frame).
+    void process_from_frame(
+        const AudioProcessContext& context,
+        double source_frame_position,
+        std::size_t source_start_frame,
+        std::size_t source_end_frame) noexcept;
     [[nodiscard]] double duration_seconds() const noexcept;
 
     // Real-time safe: no allocations, locks, I/O, logging or exceptions.
@@ -78,12 +84,21 @@ private:
     void publish_position(std::uint64_t request_sequence) noexcept;
     void clear_output(const AudioProcessContext& context) const noexcept;
     void render_frames(
-        const AudioProcessContext& context, double source_frames_per_output_frame) noexcept;
-    void render_frame(const AudioProcessContext& context, std::uint32_t output_frame) noexcept;
+        const AudioProcessContext& context,
+        double source_frames_per_output_frame,
+        std::size_t source_start_frame,
+        std::size_t source_end_frame) noexcept;
+    void render_frame(
+        const AudioProcessContext& context,
+        std::uint32_t output_frame,
+        std::size_t source_start_frame,
+        std::size_t source_end_frame) noexcept;
     [[nodiscard]] float filtered_source_sample(
         std::size_t first_frame,
         std::size_t phase_index,
-        std::uint32_t source_channel) const noexcept;
+        std::uint32_t source_channel,
+        std::size_t source_start_frame,
+        std::size_t source_end_frame) const noexcept;
 
     std::shared_ptr<const DecodedAudioClip> clip_;
     std::vector<float> resampler_coefficients_;

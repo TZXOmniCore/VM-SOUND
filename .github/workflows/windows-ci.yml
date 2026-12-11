@@ -1,17 +1,21 @@
-name: Windows foundation CI
+name: Foundation CI
 
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - '**/*.md'
   pull_request:
     branches: [main]
+    paths-ignore:
+      - '**/*.md'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: windows-foundation-ci
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -28,5 +32,21 @@ jobs:
         run: cmake --build build --config Release --parallel
       - name: Build WASAPI smoke tool
         run: cmake --build build --config Release --target vmsound_wasapi_smoke --parallel
+      - name: Build WAV playback smoke tool
+        run: cmake --build build --config Release --target vmsound_wav_playback_smoke --parallel
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure
+
+  posix-project-security:
+    name: Linux / POSIX project persistence
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -DVMSOUND_BUILD_TESTS=ON
+      - name: Build
+        run: cmake --build build --parallel
+      - name: Test
+        run: ctest --test-dir build --output-on-failure

@@ -64,6 +64,14 @@ if(WIN32)
     if(MSVC)
         target_compile_options(vmsound_wasapi_smoke PRIVATE /W4 /permissive- /Zc:preprocessor /EHsc)
     endif()
+
+    # Developer-only end-to-end WAV decode and audible playback smoke test.
+    # This remains opt-in: it requires a Windows machine with an active output device.
+    add_executable(vmsound_wav_playback_smoke EXCLUDE_FROM_ALL tools/wav_playback_smoke.cpp)
+    target_link_libraries(vmsound_wav_playback_smoke PRIVATE VMSound::Core)
+    if(MSVC)
+        target_compile_options(vmsound_wav_playback_smoke PRIVATE /W4 /permissive- /Zc:preprocessor /EHsc)
+    endif()
 endif()
 
 if(MSVC)

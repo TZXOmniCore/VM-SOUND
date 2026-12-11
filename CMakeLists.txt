@@ -106,6 +106,8 @@ if(VMSOUND_BUILD_TESTS)
         tests/waveform_geometry_tests.cpp
         tests/waveform_analysis_service_tests.cpp
         tests/audio_tests.cpp
+        tests/wasapi_audio_regression_tests.cpp
+        tests/project_security_regression_tests.cpp
         tests/stereo_mixer_tests.cpp
         tests/audio_graph_tests.cpp
         tests/clip_playback_tests.cpp

@@ -1,6 +1,6 @@
 # VM SOUND — active draft branches
 
-Last updated: 2026-12-10
+Last updated: 2026-12-11
 
 This document distinguishes code committed to draft branches from code integrated into `main`. A GitHub commit or an open pull request is not evidence of a validated or released product feature.
 
@@ -31,6 +31,7 @@ State: Draft, open, not integrated.
 
 Implemented in the branch:
 - A 32-track source graph with graph-owned, preallocated planar scratch buffers and a separate preallocated stereo master stage.
+- `audio_graph_processor.hpp` includes `<stdexcept>` directly for its public `std::out_of_range` contract instead of relying on transitive standard-library includes.
 - Control-thread track add/remove with mixer-control compaction; independent master gain, pan, mute and Peak/RMS controls after track summing.
 - Block chunking, capture-input pointer offsets and per-track mixer controls.
 - Fail-closed output for invalid callback formats and missing configured capture buffers.

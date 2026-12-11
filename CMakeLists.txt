@@ -22,15 +22,29 @@ FetchContent_MakeAvailable(nlohmann_json)
 
 add_library(vmsound_core
     src/app/audio_application.cpp
+    src/editor/timeline_layout.cpp
     src/core/application.cpp
     src/core/event_bus.cpp
     src/projects/project_codec.cpp
+    src/projects/project_audio_graph_factory.cpp
+    src/projects/project_media_asset_loader.cpp
     src/projects/project_store.cpp
     src/audio/audio_engine.cpp
     src/audio/audio_runtime_service.cpp
     src/audio/pcm_conversion.cpp
     src/audio/wav_decoder.cpp
+    src/audio/aiff_decoder.cpp
+    src/audio/audio_file_decoder.cpp
+    src/audio/sha256.cpp
+    src/audio/waveform_cache.cpp
+    src/audio/waveform_analysis.cpp
+    src/audio/waveform_viewport.cpp
+    src/audio/waveform_geometry.cpp
+    src/audio/waveform_analysis_service.cpp
+    src/audio/clip_playback_processor.cpp
     src/audio/stereo_mixer.cpp
+    src/audio/audio_graph_processor.cpp
+    src/audio/audio_timeline_track_processor.cpp
     src/platform/audio_backend_factory.cpp
 )
 add_library(VMSound::Core ALIAS vmsound_core)
@@ -71,9 +85,24 @@ if(VMSOUND_BUILD_TESTS)
 
     add_executable(vmsound_tests
         tests/core_tests.cpp
+        tests/temporary_directory_tests.cpp
         tests/project_tests.cpp
+        tests/project_audio_graph_tests.cpp
+        tests/project_media_asset_loader_tests.cpp
+        tests/project_application_tests.cpp
+        tests/aiff_decoder_tests.cpp
+        tests/sha256_tests.cpp
+        tests/waveform_cache_tests.cpp
+        tests/waveform_analysis_tests.cpp
+        tests/waveform_viewport_tests.cpp
+        tests/waveform_geometry_tests.cpp
+        tests/waveform_analysis_service_tests.cpp
         tests/audio_tests.cpp
         tests/stereo_mixer_tests.cpp
+        tests/audio_graph_tests.cpp
+        tests/clip_playback_tests.cpp
+        tests/audio_timeline_tests.cpp
+        tests/timeline_layout_tests.cpp
     )
     target_link_libraries(vmsound_tests PRIVATE VMSound::Core Catch2::Catch2WithMain)
     if(MSVC)

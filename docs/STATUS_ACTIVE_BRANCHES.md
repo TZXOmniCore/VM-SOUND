@@ -1,6 +1,6 @@
 # VM SOUND — active draft branches
 
-Last updated: 2026-12-08
+Last updated: 2026-12-11 — integration into main
 
 This document distinguishes code committed to draft branches from code integrated into `main`. A GitHub commit or an open pull request is not evidence of a validated or released product feature.
 
@@ -8,7 +8,7 @@ This document distinguishes code committed to draft branches from code integrate
 
 Branch: `feature/mixer-core-main`  
 Base: `main`  
-State: Draft, open, not integrated.
+State: Merged into `main` on 2026-12-11.
 
 Implemented in the branch:
 - Fixed-capacity 32-channel stereo summing.
@@ -26,11 +26,12 @@ Validation:
 ## Pull request #7 — Audio Graph and Processor Preparation
 
 Branch: `feature/audio-graph-core`  
-Base: `feature/mixer-core-main`  
+Base: `main`  
 State: Draft, open, not integrated.
 
 Implemented in the branch:
 - A 32-track source graph with graph-owned, preallocated planar scratch buffers and a separate preallocated stereo master stage.
+- `audio_graph_processor.hpp` includes `<stdexcept>` directly for its public `std::out_of_range` contract instead of relying on transitive standard-library includes.
 - Control-thread track add/remove with mixer-control compaction; independent master gain, pan, mute and Peak/RMS controls after track summing.
 - Block chunking, capture-input pointer offsets and per-track mixer controls.
 - Fail-closed output for invalid callback formats and missing configured capture buffers.
@@ -41,37 +42,113 @@ Implemented in the branch:
 - `AudioClipPlaybackProcessor` is registered in the branch and can be inserted as a graph track; it includes immutable decoded mono/stereo clip ownership, transport/seek and a precomputed sinc resampler.
 - `AudioTimelineTrackProcessor` schedules up to 64 regions per track using project-frame positions, converts the timeline clock to the active device sample rate, sums overlaps and preserves silent gaps. Regions share immutable decoded media assets.
 - Clip playback releases its resampler table and resets transport through `release()`; graph-level tests cover clip-to-track-to-mixer output.
-- Project schema 2 persists region IDs, media-asset references, timeline starts, source offsets and lengths in frames. Schema 1 migrates to empty region lists without inventing clip positions.
-- `ProjectMediaAssetLoader` loads only referenced WAV assets from the project root, canonicalizes paths to reject traversal and symlink escapes, applies per-file decoder limits plus a configurable 2 GiB aggregate decoded-sample-payload budget, validates sample rate/channel/duration metadata and shares decoded storage for duplicate canonical files.
+- Project schema 4 persists region IDs, media references, frame-addressed positions, source offsets, lengths, per-region gain and linear fade lengths, plus master-bus gain/pan/mute. Schemas 1-3 migrate to neutral clip-processing defaults while preserving their supported timeline and master data.
+- `ProjectMediaAssetLoader` loads only referenced WAV and uncompressed AIFF assets from the project root, canonicalizes paths to reject traversal and symlink escapes, applies per-file decoder limits plus a configurable 2 GiB aggregate decoded-sample-payload budget, validates sample rate/channel/duration metadata and shares decoded storage for duplicate canonical files.
 - `ProjectAudioGraphFactory` converts a validated project plus decoded immutable assets into graph-owned runtime timeline tracks, restoring mixer controls and rejecting missing/mismatched media or more than 32 runtime tracks. It indexes asset IDs once and returns non-owning timeline bindings for control-thread transport.
-- `AudioApplication::create_for_project()` now orchestrates canonical project resolution, project deserialization, secure WAV loading, graph construction and transfer of graph ownership into `AudioRuntimeService`. The application retains the document and stable track bindings after moving the processor owner.
+- `AudioApplication::create_for_project()` now orchestrates canonical project resolution, project deserialization, secure media decoding, graph construction and transfer of graph ownership into `AudioRuntimeService`. The application retains the document and stable track bindings after moving the processor owner.
 - `create_default_for_project()` uses the platform backend factory for the same project-opening sequence.
+- `AudioRuntimeService::replace_processor()` and `AudioApplication::replace_project()` support transactional replacement while the application and audio engine are stopped. The full replacement project is decoded and graphed before the old processor is touched; failure leaves the current session unchanged, and the next start creates a fresh engine for the replacement graph.
 - Project transport is exposed by stable track ID through play, pause, stop and frame-seek operations; position, duration and playback-state queries are available to the control/UI layer.
 - Runtime track bindings now include the owning graph's stable MixerChannel pointer. AudioApplication exposes validated gain/pan setters, mute/solo setters and parameter getters by track ID; parameter writes use the mixer's atomic publication path and are safe while rendering.
+- The application exposes per-track Peak/RMS meter queries by stable track ID, complementing the master-bus Peak/RMS queries; unknown track IDs return empty optionals.
+- The application exposes stopped-state timeline region add/update/remove operations by stable IDs, plus region gain and linear fade-in/fade-out editing. Edits snapshot live mixer controls, validate the updated document, reload referenced media and construct a complete replacement graph before swapping; failed edits preserve the active graph. The existing region APIs do not import new files or create new media-asset table entries.
+- `AudioApplication::import_audio_asset()` copies and decodes supported mono/stereo WAV or uncompressed AIFF files into `Media/Imported`, verifies canonical project-root containment and per-file/aggregate memory budgets, and registers their metadata. The new asset is added to the in-memory project; `save_project()` persists the reference, and the normal project media loader decodes it when a timeline region first references it. Failed imports remove the staged copy.
+- The application exposes stopped-state project track create/rename/remove operations and track-name lookup by stable ID. Rebuilds preserve existing track mixer settings; deleting a track removes its regions but deliberately leaves media-asset metadata/files untouched.
+- The project graph exposes its dedicated master MixerChannel binding. AudioApplication provides master gain/pan/mute controls and current gain/pan/mute plus Peak/RMS queries.
+- `AudioApplication::save_project()` snapshots the current track mixer controls, master bus gain/pan/mute and current frame-addressed regions, then persists them through `ProjectStore`; the in-memory document is replaced only after a successful save. Transport positions and meter readings remain transient.
+- `build_waveform_pyramid()` generates channel-separated min/max peaks from decoded PCM, then reduces adjacent peak pairs into coarser zoom levels. It validates source samples and a configurable total peak-value budget; the analysis is offline and does not alter source media or enter the real-time callback. A `std::stop_token` permits cooperative cancellation during input validation and peak reduction.
+- `WaveformAnalysisService` adds a dedicated single-worker scheduler, immutable clip ownership, job IDs, bounded outstanding work (default two jobs), individual/batch cancellation, completion polling/timed waits, backpressure and cancellation-aware shutdown/join. For project-backed jobs it checks the persistent waveform cache first, reports cache hits and exposes cache warnings separately from analysis failures.
+- `WaveformCacheStore` persists multiresolution min/max peaks under the project-local `.vmsound/cache/waveforms` folder. Keys include SHA-256 of the decoded source PCM, asset ID and analysis options, so content or option changes invalidate lookup without relying on timestamps. The versioned binary format stores source metadata and level layout, includes a SHA-256 integrity checksum, validates bounds/peak values, writes through a same-directory temporary file and atomic rename, and prunes oldest cache entries to a default 1 GiB aggregate budget (256 MiB per file). Cache key hashing, file reads/checksum, parsing, serialization, chunked writes and pruning accept cooperative cancellation; cancellation before final rename discards the temporary file. Temporary files are now created through native exclusive-create handles (CreateFileW with CREATE_NEW on Windows; open with O_CREAT|O_EXCL and O_NOFOLLOW where available on POSIX), written through that already-open handle, flushed, and removed on write/cancel failures; this closes the previous check-then-open symlink/TOCTOU window for the temporary filename.
+- `AudioApplication` exposes waveform request/cancel/result APIs for assets already decoded by the active project. Project replacement and runtime graph rebuilds cancel and join old-snapshot waveform work before publishing the new graph.
 - Added the missing `AudioTimelineTrackProcessor::seek_to_frame()` definition. It validates preparation and timeline bounds, then publishes a lock-free seek request for the next audio process boundary.
-- 2 project-application integration tests, 20 graph tests, 5 new AudioEngine preparation/release/rollback/callback-gate tests, 21 clip playback tests, 13 timeline tests, 9 project persistence/migration tests, 6 project-to-runtime factory tests and 10 project media-loader tests.
+- Hardened timeline EOF publication against a seek race: the audio callback now claims the `Finishing` state before its final seek-sequence check, while control-thread seeks reject that transition state. A seek accepted before EOF finalization is therefore preserved for the next callback rather than being overwritten by `Finished`.
+- 9 project-application integration tests, including stopped-state track create/rename/remove, region add/update/remove, per-region gain/fade persistence, WAV/AIFF import/reopen/playback, asynchronous waveform requests and persistent cache-hit reuse; 5 AIFF decoder tests; 4 waveform-analysis tests; 4 asynchronous waveform-service tests for completion, backpressure, cancellation and cache-failure isolation; 2 SHA-256 tests; 5 waveform-cache tests for round-trip, content invalidation, checksum corruption, disk-budget pruning and pre-cancelled operations; 20 graph tests, 5 AudioEngine preparation/release/rollback/callback-gate tests, 22 clip playback tests, 16 timeline tests, 12 project persistence/migration tests, 7 project-to-runtime factory tests and 10 project media-loader tests.
 
 Validation:
 - The fetched AudioEngine implementation, including `release()`, was compiled as an isolated C++20 translation unit against minimal interface/support stubs with `-Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror`; a runtime harness passed callback suppression during initialization, negotiated-rate publication, preparation, normal callback delivery, resource release and shutdown.
 - The graph translation unit was syntax-compiled in an earlier isolated stub build.
+- The C++20 standard-library session publication pattern used by stopped-state replacement (filesystem path, optional project document, decoded-asset map and runtime-track vector swaps) passed a minimal GCC 14.2 syntax check with `-Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror`; this is not a compile of `AudioApplication.cpp` or the full repository.
 - The project runtime factory and secure media-loader translation units were also syntax-compiled with GCC 14.2 as isolated C++20 units against minimal interface stubs using `-Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror`. These isolated checks do not replace a full repository build or compile against the integrated production headers.
-- The 20 graph tests, 5 new AudioEngine tests, 21 clip playback tests, 13 timeline tests, 9 project codec/store tests, 6 project runtime factory tests and 10 project media-loader tests have not been executed. Across the ten CMake test files, 126 Catch2 cases are registered; this is a test inventory, not a passing test result.
-- The Windows CI workflow is configured to run on pull requests targeting `main`. PR #7 currently targets the mixer feature branch, so no CI run is expected for this stacked review branch.
-- The application-level project-opening and transport changes were added after the isolated checks above; those latest changes have not yet been compiled or run against the complete production headers.
+- The 9 project-application integration tests, 5 AIFF decoder tests, 4 waveform-analysis tests, 8 waveform-viewport tests, 4 waveform-service tests, 2 SHA-256 tests, 5 waveform-cache tests, 20 graph tests, 5 AudioEngine tests, 22 clip playback tests, 16 timeline tests, 12 project codec/store tests, 7 project runtime factory tests and 10 project media-loader tests have not been executed. Across the nineteen CMake test files, 188 Catch2 cases are registered; this is a test inventory, not a passing test result.
+- The graph branch has now been integrated into `main` with a two-parent merge commit. The post-integration Windows CI run is not green; its job log endpoint returned 404, so the failure cause remains undiagnosed. The full Catch2/CTest suite and MSVC build for this merged tree are not claimed.
+- The application-level project-opening, transport, track/master mixer controls, save, stopped-state project replacement, timeline-region editing, track management, schema 4 clip processing, WAV/AIFF media import, waveform cache integration and new waveform request/result APIs have not yet been compiled or run against the complete production headers. The waveform-analysis, SHA-256, cache and asynchronous waveform-service translation units and tests have also not yet been compiled or executed.
 - No MSVC/CTest validation is established for this branch.
+
+### Waveform cache temporary-file hardening — current branch continuation
+
+Replaced the prior symlink_status() followed by std::ofstream sequence with exclusive native creation and handle-based writes. Windows uses CreateFileW(..., CREATE_NEW, ...), WriteFile and FlushFileBuffers; POSIX uses open(O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC where available, 0600), a complete-write loop, and fsync. Temporary files are removed on cancellation or write/flush/close failure. Publication still uses same-directory rename.
+
+Added a Catch2 regression case with two concurrent writers targeting the same cache key; it checks both stores succeed, one valid cache entry remains, no temporary files remain, and the resulting entry loads. This test is registered in the existing waveform-cache test source but has not been executed. The Windows native path and the full MSVC/CTest suite remain unvalidated.
+
+Security scope note: this change hardens creation of the temporary file itself. It does not yet make the entire cache-directory lifecycle descriptor/handle-relative; directory-component replacement races and read/prune path races still require a separate platform-specific hardening pass. Do not interpret this change as a complete resolution of all cache-path TOCTOU risks.
 
 ## Pull request #3 — Clip Playback
 
 Branch: `feature/clip-playback`  
 Base: `main`  
-State: Open, not integrated.
+State: Open; clip playback is superseded by the implementation integrated through PR #7. Exclusive WASAPI lifecycle/failure-classification and project-path hardening still require selective integration.
 
 The branch is the source of the decoded-clip playback implementation now copied into PR #7, including transport/seek, sample-rate conversion and its playback tests. PR #7 adds the processor release hook and the clip-to-track graph integration tests.
 
 The processor-preparation and AudioEngine files still overlap. The clip playback files also exist in both draft branches, with PR #7 carrying the new release implementation and graph integration. Their merge order and final diff must be reconciled before integrating either branch; do not merge them independently without reviewing that overlap.
 
+### Timeline EOF/seek race correction — current branch continuation
+
+Changed the EOF transition in `AudioTimelineTrackProcessor::process()`: it atomically claims `Playing -> Finishing`, checks the seek sequence, and then attempts `Finishing -> Finished` or restores `Playing` when a seek was already accepted. Since `seek_to_frame()` rejects `Finishing`, it cannot report success in the former check-then-publish race window. Added a regression case proving a seek after EOF can be followed by playback from the requested frame. The new test is registered in the existing Catch2 timeline test source but has not been executed. No full build, MSVC, or CTest validation is claimed.
+
 ## Current integration boundary
 
-None of the mixer, graph or clip-playback draft branches should be counted as fully integrated product features while their pull requests remain open and their current Windows validation gates are incomplete.
+PR #6 (mixer) and PR #7 (graph/playback/timeline/project/waveform core) are now present in `main`. This is source integration, not a validated Windows release: the full MSVC build, Catch2/CTest suite and end-to-end audible workflow remain unverified. PR #3 is still open for selective review of Windows backend and secure project-persistence improvements not carried by PR #7.
 
-The graph currently supports stereo source tracks and frame-addressed multi-region timeline tracks. It still has no visual editor, region fades, time-stretching, clip automation, buses, sends, sidechains, plugin host, effect rack or GUI. Those are subsequent implementation layers.
+The graph currently supports stereo source tracks and frame-addressed multi-region timeline tracks with per-region gain and linear fades. Media import/decoding supports WAV PCM/IEEE Float and uncompressed AIFF PCM; FLAC and MP3 are not implemented. Project replacement is permitted only after the application and audio engine stop; seamless live swapping is not implemented. The runtime still has no visual editor, time-stretching, clip automation, buses, sends, sidechains, plugin host, effect rack or GUI. Those are subsequent implementation layers.
+
+
+## Waveform viewport adapter — current branch continuation
+
+Added `WaveformViewport`, `build_waveform_viewport()` and `build_timeline_region_waveform_viewport()` to prepare one pixel-column min/max envelope per channel from the analyzed/cached pyramid. The adapter selects an LOD by visible frames-per-pixel, validates the requested source-frame interval, aggregates every selected bucket intersecting each pixel interval (conservatively retaining the full bucket envelope at partial boundaries), and handles zoom-in beyond the base resolution by repeating source buckets. The timeline-region entry point maps visible project frames into source-media frames using integer floor/ceil conversion at the respective sample rates, validates the full region against the decoded asset and enforces the timeline processor's 2^52-frame bound. Output is limited to 32,768 columns.
+
+Added eight viewport regression cases covering LOD selection, partial-window aggregation, stereo channel separation, extreme zoom-in, invalid ranges/layouts, equal-rate timeline mapping, sample-rate conversion and invalid region mappings. These cases are registered in CMake; they have not been executed. A locally reconstructed isolated C++20 smoke harness with minimal interface stubs passed GCC strict-warning compilation (`-Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror`) and AddressSanitizer/UndefinedBehaviorSanitizer execution. This is not a build of the exact repository translation unit or a full CMake/CTest run. No GUI renderer, timeline paint path, zoom/pan controls or invalidation scheduling is implemented by this change.
+
+
+## Application-to-timeline waveform binding
+
+`AudioApplication::build_region_waveform_viewport()` resolves the selected project track and region by stable IDs, confirms the supplied analysis completion is successful and carries the active process-unique project-session generation, checks its source asset ID against the region's media reference, and verifies sample-rate/channel/frame metadata against the active decoded clip. It then maps the requested visible project-frame interval and pixel width to source peaks using the project's sample rate. The returned viewport includes both source-frame and visible timeline-frame bounds.
+
+Scroll and zoom are explicit requests: the UI calls the method again with the updated visible interval or pixel width. No hidden viewport cache can return data for an older view. The operation is control/UI-thread only; it does not run inside audio processing.
+
+This change adds assertions to the existing application/service integration tests but does not add new Catch2 test cases. The full project test suite remains unexecuted.
+
+
+## Waveform renderer geometry — current branch continuation
+
+Added `WaveformRenderOptions`, `WaveformRenderRect`, `WaveformDrawSegment` and `WaveformGeometry` in `src/audio/waveform_geometry.hpp/.cpp`. The renderer-independent geometry builder converts each min/max column to a vertical segment centered on its pixel column. Mono uses the destination height; stereo uses stacked independent channel lanes. The vertical scale is validated and bounded to 16x; geometry is clipped to the intersection of destination bounds, painter clip and channel lane. Floating-point overshoots are clipped to the lane; non-finite or inverted min/max values are rejected. Segment coordinates are range-checked before conversion back to Float32.
+
+Eight Catch2 geometry cases cover mono mapping, stereo lane separation, vertical gain and clipping, horizontal clip suppression, empty clip intersection, invalid inputs/layouts, over-range peak clipping, and exact clip-edge selection at the 32,768-column viewport limit. They are registered as a new CMake test source, but have not been executed. Horizontal clipping now uses binary search over column centers; both iteration and reserved output storage are bounded by the visible column interval. A local isolated GCC C++20 translation-unit harness compiled the geometry implementation from this branch against minimal `Result`/viewport interface stubs with `-Wall -Wextra -Wpedantic -Wconversion -Wshadow -Werror`, AddressSanitizer and UndefinedBehaviorSanitizer. Mono, stereo, scale/clipping, invalid-scale and maximum-width exact clip-edge assertions passed. This still does not compile against the integrated production headers and does not replace the Catch2 suite. No GUI framework, painter, styling/color pass, clip-selection overlay or redraw/invalidation scheduler is connected yet.
+
+
+## Timeline layout and interaction geometry — current branch continuation
+
+Added `vmsound::editor::build_timeline_layout()` to convert project-frame regions into shared pixel rectangles for a renderer and hit-testing. The layout clips regions to the visible frame interval, places tracks in fixed-height rows, retains true and visible frame bounds separately, and only exposes trim handles when the corresponding real region edge is inside the viewport.
+
+Added `timeline_frame_at_x()` with clamped viewport coordinates and deterministic floor mapping, plus `hit_test_timeline_region()` to identify the visually topmost region and distinguish body, start-edge and end-edge targets. Edge selection uses pixel tolerance and chooses the nearest handle (start edge on exact ties). Invalid IDs, empty/overflowing frame ranges, invalid row dimensions and non-finite pointer inputs are rejected. Sub-pixel clips that collapse to zero Float32 width are intentionally not presented as hit targets.
+
+Nine Catch2 cases are registered for frame-to-pixel layout, viewport clipping, body/trim hit targets, overlapping region draw order, short-clip handle priority, frame mapping/clamping, vertical scrolling with stable track indices, invalid ranges/IDs and non-finite pointer inputs. These tests are registered but not yet executed. The module is renderer-independent and control/UI-thread only; it does not yet implement drag transactions, snap, selection state, undo/redo, project mutation or a GUI painter.
+
+
+## Secure temporary test fixtures — current branch continuation
+
+Added the shared tests/support/temporary_directory.hpp helper. On POSIX it reserves directories with mkdtemp, which creates them exclusively with owner-only permissions. On Windows it generates a GUID name and reserves it with the atomic CreateDirectoryW operation under the OS temporary root. Directory names are sanitized, collision attempts are bounded, and an RAII owner removes the directory on scope exit.
+
+Migrated project persistence, media-loader, project-application, waveform-service, waveform-cache and WAV decoder tests to the common helper. This removes timestamp-only directory naming and avoids the previous Windows marker-file deletion/recreation window in test fixtures. Added two Catch2 cases for unique reservation, POSIX permission isolation, cleanup and prefix traversal resistance.
+
+The two new cases are registered in CMake. The complete Catch2 suite has not been executed for this branch; this update does not claim MSVC, CTest or SonarCloud validation. Existing production code and project data formats are unchanged by this security-focused test-fixture correction.
+
+
+### Clip playback EOF/seek recovery regression
+
+Added a clip-transport regression that renders a clip through EOF, seeks backward after the processor reaches `Finished`, verifies that the accepted seek returns the transport to `Playing`, and confirms the next callback renders from the requested source frame before reaching EOF again. The test is registered but has not been executed. This covers the clip processor's `Finishing` hand-off behavior at the public API level; it does not replace a concurrent stress test or a full Windows build.
+
+
+### Timeline region resampler trim-boundary isolation
+
+Timeline regions now pass their exclusive source-frame range to clip resampling. The FIR edge replication clamps to the region's first and final included source samples rather than the full media file's endpoints, preventing adjacent material outside a non-destructive trim from leaking into the rendered region. The full-clip playback entry point retains its previous [0, frame_count) range. A regression case uses non-unity sample-rate conversion and nonzero source offset, with nonzero audio immediately outside an otherwise silent trimmed range; the expected region output remains silent. The case is registered but has not been executed. Source-end frame bounds are calculated once with integer quotient/remainder arithmetic (including overflow checks) when the region is created and reused by the real-time callback.

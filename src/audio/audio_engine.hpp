@@ -11,6 +11,19 @@ class IAudioProcessor {
 public:
     virtual ~IAudioProcessor() = default;
 
+    // Called on the control thread after the backend has negotiated its actual
+    // format and before callback delivery starts. Implementations may allocate
+    // immutable DSP state here; process() must remain real-time safe.
+    [[nodiscard]] virtual core::Result<void> prepare(const AudioDeviceConfig& config) {
+        (void)config;
+        return core::Result<void>::success();
+    }
+
+    // Called on the control thread after callback delivery has been stopped and
+    // joined. Must be idempotent and safe after a partially failed prepare().
+    // Implementations release resources allocated by prepare().
+    virtual void release() noexcept {}
+
     // Real-time contract: no allocation, locks, I/O, logging, exceptions or unbounded work.
     virtual void process(const AudioProcessContext& context) noexcept = 0;
 };
@@ -21,6 +34,9 @@ class IAudioDeviceBackend {
 public:
     virtual ~IAudioDeviceBackend() = default;
 
+    // Retain the callback during initialize(), but do not deliver it until start().
+    // This keeps processor preparation quiescent and permits callback-owned state
+    // to be published immediately before callback delivery is enabled.
     [[nodiscard]] virtual core::Result<void> initialize(
         const AudioDeviceConfig& config, AudioCallback callback, void* user_data) = 0;
     [[nodiscard]] virtual core::Result<void> start() = 0;
@@ -62,8 +78,12 @@ private:
     IAudioProcessor& processor_; // Must outlive this engine.
     std::atomic<AudioEngineState> state_{AudioEngineState::Stopped};
 
-    // Written by the control thread before backend.start(), then immutable until
-    // backend.stop() has joined the callback thread.
+    // Release/acquire gate keeps callbacks silent through initialize()/prepare()
+    // and is closed before stop()/shutdown() begins.
+    std::atomic<bool> callback_ready_{false};
+
+    // Written before callback_ready_ is released, then immutable until the
+    // backend has joined the callback thread.
     double active_sample_rate_{48000.0};
 
     bool backend_initialized_{false}; // Control-thread-only.

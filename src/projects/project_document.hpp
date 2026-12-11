@@ -1,11 +1,36 @@
 #pragma once
+
 #include <cstdint>
 #include <string>
 #include <vector>
 
 namespace vmsound::projects {
-inline constexpr std::uint32_t kCurrentProjectSchemaVersion = 1;
-struct ProjectSettings { std::uint32_t sample_rate{48000}; double tempo_bpm{120.0}; };
+
+inline constexpr std::uint32_t kCurrentProjectSchemaVersion = 4U;
+inline constexpr std::uint64_t kMaximumProjectTimelineFrame = (1ULL << 52U);
+
+struct ProjectSettings {
+    std::uint32_t sample_rate{48000U};
+    double tempo_bpm{120.0};
+};
+
+struct MasterMixSettings {
+    float gain_db{0.0F};
+    float pan{0.0F};
+    bool muted{false};
+};
+
+struct ClipRegionDefinition {
+    std::string id;
+    std::string asset_id;
+    std::uint64_t timeline_start_frame{0U};
+    std::uint64_t source_start_frame{0U};
+    std::uint64_t length_frames{0U};
+    float gain_db{0.0F};
+    std::uint64_t fade_in_frames{0U};
+    std::uint64_t fade_out_frames{0U};
+};
+
 struct TrackDefinition {
     std::string id;
     std::string name;
@@ -13,20 +38,25 @@ struct TrackDefinition {
     float pan{0.0F};
     bool muted{false};
     bool solo{false};
+    std::vector<ClipRegionDefinition> regions;
 };
+
 struct MediaAssetReference {
     std::string id;
     std::string relative_path;
-    std::uint32_t source_sample_rate{0};
-    std::uint32_t channels{0};
+    std::uint32_t source_sample_rate{0U};
+    std::uint32_t channels{0U};
     double duration_seconds{0.0};
 };
+
 struct ProjectDocument {
     std::uint32_t schema_version{kCurrentProjectSchemaVersion};
     std::string id;
     std::string name;
     ProjectSettings settings;
+    MasterMixSettings master_mix;
     std::vector<TrackDefinition> tracks;
     std::vector<MediaAssetReference> assets;
 };
+
 } // namespace vmsound::projects

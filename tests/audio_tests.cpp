@@ -1,4 +1,5 @@
 #include "app/audio_application.hpp"
+#include "support/temporary_directory.hpp"
 #include "audio/audio_engine.hpp"
 #include "audio/audio_runtime_service.hpp"
 #include "audio/pcm_conversion.hpp"
@@ -10,6 +11,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -25,12 +27,6 @@
 #include <system_error>
 #include <vector>
 
-#ifdef _WIN32
-#include <Windows.h>
-#else
-#include <stdlib.h>
-#include <unistd.h>
-#endif
 
 namespace {
 
@@ -65,6 +61,15 @@ public:
         if (throw_on_initialize) {
             throw std::runtime_error("simulated initialize failure");
         }
+        if (trigger_callback_during_initialize && callback_ != nullptr) {
+            std::array<float, 1U> output{9.0F};
+            float* output_channels[]{output.data()};
+            const vmsound::audio::AudioCallbackData callback_data{
+                nullptr, output_channels, 0U, 1U, 1U};
+            callback_(user_data_, callback_data);
+            initialization_callback_output = output[0];
+            initialization_callback_triggered = true;
+        }
         return vmsound::core::Result<void>::success();
     }
 
@@ -74,6 +79,11 @@ public:
             throw std::runtime_error("simulated start failure");
         }
         return vmsound::core::Result<void>::success();
+    }
+
+    [[nodiscard]] vmsound::audio::AudioDeviceConfig negotiated_config(
+        const vmsound::audio::AudioDeviceConfig& requested) const noexcept override {
+        return has_negotiated_config ? negotiated_config_value : requested;
     }
 
     [[nodiscard]] vmsound::core::Result<void> stop() override {
@@ -103,11 +113,61 @@ public:
     bool throw_on_initialize{false};
     bool throw_on_start{false};
     bool throw_on_stop{false};
+    bool has_negotiated_config{false};
+    vmsound::audio::AudioDeviceConfig negotiated_config_value{};
+    bool trigger_callback_during_initialize{false};
+    bool initialization_callback_triggered{false};
+    float initialization_callback_output{0.0F};
 
 private:
     vmsound::audio::AudioCallback callback_{nullptr};
     void* user_data_{nullptr};
 };
+
+class PrepareAwareProcessor final : public vmsound::audio::IAudioProcessor {
+public:
+    explicit PrepareAwareProcessor(FakeAudioBackend& backend) noexcept
+        : backend_(backend) {}
+
+    [[nodiscard]] vmsound::core::Result<void> prepare(
+        const vmsound::audio::AudioDeviceConfig& config) override {
+        ++prepare_calls;
+        last_config = config;
+        callback_was_stopped_during_prepare = !backend_.running;
+        if (fail_prepare) {
+            return vmsound::core::Result<void>::failure(
+                vmsound::core::ErrorCode::Backend,
+                "Synthetic DSP preparation failure.");
+        }
+        return vmsound::core::Result<void>::success();
+    }
+
+    void release() noexcept override {
+        ++release_calls;
+    }
+
+    void process(const vmsound::audio::AudioProcessContext& context) noexcept override {
+        ++process_calls;
+        if (context.output_channels == nullptr) return;
+        for (std::uint32_t channel = 0U; channel < context.output_channel_count; ++channel) {
+            auto* output = context.output_channels[channel];
+            if (output != nullptr) {
+                std::fill_n(output, context.frame_count, 0.0F);
+            }
+        }
+    }
+
+    vmsound::audio::AudioDeviceConfig last_config{};
+    std::uint32_t prepare_calls{0U};
+    std::uint32_t process_calls{0U};
+    std::uint32_t release_calls{0U};
+    bool callback_was_stopped_during_prepare{false};
+    bool fail_prepare{false};
+
+private:
+    FakeAudioBackend& backend_;
+};
+
 
 void append_tag(std::vector<std::byte>& bytes, std::string_view tag) {
     for (const char character : tag) {
@@ -197,44 +257,6 @@ std::vector<std::byte> make_wav(
     return file;
 }
 
-[[nodiscard]] std::filesystem::path create_secure_temporary_file() {
-#ifdef _WIN32
-    std::array<wchar_t, MAX_PATH + 1U> directory{};
-    const auto directory_length = GetTempPathW(
-        static_cast<DWORD>(directory.size()), directory.data());
-    if (directory_length == 0U || directory_length >= directory.size()) {
-        throw std::runtime_error("Unable to obtain the Windows temporary directory.");
-    }
-
-    std::array<wchar_t, MAX_PATH + 1U> file_name{};
-    if (GetTempFileNameW(directory.data(), L"vms", 0U, file_name.data()) == 0U) {
-        throw std::runtime_error("Unable to create a unique Windows temporary file.");
-    }
-    return std::filesystem::path(file_name.data());
-#else
-    auto pattern = (std::filesystem::temp_directory_path() / "vmsound-wav-XXXXXX").string();
-    std::vector<char> writable_pattern(pattern.begin(), pattern.end());
-    writable_pattern.push_back('\0');
-    const int descriptor = ::mkstemp(writable_pattern.data());
-    if (descriptor < 0) {
-        throw std::runtime_error("Unable to create a unique POSIX temporary file.");
-    }
-    if (::close(descriptor) != 0) {
-        std::error_code error;
-        std::filesystem::remove(std::filesystem::path(writable_pattern.data()), error);
-        throw std::runtime_error("Unable to close the newly created temporary file.");
-    }
-    return std::filesystem::path(writable_pattern.data());
-#endif
-}
-
-struct ScopedTemporaryFile final {
-    std::filesystem::path path;
-    ~ScopedTemporaryFile() {
-        std::error_code error;
-        std::filesystem::remove(path, error);
-    }
-};
 
 } // namespace
 
@@ -261,6 +283,125 @@ TEST_CASE("Audio engine validates config and manages backend lifecycle") {
     REQUIRE(engine.stop());
     REQUIRE(engine.state() == AudioEngineState::Stopped);
     REQUIRE_FALSE(backend.initialized);
+    REQUIRE(backend.shutdown_count == 1);
+}
+
+TEST_CASE("Audio engine keeps callbacks silent during backend initialization") {
+    using namespace vmsound::audio;
+
+    FakeAudioBackend backend;
+    backend.trigger_callback_during_initialize = true;
+    PrepareAwareProcessor processor(backend);
+    AudioEngine engine(backend, processor);
+
+    REQUIRE(engine.start(AudioDeviceConfig{48000.0, 128U, 0U, 2U}));
+    REQUIRE(backend.initialization_callback_triggered);
+    REQUIRE(backend.initialization_callback_output == 0.0F);
+    REQUIRE(processor.process_calls == 0U);
+    REQUIRE(engine.stop());
+    REQUIRE(processor.release_calls == 1U);
+}
+
+TEST_CASE("Audio engine prepares processors with the negotiated device format before callback start") {
+    using namespace vmsound::audio;
+
+    FakeAudioBackend backend;
+    backend.has_negotiated_config = true;
+    backend.negotiated_config_value = AudioDeviceConfig{96000.0, 256U, 0U, 2U};
+
+    PrepareAwareProcessor processor(backend);
+    AudioEngine engine(backend, processor);
+
+    const AudioDeviceConfig requested{48000.0, 128U, 0U, 2U};
+    REQUIRE(engine.start(requested));
+
+    REQUIRE(processor.prepare_calls == 1U);
+    REQUIRE(processor.callback_was_stopped_during_prepare);
+    REQUIRE(processor.last_config.sample_rate == 96000.0);
+    REQUIRE(processor.last_config.block_size == 256U);
+    REQUIRE(backend.running);
+
+    REQUIRE(engine.stop());
+    REQUIRE(processor.release_calls == 1U);
+}
+
+TEST_CASE("Audio engine releases prepared resources when backend start fails") {
+    using namespace vmsound::audio;
+
+    FakeAudioBackend backend;
+    backend.throw_on_start = true;
+    PrepareAwareProcessor processor(backend);
+    AudioEngine engine(backend, processor);
+
+    const AudioDeviceConfig config{48000.0, 256U, 0U, 2U};
+    const auto failed_start = engine.start(config);
+    REQUIRE_FALSE(failed_start);
+    REQUIRE(failed_start.error().code == vmsound::core::ErrorCode::Backend);
+    REQUIRE(engine.state() == AudioEngineState::Stopped);
+    REQUIRE(processor.prepare_calls == 1U);
+    REQUIRE(processor.release_calls == 1U);
+    REQUIRE_FALSE(backend.initialized);
+    REQUIRE_FALSE(backend.running);
+
+    backend.throw_on_start = false;
+    REQUIRE(engine.start(config));
+    REQUIRE(engine.stop());
+    REQUIRE(processor.prepare_calls == 2U);
+    REQUIRE(processor.release_calls == 2U);
+}
+
+TEST_CASE("Audio engine rolls back backend initialization when processor preparation fails") {
+    using namespace vmsound::audio;
+
+    FakeAudioBackend backend;
+    PrepareAwareProcessor processor(backend);
+    AudioEngine engine(backend, processor);
+    processor.fail_prepare = true;
+
+    const AudioDeviceConfig config{48000.0, 256U, 0U, 2U};
+    const auto failed_start = engine.start(config);
+
+    REQUIRE_FALSE(failed_start);
+    REQUIRE(failed_start.error().code == vmsound::core::ErrorCode::Backend);
+    REQUIRE(engine.state() == AudioEngineState::Stopped);
+    REQUIRE(processor.prepare_calls == 1U);
+    REQUIRE(processor.callback_was_stopped_during_prepare);
+    REQUIRE(processor.release_calls == 1U);
+    REQUIRE_FALSE(backend.initialized);
+    REQUIRE_FALSE(backend.running);
+    REQUIRE(backend.shutdown_count == 1);
+
+    processor.fail_prepare = false;
+    REQUIRE(engine.start(config));
+    REQUIRE(processor.prepare_calls == 2U);
+    REQUIRE(backend.running);
+    REQUIRE(engine.stop());
+    REQUIRE(processor.release_calls == 2U);
+    REQUIRE(backend.shutdown_count == 2);
+}
+
+TEST_CASE("Audio engine contains exceptions thrown by processor preparation") {
+    using namespace vmsound::audio;
+
+    class ThrowingPrepareProcessor final : public IAudioProcessor {
+    public:
+        core::Result<void> prepare(const AudioDeviceConfig&) override {
+            throw std::runtime_error("synthetic prepare exception");
+        }
+        void process(const AudioProcessContext&) noexcept override {}
+    };
+
+    FakeAudioBackend backend;
+    ThrowingPrepareProcessor processor;
+    AudioEngine engine(backend, processor);
+
+    const auto result = engine.start(AudioDeviceConfig{48000.0, 256U, 0U, 2U});
+    REQUIRE_FALSE(result);
+    REQUIRE(result.error().code == vmsound::core::ErrorCode::Internal);
+    REQUIRE(result.error().message.find("synthetic prepare exception") != std::string::npos);
+    REQUIRE(engine.state() == AudioEngineState::Stopped);
+    REQUIRE_FALSE(backend.initialized);
+    REQUIRE_FALSE(backend.running);
     REQUIRE(backend.shutdown_count == 1);
 }
 
@@ -548,10 +689,10 @@ TEST_CASE("WAV file loader reads a file outside the audio callback path") {
     append_u16(samples, 0x7FFFU);
     const auto file_bytes = make_wav(1U, 1U, 48000U, 16U, samples);
 
-    ScopedTemporaryFile temporary;
-    temporary.path = create_secure_temporary_file();
+    vmsound::test::TemporaryDirectory temporary("vmsound-wav");
+    const auto audio_file = temporary.path() / "clip.wav";
     {
-        std::ofstream stream(temporary.path, std::ios::binary | std::ios::trunc);
+        std::ofstream stream(audio_file, std::ios::binary | std::ios::trunc);
         REQUIRE(stream.good());
         stream.write(
             reinterpret_cast<const char*>(file_bytes.data()),
@@ -559,13 +700,13 @@ TEST_CASE("WAV file loader reads a file outside the audio callback path") {
         REQUIRE(stream.good());
     }
 
-    const auto decoded = decode_wav_file(temporary.path);
+    const auto decoded = decode_wav_file(audio_file);
     REQUIRE(decoded);
     REQUIRE(decoded.value().frame_count == 2U);
     REQUIRE(decoded.value().interleaved_samples[0] == -1.0F);
     REQUIRE(decoded.value().interleaved_samples[1] > 0.999F);
 
-    const auto missing = decode_wav_file(temporary.path.string() + ".missing");
+    const auto missing = decode_wav_file(audio_file.string() + ".missing");
     REQUIRE_FALSE(missing);
     REQUIRE(missing.error().code == vmsound::core::ErrorCode::Io);
 }

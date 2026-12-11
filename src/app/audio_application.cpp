@@ -1,12 +1,99 @@
 #include "app/audio_application.hpp"
 
-#include "platform/audio_backend_factory.hpp"
+#include "audio/audio_file_decoder.hpp"
 
+#include "platform/audio_backend_factory.hpp"
+#include "projects/project_codec.hpp"
+#include "projects/project_store.hpp"
+
+#include <algorithm>
+#include <atomic>
+#include <cctype>
+#include <chrono>
+#include <cmath>
 #include <exception>
+#include <limits>
 #include <string>
+#include <system_error>
+#include <unordered_set>
 #include <utility>
 
 namespace vmsound::app {
+namespace {
+
+[[nodiscard]] core::Result<std::filesystem::path> canonical_project_file(
+    const std::filesystem::path& project_file) {
+    if (project_file.empty()) {
+        return core::Result<std::filesystem::path>::failure(
+            core::ErrorCode::InvalidArgument,
+            "A project file path is required.");
+    }
+
+    std::error_code error;
+    auto canonical = std::filesystem::canonical(project_file, error);
+    if (error) {
+        return core::Result<std::filesystem::path>::failure(
+            core::ErrorCode::Io,
+            "Unable to resolve project file: " + error.message());
+    }
+    if (!std::filesystem::is_regular_file(canonical, error) || error) {
+        return core::Result<std::filesystem::path>::failure(
+            core::ErrorCode::Io,
+            "Project path does not resolve to a regular file.");
+    }
+    return core::Result<std::filesystem::path>::success(std::move(canonical));
+}
+
+
+std::atomic<std::uint64_t> g_media_import_sequence{0U};
+std::atomic<std::uint64_t> g_waveform_session_generation{1U};
+
+[[nodiscard]] std::uint64_t allocate_waveform_session_generation() noexcept {
+    auto generation = g_waveform_session_generation.fetch_add(
+        1U, std::memory_order_relaxed);
+    if (generation == 0U) {
+        generation = g_waveform_session_generation.fetch_add(
+            1U, std::memory_order_relaxed);
+    }
+    return generation;
+}
+
+[[nodiscard]] bool is_path_within_root(
+    const std::filesystem::path& candidate,
+    const std::filesystem::path& canonical_root) {
+    const auto relative = candidate.lexically_relative(canonical_root);
+    if (relative.empty() || relative.is_absolute() ||
+        relative.has_root_name() || relative.has_root_directory()) {
+        return false;
+    }
+    for (const auto& component : relative) {
+        if (component == "..") return false;
+    }
+    return true;
+}
+class ScopedImportedMediaFile final {
+public:
+    explicit ScopedImportedMediaFile(std::filesystem::path path)
+        : path_(std::move(path)) {}
+
+    ScopedImportedMediaFile(const ScopedImportedMediaFile&) = delete;
+    ScopedImportedMediaFile& operator=(const ScopedImportedMediaFile&) = delete;
+
+    ~ScopedImportedMediaFile() {
+        if (!committed_ && !path_.empty()) {
+            std::error_code ignored;
+            std::filesystem::remove(path_, ignored);
+        }
+    }
+
+    void commit() noexcept { committed_ = true; }
+
+private:
+    std::filesystem::path path_;
+    bool committed_{false};
+};
+
+} // namespace
 
 core::Result<std::unique_ptr<AudioApplication>> AudioApplication::create(
     std::unique_ptr<audio::IAudioDeviceBackend> backend,
@@ -72,6 +159,108 @@ core::Result<std::unique_ptr<AudioApplication>> AudioApplication::create_default
     return create(std::move(backend).value(), std::move(processor), config);
 }
 
+core::Result<std::unique_ptr<AudioApplication>> AudioApplication::create_for_project(
+    std::unique_ptr<audio::IAudioDeviceBackend> backend,
+    const std::filesystem::path& project_file,
+    audio::AudioDeviceConfig config,
+    audio::AudioDecodeOptions decode_options,
+    std::size_t max_total_decoded_bytes) {
+    if (!backend) {
+        return core::Result<std::unique_ptr<AudioApplication>>::failure(
+            core::ErrorCode::InvalidArgument,
+            "Opening a project requires an audio device backend.");
+    }
+    if (!config.is_valid()) {
+        return core::Result<std::unique_ptr<AudioApplication>>::failure(
+            core::ErrorCode::InvalidArgument,
+            "Audio application configuration is invalid.");
+    }
+
+    try {
+        const auto resolved_path = canonical_project_file(project_file);
+        if (!resolved_path) {
+            return core::Result<std::unique_ptr<AudioApplication>>::failure(
+                resolved_path.error().code, resolved_path.error().message);
+        }
+
+        auto document = projects::ProjectStore::load(resolved_path.value());
+        if (!document) {
+            return core::Result<std::unique_ptr<AudioApplication>>::failure(
+                document.error().code, document.error().message);
+        }
+
+        auto decoded_assets = projects::ProjectMediaAssetLoader::load(
+            resolved_path.value().parent_path(),
+            document.value(),
+            decode_options,
+            max_total_decoded_bytes);
+        if (!decoded_assets) {
+            return core::Result<std::unique_ptr<AudioApplication>>::failure(
+                decoded_assets.error().code, decoded_assets.error().message);
+        }
+
+        auto runtime_graph = projects::ProjectAudioGraphFactory::build(
+            document.value(), decoded_assets.value());
+        if (!runtime_graph) {
+            return core::Result<std::unique_ptr<AudioApplication>>::failure(
+                runtime_graph.error().code, runtime_graph.error().message);
+        }
+
+        auto graph = std::move(runtime_graph).value();
+        auto composed = create(
+            std::move(backend), std::move(graph.processor), config);
+        if (!composed) {
+            return composed;
+        }
+
+        auto application = std::move(composed).value();
+        application->master_mixer_ = graph.master_mixer;
+        application->waveform_session_generation_ =
+            allocate_waveform_session_generation();
+        application->project_file_ = resolved_path.value();
+        application->project_document_ = std::move(document).value();
+        application->decoded_assets_ = std::move(decoded_assets).value();
+        application->runtime_tracks_ = std::move(graph.tracks);
+
+        return core::Result<std::unique_ptr<AudioApplication>>::success(
+            std::move(application));
+    } catch (const std::exception& exception) {
+        return core::Result<std::unique_ptr<AudioApplication>>::failure(
+            core::ErrorCode::Internal,
+            std::string("Unable to open project session: ") + exception.what());
+    } catch (...) {
+        return core::Result<std::unique_ptr<AudioApplication>>::failure(
+            core::ErrorCode::Internal,
+            "Unable to open project session due to an unknown exception.");
+    }
+}
+
+core::Result<std::unique_ptr<AudioApplication>> AudioApplication::create_default_for_project(
+    const std::filesystem::path& project_file,
+    audio::AudioDeviceConfig config,
+    std::wstring endpoint_id,
+    audio::AudioDecodeOptions decode_options,
+    std::size_t max_total_decoded_bytes) {
+    if (!config.is_valid()) {
+        return core::Result<std::unique_ptr<AudioApplication>>::failure(
+            core::ErrorCode::InvalidArgument,
+            "Audio application configuration is invalid.");
+    }
+
+    auto backend = platform::create_default_audio_backend(std::move(endpoint_id));
+    if (!backend) {
+        return core::Result<std::unique_ptr<AudioApplication>>::failure(
+            backend.error().code, backend.error().message);
+    }
+
+    return create_for_project(
+        std::move(backend).value(),
+        project_file,
+        config,
+        decode_options,
+        max_total_decoded_bytes);
+}
+
 AudioApplication::~AudioApplication() {
     (void)stop();
 }
@@ -82,6 +271,1345 @@ core::Result<void> AudioApplication::start() {
 
 core::Result<void> AudioApplication::stop() {
     return application_.stop();
+}
+
+core::Result<void> AudioApplication::replace_project(
+    const std::filesystem::path& project_file,
+    audio::AudioDecodeOptions decode_options,
+    std::size_t max_total_decoded_bytes) {
+    if (!audio_service_) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "Audio runtime service is not available.");
+    }
+    if (application_.state() != core::ApplicationState::Stopped ||
+        audio_state() != audio::AudioEngineState::Stopped) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "Stop the application and audio engine before replacing the project.");
+    }
+
+    try {
+        // Prepare the complete new session before changing the currently
+        // owned processor. A load/decode/build error leaves the old session
+        // untouched.
+        const auto resolved_path = canonical_project_file(project_file);
+        if (!resolved_path) {
+            return core::Result<void>::failure(
+                resolved_path.error().code, resolved_path.error().message);
+        }
+
+        auto document = projects::ProjectStore::load(resolved_path.value());
+        if (!document) {
+            return core::Result<void>::failure(
+                document.error().code, document.error().message);
+        }
+
+        auto decoded_assets = projects::ProjectMediaAssetLoader::load(
+            resolved_path.value().parent_path(),
+            document.value(),
+            decode_options,
+            max_total_decoded_bytes);
+        if (!decoded_assets) {
+            return core::Result<void>::failure(
+                decoded_assets.error().code, decoded_assets.error().message);
+        }
+
+        auto runtime_graph = projects::ProjectAudioGraphFactory::build(
+            document.value(), decoded_assets.value());
+        if (!runtime_graph) {
+            return core::Result<void>::failure(
+                runtime_graph.error().code, runtime_graph.error().message);
+        }
+
+        auto graph = std::move(runtime_graph).value();
+
+        // Stage every potentially allocating session value before the service
+        // drops the old processor. The final swaps only publish prepared state.
+        auto replacement_path = resolved_path.value();
+        std::optional<projects::ProjectDocument> replacement_document(
+            std::move(document).value());
+        auto replacement_assets = std::move(decoded_assets).value();
+        auto replacement_tracks = std::move(graph.tracks);
+        auto* replacement_master = graph.master_mixer;
+
+        const auto replaced = audio_service_->replace_processor(
+            std::move(graph.processor));
+        if (!replaced) {
+            return replaced;
+        }
+
+        // Do not publish a waveform result produced from the previous project's
+        // media into the newly opened project session.
+        waveform_analysis_service_.reset();
+
+        // The service has destroyed its stopped AudioEngine and now owns the
+        // new graph. Publish the new non-owning pointers and staged session.
+        project_file_.swap(replacement_path);
+        project_document_.swap(replacement_document);
+        decoded_assets_.swap(replacement_assets);
+        runtime_tracks_.swap(replacement_tracks);
+        master_mixer_ = replacement_master;
+        waveform_session_generation_ = allocate_waveform_session_generation();
+        return core::Result<void>::success();
+    } catch (const std::exception& exception) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Internal,
+            std::string("Unable to replace project session: ") + exception.what());
+    } catch (...) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Internal,
+            "Unable to replace project session due to an unknown exception.");
+    }
+}
+
+
+core::Result<projects::MediaAssetReference> AudioApplication::import_wav_asset(
+    const std::filesystem::path& source_file,
+    audio::WavDecodeOptions decode_options,
+    std::size_t max_total_decoded_bytes) {
+    if (!audio::is_wav_file_extension(source_file)) {
+        return core::Result<projects::MediaAssetReference>::failure(
+            core::ErrorCode::InvalidArgument,
+            "The WAV-only import entry point requires a .wav file.");
+    }
+    return import_audio_asset(
+        source_file, decode_options, max_total_decoded_bytes);
+}
+
+core::Result<projects::MediaAssetReference> AudioApplication::import_audio_asset(
+    const std::filesystem::path& source_file,
+    audio::AudioDecodeOptions decode_options,
+    std::size_t max_total_decoded_bytes) {
+    if (!project_document_ || project_file_.empty()) {
+        return core::Result<projects::MediaAssetReference>::failure(
+            core::ErrorCode::InvalidState,
+            "A loaded project is required before importing media.");
+    }
+    if (application_.state() != core::ApplicationState::Stopped ||
+        audio_state() != audio::AudioEngineState::Stopped) {
+        return core::Result<projects::MediaAssetReference>::failure(
+            core::ErrorCode::InvalidState,
+            "Stop the application and audio engine before importing media.");
+    }
+    if (source_file.empty() ||
+        !audio::is_supported_audio_file_extension(source_file)) {
+        return core::Result<projects::MediaAssetReference>::failure(
+            core::ErrorCode::InvalidArgument,
+            "Media import accepts WAV or uncompressed AIFF (.aif/.aiff) files only.");
+    }
+    auto normalized_extension = source_file.extension().string();
+    std::transform(
+        normalized_extension.begin(), normalized_extension.end(),
+        normalized_extension.begin(),
+        [](unsigned char character) {
+            return static_cast<char>(std::tolower(character));
+        });
+    if (max_total_decoded_bytes == 0U) {
+        return core::Result<projects::MediaAssetReference>::failure(
+            core::ErrorCode::InvalidArgument,
+            "The aggregate decoded-audio memory limit must be greater than zero.");
+    }
+
+    auto snapshot = snapshot_project_document();
+    if (!snapshot) {
+        return core::Result<projects::MediaAssetReference>::failure(
+            snapshot.error().code, snapshot.error().message);
+    }
+
+    if (decode_options.max_file_bytes == 0U ||
+        decode_options.max_decoded_bytes == 0U ||
+        decode_options.max_channels == 0U || decode_options.max_channels > 64U) {
+        return core::Result<projects::MediaAssetReference>::failure(
+            core::ErrorCode::InvalidArgument,
+            "Audio decoder limits must be non-zero and max_channels cannot exceed 64.");
+    }
+
+    try {
+        std::error_code error;
+        const auto canonical_source = std::filesystem::canonical(source_file, error);
+        if (error) {
+            return core::Result<projects::MediaAssetReference>::failure(
+                core::ErrorCode::Io,
+                "Unable to resolve the source audio file: " + error.message());
+        }
+        if (!std::filesystem::is_regular_file(canonical_source, error) || error) {
+            return core::Result<projects::MediaAssetReference>::failure(
+                core::ErrorCode::Validation,
+                "The selected media source must be a regular file.");
+        }
+        const auto source_size = std::filesystem::file_size(canonical_source, error);
+        if (error) {
+            return core::Result<projects::MediaAssetReference>::failure(
+                core::ErrorCode::Io,
+                "Unable to inspect the source audio file size: " + error.message());
+        }
+        if (source_size > decode_options.max_file_bytes) {
+            return core::Result<projects::MediaAssetReference>::failure(
+                core::ErrorCode::Validation,
+                "The source audio exceeds the configured input-size limit.");
+        }
+
+        const auto canonical_root = std::filesystem::canonical(
+            project_file_.parent_path(), error);
+        if (error || !std::filesystem::is_directory(canonical_root, error) || error) {
+            return core::Result<projects::MediaAssetReference>::failure(
+                core::ErrorCode::Io,
+                "Unable to resolve the active project media directory.");
+        }
+
+        const auto import_directory =
+            canonical_root / "Media" / "Imported";
+        std::filesystem::create_directories(import_directory, error);
+        if (error) {
+            return core::Result<projects::MediaAssetReference>::failure(
+                core::ErrorCode::Io,
+                "Unable to create the project import directory: " + error.message());
+        }
+
+        const auto canonical_import_directory =
+            std::filesystem::canonical(import_directory, error);
+        if (error || !std::filesystem::is_directory(
+                canonical_import_directory, error) || error) {
+            return core::Result<projects::MediaAssetReference>::failure(
+                core::ErrorCode::Io,
+                "Unable to resolve the project import directory.");
+        }
+        if (!is_path_within_root(canonical_import_directory, canonical_root)) {
+            return core::Result<projects::MediaAssetReference>::failure(
+                core::ErrorCode::Validation,
+                "The project import directory resolves outside the project root.");
+        }
+
+        auto document = std::move(snapshot).value();
+        std::string asset_id;
+        std::filesystem::path destination;
+        bool copied = false;
+
+        for (std::size_t attempt = 0U; attempt < 128U; ++attempt) {
+            const auto ticks = std::chrono::steady_clock::now()
+                .time_since_epoch().count();
+            const auto sequence = g_media_import_sequence.fetch_add(
+                1U, std::memory_order_relaxed);
+            asset_id = "asset-import-" + std::to_string(ticks) + "-" +
+                std::to_string(sequence);
+
+            const bool duplicate_id = std::any_of(
+                document.assets.begin(), document.assets.end(),
+                [&asset_id](const projects::MediaAssetReference& asset) {
+                    return asset.id == asset_id;
+                });
+            if (duplicate_id) continue;
+
+            destination = canonical_import_directory / (asset_id + normalized_extension);
+            error.clear();
+            const bool already_exists = std::filesystem::exists(destination, error);
+            if (error) {
+                return core::Result<projects::MediaAssetReference>::failure(
+                    core::ErrorCode::Io,
+                    "Unable to inspect the generated media destination: " + error.message());
+            }
+            if (already_exists) continue;
+
+            error.clear();
+            copied = std::filesystem::copy_file(
+                canonical_source,
+                destination,
+                std::filesystem::copy_options::none,
+                error);
+            if (copied) break;
+            if (error == std::errc::file_exists) continue;
+            return core::Result<projects::MediaAssetReference>::failure(
+                core::ErrorCode::Io,
+                "Unable to copy the audio into the project: " + error.message());
+        }
+
+        if (!copied) {
+            return core::Result<projects::MediaAssetReference>::failure(
+                core::ErrorCode::Internal,
+                "Unable to allocate a unique project media asset name.");
+        }
+
+        ScopedImportedMediaFile staged_file(destination);
+
+        const auto canonical_destination =
+            std::filesystem::canonical(destination, error);
+        if (error || !is_path_within_root(canonical_destination, canonical_root) ||
+            !std::filesystem::is_regular_file(canonical_destination, error) || error) {
+            return core::Result<projects::MediaAssetReference>::failure(
+                core::ErrorCode::Validation,
+                "The imported media destination failed project-root containment checks.");
+        }
+        const auto copied_size = std::filesystem::file_size(
+            canonical_destination, error);
+        if (error || copied_size != source_size ||
+            copied_size > decode_options.max_file_bytes) {
+            return core::Result<projects::MediaAssetReference>::failure(
+                core::ErrorCode::Validation,
+                "The source audio file changed during import or the copied file exceeds its size limit.");
+        }
+
+        auto decoded = audio::decode_audio_file(canonical_destination, decode_options);
+        if (!decoded) {
+            return core::Result<projects::MediaAssetReference>::failure(
+                decoded.error().code,
+                "The selected file is not a supported audio asset: " +
+                    decoded.error().message);
+        }
+        const auto& clip = decoded.value();
+        if (!clip.is_valid() || clip.channel_count == 0U || clip.channel_count > 2U) {
+            return core::Result<projects::MediaAssetReference>::failure(
+                core::ErrorCode::Validation,
+                "The current project playback graph accepts mono or stereo decoded audio only.");
+        }
+
+        std::size_t existing_decoded_bytes = 0U;
+        std::unordered_set<const audio::DecodedAudioClip*> counted_assets;
+        for (const auto& [existing_id, existing_clip] : decoded_assets_) {
+            (void)existing_id;
+            if (existing_clip == nullptr ||
+                !counted_assets.insert(existing_clip.get()).second) {
+                continue;
+            }
+            const auto existing_samples =
+                existing_clip->interleaved_samples.size();
+            if (existing_samples >
+                (max_total_decoded_bytes - existing_decoded_bytes) / sizeof(float)) {
+                return core::Result<projects::MediaAssetReference>::failure(
+                    core::ErrorCode::Validation,
+                    "The active project already exceeds the configured aggregate decoded-audio memory limit.");
+            }
+            existing_decoded_bytes += existing_samples * sizeof(float);
+        }
+
+        const auto sample_count = clip.interleaved_samples.size();
+        const auto remaining_decoded_bytes =
+            max_total_decoded_bytes - existing_decoded_bytes;
+        if (sample_count > remaining_decoded_bytes / sizeof(float)) {
+            return core::Result<projects::MediaAssetReference>::failure(
+                core::ErrorCode::Validation,
+                "The imported audio exceeds the configured aggregate decoded-audio memory limit.");
+        }
+
+        projects::MediaAssetReference imported_asset{
+            asset_id,
+            (std::filesystem::path("Media") / "Imported" /
+                (asset_id + normalized_extension)).generic_string(),
+            clip.sample_rate,
+            clip.channel_count,
+            static_cast<double>(clip.frame_count) /
+                static_cast<double>(clip.sample_rate)
+        };
+
+        document.assets.push_back(imported_asset);
+        const auto validation = projects::ProjectCodec::validate(document);
+        if (!validation) {
+            return core::Result<projects::MediaAssetReference>::failure(
+                validation.error().code, validation.error().message);
+        }
+
+        if (application_.state() != core::ApplicationState::Stopped ||
+            audio_state() != audio::AudioEngineState::Stopped) {
+            return core::Result<projects::MediaAssetReference>::failure(
+                core::ErrorCode::InvalidState,
+                "The audio engine started while the media import was being prepared.");
+        }
+
+        // The newly registered asset is not yet referenced by a timeline
+        // region, so the active audio graph does not need rebuilding. When a
+        // region references it, rebuild_project_session() loads and validates
+        // this file with the normal project-root and aggregate-budget checks.
+        std::optional<projects::ProjectDocument> replacement_document(
+            std::move(document));
+        project_document_.swap(replacement_document);
+        staged_file.commit();
+        return core::Result<projects::MediaAssetReference>::success(
+            std::move(imported_asset));
+    } catch (const std::bad_alloc&) {
+        return core::Result<projects::MediaAssetReference>::failure(
+            core::ErrorCode::Internal,
+            "Insufficient memory while importing the audio asset.");
+    } catch (const std::exception& exception) {
+        return core::Result<projects::MediaAssetReference>::failure(
+            core::ErrorCode::Internal,
+            std::string("Audio media import failed: ") + exception.what());
+    } catch (...) {
+        return core::Result<projects::MediaAssetReference>::failure(
+            core::ErrorCode::Internal,
+            "Audio media import failed with an unknown exception.");
+    }
+}
+
+core::Result<void> AudioApplication::save_project() {
+    if (!project_document_ || project_file_.empty()) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "No project session is loaded.");
+    }
+
+    try {
+        auto updated_document = *project_document_;
+        if (master_mixer_ == nullptr) {
+            return core::Result<void>::failure(
+                core::ErrorCode::Internal,
+                "The active project graph is missing its master mixer binding.");
+        }
+        updated_document.master_mix.gain_db =
+            std::clamp(master_mixer_->gain_db(), -90.0F, 12.0F);
+        updated_document.master_mix.pan =
+            std::clamp(master_mixer_->pan(), -1.0F, 1.0F);
+        updated_document.master_mix.muted = master_mixer_->muted();
+
+        for (auto& track : updated_document.tracks) {
+            const auto* binding = find_runtime_binding(track.id);
+            if (binding == nullptr || binding->mixer == nullptr) {
+                return core::Result<void>::failure(
+                    core::ErrorCode::Internal,
+                    "A project track is missing its runtime mixer binding: " + track.id);
+            }
+
+            track.gain_db = std::clamp(binding->mixer->gain_db(), -90.0F, 12.0F);
+            track.pan = std::clamp(binding->mixer->pan(), -1.0F, 1.0F);
+            track.muted = binding->mixer->muted();
+            track.solo = binding->mixer->solo();
+        }
+
+        const auto saved = projects::ProjectStore::save(project_file_, updated_document);
+        if (!saved) {
+            return saved;
+        }
+
+        project_document_ = std::move(updated_document);
+        return core::Result<void>::success();
+    } catch (const std::exception& exception) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Internal,
+            std::string("Unable to save project session: ") + exception.what());
+    } catch (...) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Internal,
+            "Unable to save project session due to an unknown exception.");
+    }
+}
+
+core::Result<projects::ProjectDocument>
+AudioApplication::snapshot_project_document() const {
+    if (!project_document_ || project_file_.empty()) {
+        return core::Result<projects::ProjectDocument>::failure(
+            core::ErrorCode::InvalidState,
+            "No project session is loaded.");
+    }
+    if (master_mixer_ == nullptr) {
+        return core::Result<projects::ProjectDocument>::failure(
+            core::ErrorCode::Internal,
+            "The active project graph is missing its master mixer binding.");
+    }
+
+    try {
+        auto document = *project_document_;
+        document.master_mix.gain_db =
+            std::clamp(master_mixer_->gain_db(), -90.0F, 12.0F);
+        document.master_mix.pan =
+            std::clamp(master_mixer_->pan(), -1.0F, 1.0F);
+        document.master_mix.muted = master_mixer_->muted();
+
+        for (auto& track : document.tracks) {
+            const auto* binding = find_runtime_binding(track.id);
+            if (binding == nullptr || binding->mixer == nullptr) {
+                return core::Result<projects::ProjectDocument>::failure(
+                    core::ErrorCode::Internal,
+                    "A project track is missing its runtime mixer binding: " + track.id);
+            }
+            track.gain_db = std::clamp(binding->mixer->gain_db(), -90.0F, 12.0F);
+            track.pan = std::clamp(binding->mixer->pan(), -1.0F, 1.0F);
+            track.muted = binding->mixer->muted();
+            track.solo = binding->mixer->solo();
+        }
+
+        return core::Result<projects::ProjectDocument>::success(std::move(document));
+    } catch (const std::exception& exception) {
+        return core::Result<projects::ProjectDocument>::failure(
+            core::ErrorCode::Internal,
+            std::string("Unable to snapshot project session: ") + exception.what());
+    } catch (...) {
+        return core::Result<projects::ProjectDocument>::failure(
+            core::ErrorCode::Internal,
+            "Unable to snapshot project session due to an unknown exception.");
+    }
+}
+
+core::Result<void> AudioApplication::rebuild_project_session(
+    projects::ProjectDocument document,
+    audio::AudioDecodeOptions decode_options,
+    std::size_t max_total_decoded_bytes) {
+    if (!audio_service_ || !project_document_ || project_file_.empty()) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "An existing project session is required before editing its timeline.");
+    }
+    if (application_.state() != core::ApplicationState::Stopped ||
+        audio_state() != audio::AudioEngineState::Stopped) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "Stop the application and audio engine before editing timeline regions.");
+    }
+
+    try {
+        const auto validation = projects::ProjectCodec::validate(document);
+        if (!validation) {
+            return validation;
+        }
+
+        auto decoded_assets = projects::ProjectMediaAssetLoader::load(
+            project_file_.parent_path(),
+            document,
+            decode_options,
+            max_total_decoded_bytes);
+        if (!decoded_assets) {
+            return core::Result<void>::failure(
+                decoded_assets.error().code, decoded_assets.error().message);
+        }
+
+        auto runtime_graph = projects::ProjectAudioGraphFactory::build(
+            document, decoded_assets.value());
+        if (!runtime_graph) {
+            return core::Result<void>::failure(
+                runtime_graph.error().code, runtime_graph.error().message);
+        }
+
+        auto graph = std::move(runtime_graph).value();
+
+        // Stage all potentially allocating state before destroying the old
+        // engine/processor. Only non-throwing swaps remain after replacement.
+        std::optional<projects::ProjectDocument> replacement_document(
+            std::move(document));
+        auto replacement_assets = std::move(decoded_assets).value();
+        auto replacement_tracks = std::move(graph.tracks);
+        auto* replacement_master = graph.master_mixer;
+
+        if (application_.state() != core::ApplicationState::Stopped ||
+            audio_state() != audio::AudioEngineState::Stopped) {
+            return core::Result<void>::failure(
+                core::ErrorCode::InvalidState,
+                "The audio engine started while the timeline edit was being prepared.");
+        }
+
+        const auto replaced = audio_service_->replace_processor(
+            std::move(graph.processor));
+        if (!replaced) {
+            return replaced;
+        }
+
+        // Rebuilt media can differ from the prior decoded snapshot. Drop
+        // in-flight and completed analyses tied to the previous snapshot.
+        waveform_analysis_service_.reset();
+
+        project_document_.swap(replacement_document);
+        decoded_assets_.swap(replacement_assets);
+        runtime_tracks_.swap(replacement_tracks);
+        master_mixer_ = replacement_master;
+        waveform_session_generation_ = allocate_waveform_session_generation();
+        return core::Result<void>::success();
+    } catch (const std::exception& exception) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Internal,
+            std::string("Unable to rebuild edited project timeline: ") + exception.what());
+    } catch (...) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Internal,
+            "Unable to rebuild edited project timeline due to an unknown exception.");
+    }
+}
+
+core::Result<void> AudioApplication::add_track(
+    projects::TrackDefinition track) {
+    if (application_.state() != core::ApplicationState::Stopped ||
+        audio_state() != audio::AudioEngineState::Stopped) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "Stop the application and audio engine before changing project tracks.");
+    }
+
+    auto snapshot = snapshot_project_document();
+    if (!snapshot) {
+        return core::Result<void>::failure(
+            snapshot.error().code, snapshot.error().message);
+    }
+    auto document = std::move(snapshot).value();
+    try {
+        document.tracks.push_back(std::move(track));
+    } catch (const std::exception& exception) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Internal,
+            std::string("Unable to stage a new project track: ") + exception.what());
+    }
+
+    return rebuild_project_session(std::move(document));
+}
+
+core::Result<void> AudioApplication::rename_track(
+    std::string_view track_id, std::string name) {
+    if (application_.state() != core::ApplicationState::Stopped ||
+        audio_state() != audio::AudioEngineState::Stopped) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "Stop the application and audio engine before changing project tracks.");
+    }
+
+    auto snapshot = snapshot_project_document();
+    if (!snapshot) {
+        return core::Result<void>::failure(
+            snapshot.error().code, snapshot.error().message);
+    }
+    auto document = std::move(snapshot).value();
+    const auto track = std::find_if(
+        document.tracks.begin(), document.tracks.end(),
+        [track_id](const projects::TrackDefinition& item) {
+            return item.id == track_id;
+        });
+    if (track == document.tracks.end()) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidArgument,
+            "The requested project track ID does not exist.");
+    }
+
+    track->name = std::move(name);
+    return rebuild_project_session(std::move(document));
+}
+
+core::Result<void> AudioApplication::remove_track(std::string_view track_id) {
+    if (application_.state() != core::ApplicationState::Stopped ||
+        audio_state() != audio::AudioEngineState::Stopped) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "Stop the application and audio engine before changing project tracks.");
+    }
+
+    auto snapshot = snapshot_project_document();
+    if (!snapshot) {
+        return core::Result<void>::failure(
+            snapshot.error().code, snapshot.error().message);
+    }
+    auto document = std::move(snapshot).value();
+    const auto track = std::find_if(
+        document.tracks.begin(), document.tracks.end(),
+        [track_id](const projects::TrackDefinition& item) {
+            return item.id == track_id;
+        });
+    if (track == document.tracks.end()) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidArgument,
+            "The requested project track ID does not exist.");
+    }
+
+    document.tracks.erase(track);
+    return rebuild_project_session(std::move(document));
+}
+
+std::optional<std::string> AudioApplication::track_name(
+    std::string_view track_id) const {
+    if (!project_document_) return std::nullopt;
+    const auto track = std::find_if(
+        project_document_->tracks.begin(), project_document_->tracks.end(),
+        [track_id](const projects::TrackDefinition& item) {
+            return item.id == track_id;
+        });
+    if (track == project_document_->tracks.end()) return std::nullopt;
+    return track->name;
+}
+
+core::Result<void> AudioApplication::add_timeline_region(
+    std::string_view track_id,
+    projects::ClipRegionDefinition region) {
+    if (application_.state() != core::ApplicationState::Stopped ||
+        audio_state() != audio::AudioEngineState::Stopped) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "Stop the application and audio engine before editing timeline regions.");
+    }
+
+    auto snapshot = snapshot_project_document();
+    if (!snapshot) {
+        return core::Result<void>::failure(
+            snapshot.error().code, snapshot.error().message);
+    }
+    auto document = std::move(snapshot).value();
+    const auto track = std::find_if(
+        document.tracks.begin(), document.tracks.end(),
+        [track_id](const projects::TrackDefinition& item) {
+            return item.id == track_id;
+        });
+    if (track == document.tracks.end()) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidArgument,
+            "The requested project track ID does not exist.");
+    }
+
+    try {
+        track->regions.push_back(std::move(region));
+    } catch (const std::exception& exception) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Internal,
+            std::string("Unable to stage a new timeline region: ") + exception.what());
+    }
+
+    return rebuild_project_session(std::move(document));
+}
+
+core::Result<void> AudioApplication::update_timeline_region(
+    std::string_view track_id,
+    std::string_view region_id,
+    std::uint64_t timeline_start_frame,
+    std::uint64_t source_start_frame,
+    std::uint64_t length_frames) {
+    if (application_.state() != core::ApplicationState::Stopped ||
+        audio_state() != audio::AudioEngineState::Stopped) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "Stop the application and audio engine before editing timeline regions.");
+    }
+
+    auto snapshot = snapshot_project_document();
+    if (!snapshot) {
+        return core::Result<void>::failure(
+            snapshot.error().code, snapshot.error().message);
+    }
+    auto document = std::move(snapshot).value();
+    const auto track = std::find_if(
+        document.tracks.begin(), document.tracks.end(),
+        [track_id](const projects::TrackDefinition& item) {
+            return item.id == track_id;
+        });
+    if (track == document.tracks.end()) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidArgument,
+            "The requested project track ID does not exist.");
+    }
+
+    const auto region = std::find_if(
+        track->regions.begin(), track->regions.end(),
+        [region_id](const projects::ClipRegionDefinition& item) {
+            return item.id == region_id;
+        });
+    if (region == track->regions.end()) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidArgument,
+            "The requested timeline region ID does not exist on this track.");
+    }
+
+    region->timeline_start_frame = timeline_start_frame;
+    region->source_start_frame = source_start_frame;
+    region->length_frames = length_frames;
+    return rebuild_project_session(std::move(document));
+}
+
+core::Result<void> AudioApplication::set_timeline_region_processing(
+    std::string_view track_id,
+    std::string_view region_id,
+    float gain_db,
+    std::uint64_t fade_in_frames,
+    std::uint64_t fade_out_frames) {
+    if (application_.state() != core::ApplicationState::Stopped ||
+        audio_state() != audio::AudioEngineState::Stopped) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "Stop the application and audio engine before editing clip processing.");
+    }
+
+    if (!std::isfinite(gain_db) || gain_db < -90.0F || gain_db > 12.0F) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Validation,
+            "Clip region gain must be finite and within [-90, +12] dB.");
+    }
+
+    auto snapshot = snapshot_project_document();
+    if (!snapshot) {
+        return core::Result<void>::failure(
+            snapshot.error().code, snapshot.error().message);
+    }
+    auto document = std::move(snapshot).value();
+    const auto track = std::find_if(
+        document.tracks.begin(), document.tracks.end(),
+        [track_id](const projects::TrackDefinition& item) {
+            return item.id == track_id;
+        });
+    if (track == document.tracks.end()) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidArgument,
+            "The requested project track ID does not exist.");
+    }
+
+    const auto region = std::find_if(
+        track->regions.begin(), track->regions.end(),
+        [region_id](const projects::ClipRegionDefinition& item) {
+            return item.id == region_id;
+        });
+    if (region == track->regions.end()) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidArgument,
+            "The requested timeline region ID does not exist on this track.");
+    }
+
+    region->gain_db = gain_db;
+    region->fade_in_frames = fade_in_frames;
+    region->fade_out_frames = fade_out_frames;
+    return rebuild_project_session(std::move(document));
+}
+
+core::Result<void> AudioApplication::remove_timeline_region(
+    std::string_view track_id,
+    std::string_view region_id) {
+    if (application_.state() != core::ApplicationState::Stopped ||
+        audio_state() != audio::AudioEngineState::Stopped) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "Stop the application and audio engine before editing timeline regions.");
+    }
+
+    auto snapshot = snapshot_project_document();
+    if (!snapshot) {
+        return core::Result<void>::failure(
+            snapshot.error().code, snapshot.error().message);
+    }
+    auto document = std::move(snapshot).value();
+    const auto track = std::find_if(
+        document.tracks.begin(), document.tracks.end(),
+        [track_id](const projects::TrackDefinition& item) {
+            return item.id == track_id;
+        });
+    if (track == document.tracks.end()) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidArgument,
+            "The requested project track ID does not exist.");
+    }
+
+    const auto region = std::find_if(
+        track->regions.begin(), track->regions.end(),
+        [region_id](const projects::ClipRegionDefinition& item) {
+            return item.id == region_id;
+        });
+    if (region == track->regions.end()) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidArgument,
+            "The requested timeline region ID does not exist on this track.");
+    }
+    track->regions.erase(region);
+    return rebuild_project_session(std::move(document));
+}
+
+std::size_t AudioApplication::track_region_count(
+    std::string_view track_id) const noexcept {
+    if (!project_document_) return 0U;
+    const auto track = std::find_if(
+        project_document_->tracks.begin(), project_document_->tracks.end(),
+        [track_id](const projects::TrackDefinition& item) {
+            return item.id == track_id;
+        });
+    return track == project_document_->tracks.end() ? 0U : track->regions.size();
+}
+
+std::optional<projects::ClipRegionDefinition> AudioApplication::track_region(
+    std::string_view track_id,
+    std::string_view region_id) const {
+    if (!project_document_) return std::nullopt;
+    const auto track = std::find_if(
+        project_document_->tracks.begin(), project_document_->tracks.end(),
+        [track_id](const projects::TrackDefinition& item) {
+            return item.id == track_id;
+        });
+    if (track == project_document_->tracks.end()) return std::nullopt;
+
+    const auto region = std::find_if(
+        track->regions.begin(), track->regions.end(),
+        [region_id](const projects::ClipRegionDefinition& item) {
+            return item.id == region_id;
+        });
+    if (region == track->regions.end()) return std::nullopt;
+    return *region;
+}
+
+projects::RuntimeTrackBinding* AudioApplication::find_runtime_binding(
+    std::string_view track_id) noexcept {
+    const auto found = std::find_if(
+        runtime_tracks_.begin(), runtime_tracks_.end(),
+        [track_id](const projects::RuntimeTrackBinding& binding) {
+            return binding.id == track_id;
+        });
+    return found == runtime_tracks_.end() ? nullptr : &*found;
+}
+
+const projects::RuntimeTrackBinding* AudioApplication::find_runtime_binding(
+    std::string_view track_id) const noexcept {
+    const auto found = std::find_if(
+        runtime_tracks_.begin(), runtime_tracks_.end(),
+        [track_id](const projects::RuntimeTrackBinding& binding) {
+            return binding.id == track_id;
+        });
+    return found == runtime_tracks_.end() ? nullptr : &*found;
+}
+
+audio::AudioTimelineTrackProcessor* AudioApplication::find_timeline_track(
+    std::string_view track_id) noexcept {
+    const auto* binding = find_runtime_binding(track_id);
+    return binding != nullptr ? binding->timeline : nullptr;
+}
+
+const audio::AudioTimelineTrackProcessor* AudioApplication::find_timeline_track(
+    std::string_view track_id) const noexcept {
+    const auto* binding = find_runtime_binding(track_id);
+    return binding != nullptr ? binding->timeline : nullptr;
+}
+
+core::Result<void> AudioApplication::play_track(std::string_view track_id) {
+    if (!project_document_) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "No project session is loaded.");
+    }
+    if (audio_state() != audio::AudioEngineState::Running) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "The audio engine must be running before a track can play.");
+    }
+    auto* timeline = find_timeline_track(track_id);
+    if (timeline == nullptr) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidArgument,
+            "The requested project track ID does not exist.");
+    }
+    return timeline->play();
+}
+
+core::Result<void> AudioApplication::pause_track(std::string_view track_id) {
+    if (!project_document_) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "No project session is loaded.");
+    }
+    if (audio_state() != audio::AudioEngineState::Running) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "The audio engine must be running before a track can pause.");
+    }
+    auto* timeline = find_timeline_track(track_id);
+    if (timeline == nullptr) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidArgument,
+            "The requested project track ID does not exist.");
+    }
+    return timeline->pause();
+}
+
+core::Result<void> AudioApplication::stop_track(std::string_view track_id) {
+    if (!project_document_) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "No project session is loaded.");
+    }
+    auto* timeline = find_timeline_track(track_id);
+    if (timeline == nullptr) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidArgument,
+            "The requested project track ID does not exist.");
+    }
+    timeline->stop();
+    return core::Result<void>::success();
+}
+
+core::Result<void> AudioApplication::seek_track_to_frame(
+    std::string_view track_id, std::uint64_t frame) {
+    if (!project_document_) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "No project session is loaded.");
+    }
+    auto* timeline = find_timeline_track(track_id);
+    if (timeline == nullptr) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidArgument,
+            "The requested project track ID does not exist.");
+    }
+    return timeline->seek_to_frame(frame);
+}
+
+core::Result<void> AudioApplication::set_track_gain_db(
+    std::string_view track_id, float decibels) {
+    if (!project_document_) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "No project session is loaded.");
+    }
+    if (!std::isfinite(decibels) || decibels < -90.0F || decibels > 12.0F) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Validation,
+            "Track gain must be finite and within the mixer range [-90, +12] dB.");
+    }
+    auto* binding = find_runtime_binding(track_id);
+    if (binding == nullptr || binding->mixer == nullptr) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidArgument,
+            "The requested project track ID does not exist.");
+    }
+    binding->mixer->set_gain_db(decibels);
+    return core::Result<void>::success();
+}
+
+core::Result<void> AudioApplication::set_track_pan(
+    std::string_view track_id, float pan) {
+    if (!project_document_) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "No project session is loaded.");
+    }
+    if (!std::isfinite(pan) || pan < -1.0F || pan > 1.0F) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Validation,
+            "Track pan must be finite and within [-1, +1].");
+    }
+    auto* binding = find_runtime_binding(track_id);
+    if (binding == nullptr || binding->mixer == nullptr) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidArgument,
+            "The requested project track ID does not exist.");
+    }
+    binding->mixer->set_pan(pan);
+    return core::Result<void>::success();
+}
+
+core::Result<void> AudioApplication::set_track_muted(
+    std::string_view track_id, bool muted) {
+    if (!project_document_) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "No project session is loaded.");
+    }
+    auto* binding = find_runtime_binding(track_id);
+    if (binding == nullptr || binding->mixer == nullptr) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidArgument,
+            "The requested project track ID does not exist.");
+    }
+    binding->mixer->set_muted(muted);
+    return core::Result<void>::success();
+}
+
+core::Result<void> AudioApplication::set_track_solo(
+    std::string_view track_id, bool solo) {
+    if (!project_document_) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "No project session is loaded.");
+    }
+    auto* binding = find_runtime_binding(track_id);
+    if (binding == nullptr || binding->mixer == nullptr) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidArgument,
+            "The requested project track ID does not exist.");
+    }
+    binding->mixer->set_solo(solo);
+    return core::Result<void>::success();
+}
+
+std::optional<float> AudioApplication::track_gain_db(
+    std::string_view track_id) const noexcept {
+    const auto* binding = find_runtime_binding(track_id);
+    if (binding == nullptr || binding->mixer == nullptr) return std::nullopt;
+    return binding->mixer->gain_db();
+}
+
+std::optional<float> AudioApplication::track_pan(
+    std::string_view track_id) const noexcept {
+    const auto* binding = find_runtime_binding(track_id);
+    if (binding == nullptr || binding->mixer == nullptr) return std::nullopt;
+    return binding->mixer->pan();
+}
+
+std::optional<bool> AudioApplication::track_muted(
+    std::string_view track_id) const noexcept {
+    const auto* binding = find_runtime_binding(track_id);
+    if (binding == nullptr || binding->mixer == nullptr) return std::nullopt;
+    return binding->mixer->muted();
+}
+
+std::optional<bool> AudioApplication::track_solo(
+    std::string_view track_id) const noexcept {
+    const auto* binding = find_runtime_binding(track_id);
+    if (binding == nullptr || binding->mixer == nullptr) return std::nullopt;
+    return binding->mixer->solo();
+}
+
+core::Result<void> AudioApplication::set_master_gain_db(float decibels) {
+    if (!project_document_ || master_mixer_ == nullptr) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "No project master bus is loaded.");
+    }
+    if (!std::isfinite(decibels) || decibels < -90.0F || decibels > 12.0F) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Validation,
+            "Master gain must be finite and within [-90, +12] dB.");
+    }
+    master_mixer_->set_gain_db(decibels);
+    return core::Result<void>::success();
+}
+
+core::Result<void> AudioApplication::set_master_pan(float pan) {
+    if (!project_document_ || master_mixer_ == nullptr) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "No project master bus is loaded.");
+    }
+    if (!std::isfinite(pan) || pan < -1.0F || pan > 1.0F) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Validation,
+            "Master pan must be finite and within [-1, +1].");
+    }
+    master_mixer_->set_pan(pan);
+    return core::Result<void>::success();
+}
+
+core::Result<void> AudioApplication::set_master_muted(bool muted) {
+    if (!project_document_ || master_mixer_ == nullptr) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "No project master bus is loaded.");
+    }
+    master_mixer_->set_muted(muted);
+    return core::Result<void>::success();
+}
+
+std::optional<float> AudioApplication::track_peak_level(
+    std::string_view track_id) const noexcept {
+    const auto* binding = find_runtime_binding(track_id);
+    if (binding == nullptr || binding->mixer == nullptr) return std::nullopt;
+    return binding->mixer->peak_level();
+}
+
+std::optional<float> AudioApplication::track_rms_level(
+    std::string_view track_id) const noexcept {
+    const auto* binding = find_runtime_binding(track_id);
+    if (binding == nullptr || binding->mixer == nullptr) return std::nullopt;
+    return binding->mixer->rms_level();
+}
+
+std::optional<float> AudioApplication::master_gain_db() const noexcept {
+    if (master_mixer_ == nullptr) return std::nullopt;
+    return master_mixer_->gain_db();
+}
+
+std::optional<float> AudioApplication::master_pan() const noexcept {
+    if (master_mixer_ == nullptr) return std::nullopt;
+    return master_mixer_->pan();
+}
+
+std::optional<bool> AudioApplication::master_muted() const noexcept {
+    if (master_mixer_ == nullptr) return std::nullopt;
+    return master_mixer_->muted();
+}
+
+std::optional<float> AudioApplication::master_peak_level() const noexcept {
+    if (master_mixer_ == nullptr) return std::nullopt;
+    return master_mixer_->peak_level();
+}
+
+std::optional<float> AudioApplication::master_rms_level() const noexcept {
+    if (master_mixer_ == nullptr) return std::nullopt;
+    return master_mixer_->rms_level();
+}
+
+std::optional<std::uint64_t> AudioApplication::track_position_frames(
+    std::string_view track_id) const noexcept {
+    const auto* timeline = find_timeline_track(track_id);
+    if (timeline == nullptr) return std::nullopt;
+    return timeline->position_frames();
+}
+
+std::optional<std::uint64_t> AudioApplication::track_duration_frames(
+    std::string_view track_id) const noexcept {
+    const auto* timeline = find_timeline_track(track_id);
+    if (timeline == nullptr) return std::nullopt;
+    return timeline->duration_frames();
+}
+
+std::optional<audio::TimelinePlaybackState> AudioApplication::track_playback_state(
+    std::string_view track_id) const noexcept {
+    const auto* timeline = find_timeline_track(track_id);
+    if (timeline == nullptr) return std::nullopt;
+    return timeline->state();
+}
+
+
+std::optional<projects::MediaAssetReference> AudioApplication::media_asset(
+    std::string_view asset_id) const {
+    if (!project_document_) return std::nullopt;
+    const auto asset = std::find_if(
+        project_document_->assets.begin(), project_document_->assets.end(),
+        [asset_id](const projects::MediaAssetReference& item) {
+            return item.id == asset_id;
+        });
+    if (asset == project_document_->assets.end()) return std::nullopt;
+    return *asset;
+}
+
+core::Result<audio::WaveformViewport>
+AudioApplication::build_region_waveform_viewport(
+    std::string_view track_id,
+    std::string_view region_id,
+    std::uint64_t visible_timeline_start_frame,
+    std::uint64_t visible_timeline_end_frame,
+    std::size_t pixel_width,
+    const audio::WaveformAnalysisCompletion& analysis) const {
+    if (!project_document_) {
+        return core::Result<audio::WaveformViewport>::failure(
+            core::ErrorCode::InvalidState,
+            "A project must be open before preparing a timeline waveform viewport.");
+    }
+    if (track_id.empty() || region_id.empty()) {
+        return core::Result<audio::WaveformViewport>::failure(
+            core::ErrorCode::InvalidArgument,
+            "Stable track and region IDs are required for a timeline waveform viewport.");
+    }
+
+    const auto track = std::find_if(
+        project_document_->tracks.begin(), project_document_->tracks.end(),
+        [track_id](const projects::TrackDefinition& item) {
+            return item.id == track_id;
+        });
+    if (track == project_document_->tracks.end()) {
+        return core::Result<audio::WaveformViewport>::failure(
+            core::ErrorCode::InvalidArgument,
+            "The requested timeline waveform track does not exist.");
+    }
+
+    const auto region = std::find_if(
+        track->regions.begin(), track->regions.end(),
+        [region_id](const projects::ClipRegionDefinition& item) {
+            return item.id == region_id;
+        });
+    if (region == track->regions.end()) {
+        return core::Result<audio::WaveformViewport>::failure(
+            core::ErrorCode::InvalidArgument,
+            "The requested timeline waveform region does not exist on this track.");
+    }
+
+    if (analysis.project_generation != waveform_session_generation_) {
+        return core::Result<audio::WaveformViewport>::failure(
+            core::ErrorCode::Validation,
+            "Waveform analysis belongs to a different project-session generation.");
+    }
+    if (analysis.state != audio::WaveformAnalysisJobState::Completed ||
+        !analysis.waveform.has_value()) {
+        return core::Result<audio::WaveformViewport>::failure(
+            core::ErrorCode::InvalidState,
+            "A completed waveform analysis result is required to prepare the timeline viewport.");
+    }
+    if (analysis.asset_id.empty() || analysis.asset_id != region->asset_id) {
+        return core::Result<audio::WaveformViewport>::failure(
+            core::ErrorCode::Validation,
+            "Waveform analysis belongs to a different media asset than the timeline region.");
+    }
+
+    const auto decoded_asset = decoded_assets_.find(region->asset_id);
+    if (decoded_asset == decoded_assets_.end() || !decoded_asset->second) {
+        return core::Result<audio::WaveformViewport>::failure(
+            core::ErrorCode::InvalidState,
+            "The timeline region's media asset is not decoded in the active project.");
+    }
+
+    const auto& clip = *decoded_asset->second;
+    if (!clip.is_valid() ||
+        analysis.waveform->sample_rate != clip.sample_rate ||
+        analysis.waveform->channel_count != clip.channel_count ||
+        analysis.waveform->frame_count != static_cast<std::uint64_t>(clip.frame_count)) {
+        return core::Result<audio::WaveformViewport>::failure(
+            core::ErrorCode::Validation,
+            "Waveform analysis metadata does not match the decoded media referenced by this region.");
+    }
+
+    return audio::build_timeline_region_waveform_viewport(
+        *analysis.waveform,
+        {
+            project_document_->settings.sample_rate,
+            region->timeline_start_frame,
+            region->source_start_frame,
+            region->length_frames,
+            visible_timeline_start_frame,
+            visible_timeline_end_frame,
+            pixel_width
+        });
+}
+
+core::Result<audio::WaveformAnalysisJobId>
+AudioApplication::request_waveform_analysis(
+    std::string_view asset_id,
+    audio::WaveformBuildOptions options) {
+    if (!project_document_) {
+        return core::Result<audio::WaveformAnalysisJobId>::failure(
+            core::ErrorCode::InvalidState,
+            "A project must be open before requesting waveform analysis.");
+    }
+    if (asset_id.empty()) {
+        return core::Result<audio::WaveformAnalysisJobId>::failure(
+            core::ErrorCode::InvalidArgument,
+            "A media asset ID is required for waveform analysis.");
+    }
+
+    try {
+        const auto asset = decoded_assets_.find(std::string(asset_id));
+        if (asset == decoded_assets_.end() || !asset->second) {
+            return core::Result<audio::WaveformAnalysisJobId>::failure(
+                core::ErrorCode::InvalidState,
+                "The asset is not decoded in the active runtime. Add it to a timeline region before requesting waveform analysis.");
+        }
+
+        if (!waveform_analysis_service_) {
+            waveform_analysis_service_ =
+                std::make_unique<audio::WaveformAnalysisService>(
+                    project_file_.parent_path(),
+                    2U,
+                    waveform_session_generation_);
+        }
+        return waveform_analysis_service_->submit(
+            std::string(asset_id), asset->second, options);
+    } catch (const std::bad_alloc&) {
+        return core::Result<audio::WaveformAnalysisJobId>::failure(
+            core::ErrorCode::Internal,
+            "Insufficient memory to schedule project waveform analysis.");
+    } catch (const std::exception& exception) {
+        return core::Result<audio::WaveformAnalysisJobId>::failure(
+            core::ErrorCode::Internal,
+            std::string("Unable to schedule project waveform analysis: ") +
+                exception.what());
+    } catch (...) {
+        return core::Result<audio::WaveformAnalysisJobId>::failure(
+            core::ErrorCode::Internal,
+            "Unable to schedule project waveform analysis due to an unknown exception.");
+    }
+}
+
+bool AudioApplication::cancel_waveform_analysis(
+    audio::WaveformAnalysisJobId job_id) {
+    return waveform_analysis_service_ &&
+        waveform_analysis_service_->cancel(job_id);
+}
+
+void AudioApplication::cancel_all_waveform_analyses() {
+    if (waveform_analysis_service_) {
+        waveform_analysis_service_->cancel_all();
+    }
+}
+
+std::optional<audio::WaveformAnalysisCompletion>
+AudioApplication::try_take_waveform_analysis() {
+    if (!waveform_analysis_service_) return std::nullopt;
+    return waveform_analysis_service_->try_take_completed();
+}
+
+std::optional<audio::WaveformAnalysisCompletion>
+AudioApplication::wait_take_waveform_analysis(
+    std::chrono::milliseconds timeout) {
+    if (!waveform_analysis_service_) return std::nullopt;
+    return waveform_analysis_service_->wait_take_completed(timeout);
 }
 
 core::ApplicationState AudioApplication::state() const noexcept {

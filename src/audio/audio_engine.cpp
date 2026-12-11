@@ -8,6 +8,22 @@ namespace vmsound::audio {
 namespace {
 
 template <typename Callable>
+[[nodiscard]] core::Result<void> invoke_processor_prepare(
+    Callable&& callable) {
+    try {
+        return callable();
+    } catch (const std::exception& exception) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Internal,
+            std::string("Audio processor preparation threw: ") + exception.what());
+    } catch (...) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Internal,
+            "Audio processor preparation threw a non-standard exception.");
+    }
+}
+
+template <typename Callable>
 [[nodiscard]] core::Result<void> invoke_backend(Callable&& callable, const char* operation) {
     try {
         return callable();
@@ -34,8 +50,10 @@ AudioEngine::~AudioEngine() {
     if (state() == AudioEngineState::Running) {
         (void)stop();
     } else if (backend_initialized_) {
+        callback_ready_.store(false, std::memory_order_release);
         backend_.shutdown();
         backend_initialized_ = false;
+        processor_.release();
     }
 }
 
@@ -48,6 +66,7 @@ Result<void> AudioEngine::start(const AudioDeviceConfig& config) {
     if (!state_.compare_exchange_strong(expected, AudioEngineState::Starting, std::memory_order_acq_rel)) {
         return Result<void>::failure(ErrorCode::InvalidState, "Audio engine is not stopped.");
     }
+    callback_ready_.store(false, std::memory_order_release);
 
     const auto initialized = invoke_backend(
         [this, &config] {
@@ -75,14 +94,32 @@ Result<void> AudioEngine::start(const AudioDeviceConfig& config) {
         );
     }
 
+    // Build processor-owned DSP state with the negotiated device format. This
+    // is control-thread work: the backend has initialized but callback delivery
+    // has not started, so allocations and filter-table construction are safe.
+    const auto prepared = invoke_processor_prepare(
+        [this, &actual_config] {
+            return processor_.prepare(actual_config);
+        });
+    if (!prepared) {
+        backend_.shutdown();
+        backend_initialized_ = false;
+        processor_.release();
+        state_.store(AudioEngineState::Stopped, std::memory_order_release);
+        return Result<void>::failure(prepared.error().code, prepared.error().message);
+    }
+
     // Published before the backend may invoke the callback and immutable until
     // stop() has joined the backend's audio thread.
     active_sample_rate_ = actual_config.sample_rate;
+    callback_ready_.store(true, std::memory_order_release);
 
     const auto started = invoke_backend([this] { return backend_.start(); }, "start");
     if (!started) {
+        callback_ready_.store(false, std::memory_order_release);
         backend_.shutdown();
         backend_initialized_ = false;
+        processor_.release();
         state_.store(AudioEngineState::Stopped, std::memory_order_release);
         return Result<void>::failure(started.error().code, started.error().message);
     }
@@ -100,11 +137,16 @@ Result<void> AudioEngine::stop() {
         return Result<void>::failure(ErrorCode::InvalidState, "Audio engine cannot stop from its current state.");
     }
 
+    // Close callback delivery before asking the backend to stop. Its stop and
+    // shutdown contract must join any callback that already passed this gate.
+    callback_ready_.store(false, std::memory_order_release);
+
     // Even when stop reports/throws an error, shutdown must quiesce callbacks.
     // Backend contract: shutdown is safe after partial stop and is noexcept.
     const auto stopped = invoke_backend([this] { return backend_.stop(); }, "stop");
     backend_.shutdown();
     backend_initialized_ = false;
+    processor_.release();
     state_.store(AudioEngineState::Stopped, std::memory_order_release);
 
     if (!stopped) {
@@ -115,7 +157,8 @@ Result<void> AudioEngine::stop() {
 
 void AudioEngine::audio_callback(void* user_data, const AudioCallbackData& data) noexcept {
     auto* engine = static_cast<AudioEngine*>(user_data);
-    if (engine == nullptr) {
+    if (engine == nullptr ||
+        !engine->callback_ready_.load(std::memory_order_acquire)) {
         if (data.output_channels != nullptr) {
             for (std::uint32_t channel = 0; channel < data.output_channel_count; ++channel) {
                 if (data.output_channels[channel] != nullptr) {

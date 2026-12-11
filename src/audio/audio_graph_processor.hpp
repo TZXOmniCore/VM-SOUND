@@ -1,0 +1,86 @@
+#pragma once
+
+#include "audio/audio_engine.hpp"
+#include "audio/stereo_mixer.hpp"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <stdexcept>
+#include <vector>
+
+namespace vmsound::audio {
+
+// A fixed-capacity source-track graph for the first stereo playback milestone.
+// Each child processor renders into a graph-owned planar scratch buffer; the
+// graph then applies the track's mixer controls and sums to the device output.
+//
+// Track topology and prepare/release are control-thread operations. They must
+// only be changed while the owning AudioEngine callback is quiescent. Runtime
+// gain/pan/mute/solo controls may be changed concurrently through MixerChannel.
+class AudioGraphProcessor final : public IAudioProcessor {
+public:
+    AudioGraphProcessor() = default;
+
+    AudioGraphProcessor(const AudioGraphProcessor&) = delete;
+    AudioGraphProcessor& operator=(const AudioGraphProcessor&) = delete;
+
+    [[nodiscard]] core::Result<std::size_t> add_track(
+        std::unique_ptr<IAudioProcessor> processor);
+    [[nodiscard]] core::Result<void> remove_track(std::size_t index);
+
+    // prepare() allocates per-track scratch memory and prepares all children
+    // before the AudioEngine enables callback delivery. This initial graph
+    // milestone intentionally requires a two-channel output device.
+    [[nodiscard]] core::Result<void> prepare(const AudioDeviceConfig& config) override;
+
+    // Must be called only after the owning AudioEngine has stopped and joined
+    // its callback. Retains track processors and mixer controls, but permits
+    // topology changes and a subsequent prepare() for another device format.
+    void release() noexcept;
+
+    [[nodiscard]] std::size_t track_count() const noexcept { return track_count_; }
+    [[nodiscard]] bool is_prepared() const noexcept { return prepared_; }
+
+    // Invalid track indices throw std::out_of_range. These accessors are for
+    // control/UI code, not the audio callback.
+    [[nodiscard]] MixerChannel& track_channel(std::size_t index);
+    [[nodiscard]] const MixerChannel& track_channel(std::size_t index) const;
+
+    // Master controls are independent of per-track controls and are applied
+    // after all source tracks have been summed.
+    [[nodiscard]] MixerChannel& master_channel() noexcept {
+        return master_mixer_.channel(0U);
+    }
+    [[nodiscard]] const MixerChannel& master_channel() const noexcept {
+        return master_mixer_.channel(0U);
+    }
+
+    // Real-time contract: no allocation, locks, I/O, logging or exceptions.
+    // Processes large callbacks in prepared block-sized chunks.
+    void process(const AudioProcessContext& context) noexcept override;
+
+private:
+    struct TrackNode final {
+        std::unique_ptr<IAudioProcessor> processor;
+        std::array<std::vector<float>, 2U> scratch;
+        std::array<float*, 2U> output_channels{nullptr, nullptr};
+    };
+
+    static constexpr std::size_t maximum_input_channels = 64U;
+
+    void clear_outputs(const AudioProcessContext& context) const noexcept;
+    void clear_track_meters() noexcept;
+
+    std::array<TrackNode, maximum_mixer_channels> tracks_{};
+    std::array<std::vector<float>, 2U> master_scratch_{};
+    StereoMixer mixer_{};
+    StereoMixer master_mixer_{};
+    std::size_t track_count_{0U}; // Control-thread-only topology.
+    std::size_t prepared_track_count_{0U}; // Includes a child with a failed partial prepare.
+    AudioDeviceConfig prepared_config_{};
+    bool prepared_{false}; // Immutable while callback delivery is active.
+};
+
+} // namespace vmsound::audio

@@ -1,63 +1,44 @@
-# VM SOUND — engineering status
+# VM SOUND — status atual
 
-Last updated: 2026-12-03
+Last updated: 2026-12-11
 
-Progress percentages represent the implementation and validation of the scoped module slice, not the percentage of the full commercial DAW. A module with only an interface or test double is not considered a production audio feature.
+## Integração na main
 
-## Current state
+- **PR #6 — Stereo Mixer Core:** integrada em 2026-12-11. O código do mixer está na `main`.
+- **PR #7 — Audio Graph / Playback / Timeline / Projects / Waveform:** integrada em 2026-12-11 por merge de dois pais, com resolução das divergências entre a branch e a `main`. A integração inclui as implementações de graph, clip playback, timeline regions, WAV/AIFF import, project schema 4, waveform analysis/cache/viewport/geometry e testes correspondentes.
+- **PR #3 — Clip Playback:** a parte de playback está supersedida pelo código mais recente da PR #7. Melhorias exclusivas de WASAPI, classificação de falhas e hardening de caminhos/persistência ainda precisam ser avaliadas e integradas seletivamente. A PR não deve ser considerada totalmente substituída até essa triagem.
 
-| Area | Progress | State | Evidence / remaining work |
-|---|---:|---|---|
-| Repository baseline | 100% | Concluído e validado | Clean repository baseline established |
-| Architecture | 55% | Em desenvolvimento | Core boundaries, realtime contract, WASAPI ownership model and application audio-service contract documented; full service graph and recovery design remain |
-| CMake foundation | 100% | Concluído e validado | Windows Server 2022 / MSVC configure and build passed |
-| Core lifecycle | 65% | Em desenvolvimento | Service registration, ordered startup, reverse shutdown and startup rollback implemented and tested |
-| Event infrastructure | 65% | Em desenvolvimento | Typed synchronous control-plane EventBus, subscription and handler exception isolation implemented and tested |
-| Project management | 30% | Em desenvolvimento | Schema-v1 document, validation, JSON codec and file save/load/replace tested; migrations, recovery journal and autosave remain |
-| PCM conversion | 95% | Em desenvolvimento | Allocation-free planar/interleaved Float32, PCM16, PCM24 and PCM32 conversion tested; fuzz/performance tests remain |
-| WASAPI renderer | 50% | Em desenvolvimento | Shared-mode output adapter, endpoint enumeration, format negotiation, initial silent buffer, MMCSS worker, stop/join and invalid-endpoint cleanup compiled/tested; physical endpoint smoke test remains |
-| Audio engine | 40% | Em desenvolvimento | Backend/processor contracts, negotiated format, callback lifecycle and WASAPI output adapter; no capture/duplex graph or device-loss recovery |
-| Audio runtime service | 60% | Em desenvolvimento | AudioRuntimeService implements core::IService and passes lifecycle/restart tests; platform factory now creates the default backend without opening hardware; no executable application host yet |
-| Test infrastructure | 100% | Concluído e validado (foundation + Windows audio paths) | Catch2 + CTest passed on Windows Server 2022; see runs below |
-| Audio import / playback | 15% | Em desenvolvimento | Bounded RIFF/WAVE parser and PCM/Float32-to-interleaved-Float32 decode; no playback processor, transport or compressed codecs yet |
-| Waveform / editor / timeline | 0% | Não iniciado | No implementation |
-| Mixer / effects / routing | 0% | Não iniciado | No implementation |
-| VST3 plugins | 0% | Não iniciado | No host, scanning or plugin sandbox |
-| AI / Voice Lab | 0% | Não iniciado | No inference or voice processing |
-| Spatial / binaural / surround | 0% | Não iniciado | No complete implementation |
-| Mastering / export | 0% | Não iniciado | No renderer or export formats |
-| UI / workspace | 0% | Não iniciado | Intentionally deferred |
-| Product integration | 5% | Em desenvolvimento | Audio runtime lifecycle adapter is implemented and tested; no executable application host or end-to-end workflow yet |
-| Distribution | 0% | Não iniciado | Intentionally last |
+## Estado funcional do código integrado
 
-## Validated Windows CI runs
+| Área | Estado | Limite conhecido |
+|---|---|---|
+| Projeto e persistência | Em desenvolvimento | APIs e migrações integradas; falta fluxo GUI completo validado |
+| Importação WAV | Em desenvolvimento | Mono/estéreo e codecs suportados pelo decoder |
+| Importação AIFF | Em desenvolvimento | AIFF PCM não comprimido |
+| Playback e transporte | Em desenvolvimento | Implementação integrada; falta validação Windows ponta a ponta |
+| Graph e mixer estéreo | Em desenvolvimento | Até 32 tracks no runtime; buses/roteamento avançado ausentes |
+| Timeline e regiões | Em desenvolvimento | Até 64 regiões por track; edição estruturada exige aplicação parada |
+| Ganho e fades de região | Em desenvolvimento | Ganho e fades lineares; não há automação avançada |
+| Waveform | Em desenvolvimento | Análise, cache, viewport e geometria; ainda sem painter GUI |
+| Exportação WAV | Não iniciado | Renderização offline ainda não implementada |
+| Gravação | Não iniciado | Captura/fluxo de gravação ainda não entregue |
+| Interface desktop | Não iniciado | Layout disponibilizado ainda precisa ser conectado |
+| Executável e instalador | Não iniciado | Sem `VM SOUND.exe` e sem `VM-SOUND-Setup.exe` |
 
-- Foundation baseline: https://github.com/TZXOmniCore/VM-SOUND/actions/runs/46971126332
-- WASAPI backend compile, PCM tests and shared-mode integration contracts: https://github.com/TZXOmniCore/VM-SOUND/actions/runs/46974258097
-- Float32 headroom, PCM32 and worker exception-handling regression tests: https://github.com/TZXOmniCore/VM-SOUND/actions/runs/46975299796
-- WASAPI invalid endpoint cleanup and retry: https://github.com/TZXOmniCore/VM-SOUND/actions/runs/46975999168
-- Developer WASAPI smoke tool build and tests: https://github.com/TZXOmniCore/VM-SOUND/actions/runs/46977099986
-- AudioRuntimeService compile, smoke-tool build and unit tests: https://github.com/TZXOmniCore/VM-SOUND/actions/runs/46978052180
+## Validação conhecida
 
-The latest completed run compiled with MSVC x64, linked the developer smoke executable, and passed CTest with zero failed tests. CI uses an injected fake backend for the application audio-service lifecycle and a deliberately nonexistent WASAPI endpoint for the device-failure path. CI does not require or prove playback through physical hardware.
+- A PR #6 reportou um compile/smoke isolado com GCC 14.2 para o mixer. Seus 13 casos Catch2 não foram executados localmente; não há validação MSVC/CTest bem-sucedida registrada para aquele head.
+- A PR #7 registra 185 casos Catch2 em 19 arquivos CMake, mas declara explicitamente que não foi executado build completo do repositório, MSVC x64, Catch2 ou CTest.
+- O workflow Windows pós-integração associado ao commit `562b2353c9989db1f7a5054ed16e879a169c585c` terminou em falha. A consulta de logs do job retornou 404 e não forneceu etapas; a causa permanece indeterminada.
+- Nenhum teste físico de áudio WASAPI, fluxo end-to-end com interface, exportação WAV, instalação limpa ou desinstalação foi realizado nesta integração.
 
-## Current implementation scope
+## Próximas prioridades
 
-- The EventBus is for the application control plane. It locks and allocates and must never be called from the audio callback.
-- ProjectStore persists the current schema, but does not yet implement migrations, autosave, crash recovery, backup rotation or full timeline/plugin state.
-- The WASAPI renderer is shared-mode and output-only. It enumerates active render endpoints, selects a default or caller-supplied endpoint, negotiates a supported shared format, primes the initial buffer with silence, and renders callback output through preallocated scratch memory.
-- PCM conversion is allocation-free for Float32 and integer PCM16/24/32. Float32 preserves headroom; integer formats saturate to their representable ranges.
-- The backend worker owns COM interfaces and event handles. Stop signals the worker and joins it before the engine's immutable callback configuration can be changed.
-- AudioRuntimeService is the application lifecycle adapter. It owns its injected backend and processor and controls AudioEngine start/stop/restart from the application control thread. The platform factory creates the native backend separately; factory construction does not open the device. The service does not contain media playback logic.
-- A developer-only WASAPI smoke tool enumerates real endpoints and emits a low-level 440 Hz tone for three seconds. Its build and link are validated in CI; audible playback still requires running it on a Windows machine with a physical output device.
-- Capture, duplex clock synchronization, device hot-plug recovery and low-latency IAudioClient3 periods are not implemented.
-- WAV import now decodes PCM 8/16/24/32-bit and IEEE Float32 into bounded frame-major Float32 clip storage. Playback transport, compressed codecs, editor, mixer and GUI are still absent.
+1. Diagnosticar a falha do Windows CI e executar build MSVC/CTest assim que o runner estiver disponível.
+2. Integrar seletivamente as melhorias exclusivas da PR #3 sem sobrescrever o lifecycle mais recente do graph.
+3. Implementar renderizador/exportação offline WAV com progresso, cancelamento e falha explícita.
+4. Conectar o layout de interface existente às APIs de projeto, transporte, mixer e timeline.
+5. Validar o primeiro fluxo ponta a ponta no Windows.
+6. Empacotar o aplicativo e testar o instalador real.
 
-## Next gate
-
-1. Validate the backend factory and exception-containment tests in Windows CI.
-2. Run the WASAPI smoke utility on a development PC with a physical output endpoint and confirm audible output, start/stop behavior and negotiated sample rate.
-3. Add an executable desktop entry point and a concrete processing graph on top of AudioApplication.
-4. Add device invalidation/hot-plug recovery and runtime error telemetry.
-5. Implement WASAPI capture separately and design duplex clock synchronization.
-6. Add a preallocated clip playback processor and transport controls, then validate continuous playback and stop/seek behavior before editor/mixer work.
+**Regra de status:** código integrado não significa código validado, e teste registrado não significa teste aprovado.

@@ -1,9 +1,10 @@
 #include "projects/project_codec.hpp"
 #include "projects/project_store.hpp"
+#include "support/temporary_directory.hpp"
 #include <catch2/catch_test_macros.hpp>
-#include <chrono>
 #include <filesystem>
 #include <string>
+#include <string_view>
 
 namespace {
 vmsound::projects::ProjectDocument make_project() {
@@ -17,10 +18,6 @@ vmsound::projects::ProjectDocument make_project() {
     document.assets.push_back({"asset-1", "Media/audio/lead.wav", 48000, 2, 12.5});
     return document;
 }
-std::filesystem::path make_test_directory() {
-    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-    return std::filesystem::temp_directory_path() / ("vmsound-foundation-" + std::to_string(stamp));
-}
 } // namespace
 
 TEST_CASE("Project codec round-trips a versioned document") {
@@ -29,7 +26,7 @@ TEST_CASE("Project codec round-trips a versioned document") {
     REQUIRE(encoded);
     const auto decoded = vmsound::projects::ProjectCodec::decode(encoded.value());
     REQUIRE(decoded);
-    REQUIRE(decoded.value().schema_version == 1);
+    REQUIRE(decoded.value().schema_version == vmsound::projects::kCurrentProjectSchemaVersion);
     REQUIRE(decoded.value().id == original.id);
     REQUIRE(decoded.value().name == original.name);
     REQUIRE(decoded.value().settings.sample_rate == 96000);
@@ -59,8 +56,8 @@ TEST_CASE("Project codec reports malformed JSON without throwing") {
 
 TEST_CASE("ProjectStore saves, atomically replaces and loads project data") {
     using namespace vmsound::projects;
-    const auto directory = make_test_directory();
-    const auto path = directory / "Session.vmsproj";
+    const vmsound::test::TemporaryDirectory directory("vmsound-foundation");
+    const auto path = directory.path() / "Session.vmsproj";
     const auto original = make_project();
     REQUIRE(ProjectStore::save(path, original));
     REQUIRE(std::filesystem::exists(path));
@@ -71,13 +68,217 @@ TEST_CASE("ProjectStore saves, atomically replaces and loads project data") {
     REQUIRE(loaded);
     REQUIRE(loaded.value().name == "Updated Session");
     REQUIRE(loaded.value().tracks.size() == 1);
-    std::error_code ignored;
-    std::filesystem::remove_all(directory, ignored);
 }
 
 TEST_CASE("ProjectStore rejects missing files") {
+    const vmsound::test::TemporaryDirectory directory("vmsound-missing-project");
     const auto missing = vmsound::projects::ProjectStore::load(
-        std::filesystem::temp_directory_path() / "vmsound-no-such-project.vmsproj");
+        directory.path() / "missing-project.vmsproj");
     REQUIRE_FALSE(missing);
     REQUIRE(missing.error().code == vmsound::core::ErrorCode::Io);
+}
+
+
+TEST_CASE("Project codec round-trips frame-addressed clip regions") {
+    using namespace vmsound::projects;
+    auto document = make_project();
+    document.tracks.front().regions.push_back({
+        "region-1", "asset-1", 96000U, 24000U, 48000U,
+        -6.0F, 1200U, 2400U
+    });
+    const auto encoded = ProjectCodec::encode(document);
+    REQUIRE(encoded);
+
+    const auto decoded = ProjectCodec::decode(encoded.value());
+    REQUIRE(decoded);
+    REQUIRE(decoded.value().schema_version == kCurrentProjectSchemaVersion);
+    REQUIRE(decoded.value().tracks.front().regions.size() == 1U);
+    const auto& region = decoded.value().tracks.front().regions.front();
+    REQUIRE(region.id == "region-1");
+    REQUIRE(region.asset_id == "asset-1");
+    REQUIRE(region.timeline_start_frame == 96000U);
+    REQUIRE(region.source_start_frame == 24000U);
+    REQUIRE(region.length_frames == 48000U);
+    REQUIRE(region.gain_db == -6.0F);
+    REQUIRE(region.fade_in_frames == 1200U);
+    REQUIRE(region.fade_out_frames == 2400U);
+}
+
+TEST_CASE("Project codec migrates schema 1 documents to schema 4 with empty timelines") {
+    constexpr std::string_view legacy = R"json({
+      "schema_version": 1,
+      "project": {"id": "legacy-project", "name": "Legacy Session"},
+      "settings": {"sample_rate": 48000, "tempo_bpm": 120.0},
+      "tracks": [
+        {"id": "track-1", "name": "Audio", "gain_db": 0.0,
+         "pan": 0.0, "muted": false, "solo": false}
+      ],
+      "assets": [
+        {"id": "asset-1", "relative_path": "Media/clip.wav",
+         "source_sample_rate": 48000, "channels": 1, "duration_seconds": 2.0}
+      ]
+    })json";
+
+    const auto migrated = vmsound::projects::ProjectCodec::decode(legacy);
+    REQUIRE(migrated);
+    REQUIRE(migrated.value().schema_version == 4U);
+    REQUIRE(migrated.value().tracks.size() == 1U);
+    REQUIRE(migrated.value().tracks.front().regions.empty());
+
+    const auto saved_again = vmsound::projects::ProjectCodec::encode(migrated.value());
+    REQUIRE(saved_again);
+    REQUIRE(saved_again.value().find("\"regions\"") != std::string::npos);
+}
+
+TEST_CASE("Project codec migrates schema 2 timelines to schema 4 neutral clip processing") {
+    constexpr std::string_view schema_two = R"json({
+      "schema_version": 2,
+      "project": {"id": "schema-two-project", "name": "Schema Two Session"},
+      "settings": {"sample_rate": 48000, "tempo_bpm": 123.0},
+      "tracks": [
+        {"id": "track-1", "name": "Audio", "gain_db": -3.0,
+         "pan": 0.25, "muted": false, "solo": true,
+         "regions": [
+           {"id": "region-1", "asset_id": "asset-1",
+            "timeline_start_frame": 10, "source_start_frame": 2,
+            "length_frames": 4}
+         ]}
+      ],
+      "assets": [
+        {"id": "asset-1", "relative_path": "Media/clip.wav",
+         "source_sample_rate": 48000, "channels": 1,
+         "duration_seconds": 0.01}
+      ]
+    })json";
+
+    const auto migrated = vmsound::projects::ProjectCodec::decode(schema_two);
+    REQUIRE(migrated);
+    REQUIRE(migrated.value().schema_version == 4U);
+    REQUIRE(migrated.value().tracks.size() == 1U);
+    REQUIRE(migrated.value().tracks.front().regions.size() == 1U);
+    REQUIRE(migrated.value().tracks.front().regions.front().timeline_start_frame == 10U);
+    REQUIRE(migrated.value().tracks.front().regions.front().source_start_frame == 2U);
+    REQUIRE(migrated.value().tracks.front().regions.front().length_frames == 4U);
+    REQUIRE(migrated.value().tracks.front().regions.front().gain_db == 0.0F);
+    REQUIRE(migrated.value().tracks.front().regions.front().fade_in_frames == 0U);
+    REQUIRE(migrated.value().tracks.front().regions.front().fade_out_frames == 0U);
+    REQUIRE(migrated.value().master_mix.gain_db == 0.0F);
+    REQUIRE(migrated.value().master_mix.pan == 0.0F);
+    REQUIRE_FALSE(migrated.value().master_mix.muted);
+}
+
+TEST_CASE("Project codec round-trips and validates schema 4 master mix settings") {
+    using namespace vmsound::projects;
+    auto document = make_project();
+    document.master_mix.gain_db = -4.5F;
+    document.master_mix.pan = 0.35F;
+    document.master_mix.muted = true;
+
+    const auto encoded = ProjectCodec::encode(document);
+    REQUIRE(encoded);
+    REQUIRE(encoded.value().find("\\"master\\"") != std::string::npos);
+
+    const auto decoded = ProjectCodec::decode(encoded.value());
+    REQUIRE(decoded);
+    REQUIRE(decoded.value().schema_version == 4U);
+    REQUIRE(std::fabs(decoded.value().master_mix.gain_db + 4.5F) < 1.0e-6F);
+    REQUIRE(std::fabs(decoded.value().master_mix.pan - 0.35F) < 1.0e-6F);
+    REQUIRE(decoded.value().master_mix.muted);
+
+    document.master_mix.gain_db = 12.01F;
+    REQUIRE_FALSE(ProjectCodec::validate(document));
+    document.master_mix.gain_db = 0.0F;
+    document.master_mix.pan = -1.01F;
+    REQUIRE_FALSE(ProjectCodec::validate(document));
+}
+
+
+
+TEST_CASE("Project codec migrates schema 3 master mix while defaulting new region processing") {
+    constexpr std::string_view schema_three = R"json({
+      "schema_version": 3,
+      "project": {"id": "schema-three-project", "name": "Schema Three Session"},
+      "settings": {"sample_rate": 48000, "tempo_bpm": 123.0},
+      "master": {"gain_db": -2.0, "pan": 0.1, "muted": false},
+      "tracks": [
+        {"id": "track-1", "name": "Audio", "gain_db": 0.0,
+         "pan": 0.0, "muted": false, "solo": false,
+         "regions": [
+           {"id": "region-1", "asset_id": "asset-1",
+            "timeline_start_frame": 0, "source_start_frame": 0,
+            "length_frames": 4}
+         ]}
+      ],
+      "assets": [
+        {"id": "asset-1", "relative_path": "Media/clip.wav",
+         "source_sample_rate": 48000, "channels": 1,
+         "duration_seconds": 0.01}
+      ]
+    })json";
+
+    const auto migrated = vmsound::projects::ProjectCodec::decode(schema_three);
+    REQUIRE(migrated);
+    REQUIRE(migrated.value().schema_version == 4U);
+    REQUIRE(migrated.value().master_mix.gain_db == -2.0F);
+    const auto& region = migrated.value().tracks.front().regions.front();
+    REQUIRE(region.gain_db == 0.0F);
+    REQUIRE(region.fade_in_frames == 0U);
+    REQUIRE(region.fade_out_frames == 0U);
+}
+
+TEST_CASE("Project codec rejects invalid clip region references and ranges") {
+    using namespace vmsound::projects;
+    auto document = make_project();
+    document.tracks.front().regions.push_back({
+        "region-1", "missing-asset", 0U, 0U, 100U
+    });
+    const auto missing_asset = ProjectCodec::validate(document);
+    REQUIRE_FALSE(missing_asset);
+    REQUIRE(missing_asset.error().code == vmsound::core::ErrorCode::Validation);
+
+    document = make_project();
+    document.tracks.front().regions.push_back({
+        "region-1", "asset-1", kMaximumProjectTimelineFrame, 0U, 1U
+    });
+    const auto timeline_overflow = ProjectCodec::validate(document);
+    REQUIRE_FALSE(timeline_overflow);
+
+    document = make_project();
+    document.tracks.front().regions.push_back({
+        "region-1", "asset-1", 0U, 580000U, 48000U
+    });
+    const auto source_overflow = ProjectCodec::validate(document);
+    REQUIRE_FALSE(source_overflow);
+
+    document = make_project();
+    document.tracks.front().regions.push_back({
+        "region-fades", "asset-1", 0U, 0U, 48000U, 0.0F, 30000U, 20000U
+    });
+    const auto overlapping_fades = ProjectCodec::validate(document);
+    REQUIRE_FALSE(overlapping_fades);
+
+    document.tracks.front().regions.front().fade_in_frames = 1200U;
+    document.tracks.front().regions.front().fade_out_frames = 1200U;
+    REQUIRE(ProjectCodec::validate(document));
+
+    document.tracks.front().regions.front().gain_db = 12.01F;
+    REQUIRE_FALSE(ProjectCodec::validate(document));
+}
+
+
+TEST_CASE("Project codec rejects track gain outside the actual mixer range") {
+    using namespace vmsound::projects;
+    auto document = make_project();
+
+    document.tracks.front().gain_db = -90.0F;
+    REQUIRE(ProjectCodec::validate(document));
+
+    document.tracks.front().gain_db = 12.0F;
+    REQUIRE(ProjectCodec::validate(document));
+
+    document.tracks.front().gain_db = -90.01F;
+    REQUIRE_FALSE(ProjectCodec::validate(document));
+
+    document.tracks.front().gain_db = 12.01F;
+    REQUIRE_FALSE(ProjectCodec::validate(document));
 }

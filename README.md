@@ -1,41 +1,34 @@
 # VM SOUND
 
-VM SOUND is a Windows-first digital audio workstation (DAW) developed by TZX OmniCore.
+VM SOUND is a Windows-first audio workstation in active development by TZX OmniCore. The repository remains private.
 
-The repository starts from a clean slate. The current milestone is the engineering foundation and the first Windows audio output adapter. A feature is not considered implemented until it has executable behavior and automated or documented validation.
+## Current integration state — 2026-12-11
 
-## Current milestone
+The `main` branch now includes the audio graph, clip playback, timeline-region processing, project/media integration, WAV/AIFF decoding and waveform-analysis infrastructure.
 
-Phase 1 — Foundation and architecture
+The integrated source APIs currently cover:
 
-- [x] Repository baseline and initial architecture decisions
-- [x] Core lifecycle and event infrastructure implemented
-- [x] Versioned project document and atomic persistence implemented
-- [x] Windows shared-mode WASAPI render backend implemented
-- [x] PCM Float32/PCM16/PCM24/PCM32 conversion and tests
-- [x] AudioRuntimeService integrated with core::Application lifecycle
-- [x] Windows CI compiles backend and developer smoke tool and passes CTest
-- [ ] Physical endpoint smoke test and default application composition
+- Project open, create/replace and save operations.
+- WAV and uncompressed AIFF import for supported mono/stereo media.
+- A 32-track stereo graph with track and master gain, pan, mute, solo and Peak/RMS metering.
+- Clip transport and seek, plus up to 64 frame-addressed regions per track.
+- Non-destructive region gain and linear fade-in/fade-out.
+- Timeline layout/hit-test geometry and waveform analysis, viewport and draw geometry.
+- Versioned project schema migration and project-local waveform cache.
 
-See docs/STATUS.md for evidence-based progress, validation evidence and pending work.
+These are integrated code paths, not a claim that the complete product workflow has passed a Windows end-to-end test.
 
-## Technology baseline
+## Not yet delivered
 
-| Area | Selection |
-|---|---|
-| Language | C++20 |
-| Build system | CMake 3.25+ |
-| Windows toolchain | Visual Studio 2022 / MSVC |
-| Audio and GUI framework | JUCE 9.0.6 evaluated; integration pending license approval |
-| Project serialization | nlohmann/json 3.12.0 |
-| Test framework | Catch2 3.16.1 |
-| CI | GitHub Actions / Windows Server 2022 |
+- Desktop GUI and the supplied VM SOUND workspace layout.
+- A user-facing executable named `VM SOUND.exe`.
+- WAV export/rendering, recording and final output verification.
+- Installer `VM-SOUND-Setup.exe`, shortcuts and uninstaller.
+- Equalizer, compressor, effect rack, VST3 host, AI separation, Voice Lab, spatial audio and mastering.
 
-JUCE is intentionally not fetched or compiled by the foundation build. Its AGPLv3/commercial licensing must be resolved before integrating it into a product intended for proprietary distribution. The core is kept independent of JUCE.
+The repository is therefore **not yet a usable installed Windows application**.
 
-## Build the foundation
-
-Requirements:
+## Build prerequisites
 
 - Windows 10/11 x64
 - Visual Studio 2022 with the Desktop development with C++ workload
@@ -45,46 +38,23 @@ Requirements:
 
 From a Visual Studio Developer PowerShell:
 
-    cmake -S . -B build -A x64 -DVMSOUND_BUILD_TESTS=ON
-    cmake --build build --config Release --parallel
-    ctest --test-dir build -C Release --output-on-failure
+```powershell
+cmake -S . -B build -A x64 -DVMSOUND_BUILD_TESTS=ON
+cmake --build build --config Release --parallel
+ctest --test-dir build -C Release --output-on-failure
+```
 
-The developer-only hardware smoke tool is excluded from the default build. Build it explicitly:
-
-    cmake --build build --config Release --target vmsound_wasapi_smoke --parallel
-
-Run on a Windows machine with an active playback device:
-
-    .\build\Release\vmsound_wasapi_smoke.exe
-
-It lists render endpoints, opens the default output and emits a low-level 440 Hz tone for three seconds. This is a hardware diagnostic, not the DAW's media playback service.
-
-## Architecture map
-
-- src/core: lifecycle, errors/results, and typed control-plane events.
-- src/projects: schema-v1 document, JSON codec, validation and persistence.
-- src/audio: AudioRuntimeService, callback data, backend/processor contracts, PCM conversion and engine lifecycle.
-- src/platform/windows: shared-mode WASAPI render adapter.
-- tools: developer-only Windows audio smoke test.
-- tests: automated tests for implemented foundation behavior.
-- docs/architecture: architecture overview and architecture decisions.
-- .github/workflows: Windows CI pipeline.
-
-Editor, media library, mixer, effects, plugins, AI, voice, spatial audio, mastering, export, and UI modules will be introduced only when their contracts and implementation scope are ready.
+The default CMake project currently builds the core library and test executable; it does not yet produce the final desktop application. The developer-only WASAPI smoke tool remains a hardware diagnostic, not the DAW.
 
 ## Engineering constraints
 
 1. The audio callback must not allocate, block, perform file I/O, log, or run heavyweight work.
-2. UI and application control-plane events must not be dispatched synchronously from the real-time audio thread.
+2. UI and application control-plane events must not be dispatched synchronously from the audio callback.
 3. Project writes must be validated and committed atomically where the platform supports it.
 4. Project schema changes require explicit versioning and migration tests.
-5. Platform/framework details belong in adapters, not in domain objects.
-6. Progress is based on implemented and validated behavior, not file count or visual appearance.
+5. Platform/framework details belong in adapters, not domain objects.
+6. Progress is based on executable behavior and validation evidence, not file count or visual appearance.
 
-## Current limitations
+## Validation record
 
-The WASAPI backend is shared-mode output-only and has passed Windows CI compilation and hardware-independent tests. AudioRuntimeService now integrates engine start/stop/restart with core::Application, but there is no default application host or selected platform backend factory yet. Physical playback, device hot-plug recovery, capture and duplex clock synchronization still require validation or implementation. There is no decoder, waveform, timeline editor, mixer, effects, plugin host, AI module, mastering, export renderer, GUI or installer.
-
-## License
-
-The VM SOUND source license and distribution model have not yet been declared. No project-wide open-source license is implied by hosting this repository on GitHub. Third-party license notices will be preserved and collected before binary distribution.
+PR #7 records 185 registered Catch2 cases in its integration summary, but does not claim those tests were executed as a complete suite or that MSVC/CTest passed. The post-integration Windows workflow run for commit `562b2353c9989db1f7a5054ed16e879a169c585c` concluded with failure; its job logs were unavailable, so the cause is not attributed to source code without evidence. See [docs/STATUS.md](docs/STATUS.md) and [docs/STATUS_ACTIVE_BRANCHES.md](docs/STATUS_ACTIVE_BRANCHES.md) for the detailed, evidence-based status.

@@ -22,7 +22,7 @@ struct DecodedAudioClip final {
     [[nodiscard]] bool is_valid() const noexcept;
 };
 
-struct WavDecodeOptions final {
+struct AudioDecodeOptions final {
     // Resource limits protect project import from malformed or unexpectedly
     // large files. Decoding itself is not real-time safe.
     std::size_t max_file_bytes{512U * 1024U * 1024U};
@@ -30,15 +30,18 @@ struct WavDecodeOptions final {
     std::uint32_t max_channels{64U};
 };
 
+// Kept as a source-compatible name for existing WAV-specific callers.
+using WavDecodeOptions = AudioDecodeOptions;
+
 // Supports little-endian RIFF/WAVE PCM 8/16/24/32-bit and IEEE Float32,
 // including WAVE_FORMAT_EXTENSIBLE with a matching PCM/Float subtype.
 // Compressed codecs, RIFX and RF64 are intentionally unsupported.
 [[nodiscard]] core::Result<DecodedAudioClip> decode_wav(
     std::span<const std::byte> file_bytes,
-    WavDecodeOptions options = {});
+    AudioDecodeOptions options = {});
 
 [[nodiscard]] core::Result<DecodedAudioClip> decode_wav_file(
     const std::filesystem::path& path,
-    WavDecodeOptions options = {});
+    AudioDecodeOptions options = {});
 
 } // namespace vmsound::audio

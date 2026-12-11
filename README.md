@@ -22,7 +22,7 @@ These are integrated code paths, not a claim that the complete product workflow 
 
 - Desktop GUI and the supplied VM SOUND workspace layout.
 - A user-facing executable named `VM SOUND.exe`.
-- WAV export/rendering, recording and final output verification.
+- Recording/capture and a complete GUI export workflow (the offline WAV export core is integrated; it still requires Windows build/test validation and UI wiring).
 - Installer `VM-SOUND-Setup.exe`, shortcuts and uninstaller.
 - Equalizer, compressor, effect rack, VST3 host, AI separation, Voice Lab, spatial audio and mastering.
 
@@ -49,7 +49,7 @@ The smoke target is opt-in and requires a Windows machine with an active output 
 
 ## Validation record
 
-The CMake project currently registers 271 Catch2 cases across 21 test source files. They have not been executed as a complete passing suite for this snapshot. The first workflow run after the large integration, [run #48787187883](https://github.com/TZXOmniCore/VM-SOUND/actions/runs/48787187883), failed in both Windows/MSVC and Linux/POSIX jobs. GitHub did not expose the job logs/steps (404), so the failure causes remain undiagnosed. The current HEAD includes a later audio-format/API update that still needs a fresh integrated build and test run.
+The CMake project currently registers 278 Catch2 cases across 22 test source files. They have not been executed as a complete passing suite for this snapshot. The first workflow run after the large integration, [run #48787187883](https://github.com/TZXOmniCore/VM-SOUND/actions/runs/48787187883), failed in both Windows/MSVC and Linux/POSIX jobs. GitHub did not expose the job logs/steps (404), so the failure causes remain undiagnosed. The current HEAD includes a later audio-format/API update that still needs a fresh integrated build and test run.
 
 See [docs/STATUS.md](docs/STATUS.md) and [docs/STATUS_ACTIVE_BRANCHES.md](docs/STATUS_ACTIVE_BRANCHES.md) for the evidence-based status.
 

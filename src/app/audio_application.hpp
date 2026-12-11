@@ -4,6 +4,7 @@
 #include "audio/waveform_analysis_service.hpp"
 #include "audio/waveform_viewport.hpp"
 #include "core/application.hpp"
+#include "export/wav_project_exporter.hpp"
 #include "projects/decoded_audio_assets.hpp"
 #include "projects/project_audio_graph_factory.hpp"
 #include "projects/project_document.hpp"
@@ -60,6 +61,13 @@ public:
     [[nodiscard]] core::Result<void> start();
     [[nodiscard]] core::Result<void> stop();
     [[nodiscard]] core::Result<void> save_project();
+    // Renders an immutable snapshot of the active project to WAV without
+    // taking over or stopping the live WASAPI playback engine.
+    [[nodiscard]] core::Result<exporting::WavExportResult> export_project_wav(
+        const std::filesystem::path& destination,
+        exporting::WavExportOptions options = {},
+        std::stop_token stop_token = {},
+        exporting::WavExportProgressCallback progress = {});
     // Copies and validates supported uncompressed media into Media/Imported,
     // then registers metadata in the current stopped project. Persist with save_project().
     [[nodiscard]] core::Result<projects::MediaAssetReference> import_audio_asset(

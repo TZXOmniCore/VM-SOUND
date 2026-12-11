@@ -692,6 +692,26 @@ core::Result<void> AudioApplication::save_project() {
     }
 }
 
+core::Result<exporting::WavExportResult> AudioApplication::export_project_wav(
+    const std::filesystem::path& destination,
+    exporting::WavExportOptions options,
+    std::stop_token stop_token,
+    exporting::WavExportProgressCallback progress) {
+    const auto snapshot = snapshot_project_document();
+    if (!snapshot) {
+        return core::Result<exporting::WavExportResult>::failure(
+            snapshot.error().code, snapshot.error().message);
+    }
+
+    return exporting::WavProjectExporter::export_project(
+        destination,
+        snapshot.value(),
+        decoded_assets_,
+        options,
+        stop_token,
+        std::move(progress));
+}
+
 core::Result<projects::ProjectDocument>
 AudioApplication::snapshot_project_document() const {
     if (!project_document_ || project_file_.empty()) {

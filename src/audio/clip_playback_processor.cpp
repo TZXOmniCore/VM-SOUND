@@ -389,10 +389,9 @@ float AudioClipPlaybackProcessor::filtered_source_sample(
     // Replicate the selected region's own endpoints, not the file's endpoints.
     // This prevents samples outside a non-destructive timeline trim from leaking
     // through the FIR kernel at either edge of the region.
-    const auto first_frame_with_left_padding =
-        source_start_frame + resampler_left_taps_;
-    const auto left_padding_end = first_frame < first_frame_with_left_padding
-        ? first_frame_with_left_padding - first_frame + 1U
+    const auto frames_since_source_start = first_frame - source_start_frame;
+    const auto left_padding_end = frames_since_source_start < resampler_left_taps_
+        ? resampler_left_taps_ - frames_since_source_start + 1U
         : 0U;
     const auto remaining_frames = final_frame - first_frame;
     const auto right_padding_begin = std::min(

@@ -211,6 +211,9 @@ public:
     [[nodiscard]] bool audio_device_change_pending() const noexcept {
         return audio_service_ && audio_service_->device_change_pending();
     }
+    [[nodiscard]] audio::AudioDeviceConfig audio_config() const noexcept {
+        return audio_service_ ? audio_service_->active_config() : audio::AudioDeviceConfig{};
+    }
 
 private:
     AudioApplication() = default;

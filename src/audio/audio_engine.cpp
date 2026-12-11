@@ -111,6 +111,7 @@ Result<void> AudioEngine::start(const AudioDeviceConfig& config) {
 
     // Published before the backend may invoke the callback and immutable until
     // stop() has joined the backend's audio thread.
+    active_config_ = actual_config;
     active_sample_rate_ = actual_config.sample_rate;
     callback_ready_.store(true, std::memory_order_release);
 

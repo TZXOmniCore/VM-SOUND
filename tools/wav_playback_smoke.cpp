@@ -101,7 +101,7 @@ void wait_for_render_buffer_drain(
     std::wcout << L"Playing through the default Windows output device...\n";
     const auto wait_result = wait_for_playback(*playback_view, *application);
     if (wait_result == PlaybackWaitResult::Finished) {
-        wait_for_render_buffer_drain(config);
+        wait_for_render_buffer_drain(application->audio_config());
     }
     const auto stopped = application->stop();
     if (!succeeded(stopped, "Audio device stop failed")) return 1;

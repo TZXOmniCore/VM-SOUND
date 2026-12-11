@@ -38,6 +38,9 @@ public:
     [[nodiscard]] bool device_change_pending() const noexcept {
         return engine_ && engine_->device_change_pending();
     }
+    [[nodiscard]] AudioDeviceConfig active_config() const noexcept {
+        return engine_ ? engine_->active_config() : config_;
+    }
 
 private:
     // Members are destroyed in reverse order: engine_ first, then processor_

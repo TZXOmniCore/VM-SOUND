@@ -100,6 +100,11 @@ public:
         return backend_.has_device_change_pending();
     }
 
+    // Control-thread query; immutable while callbacks are running.
+    [[nodiscard]] AudioDeviceConfig active_config() const noexcept {
+        return active_config_;
+    }
+
 private:
     static void audio_callback(void* user_data, const AudioCallbackData& data) noexcept;
 
@@ -114,6 +119,7 @@ private:
     // Written before callback_ready_ is released, then immutable until the
     // backend has joined the callback thread.
     double active_sample_rate_{48000.0};
+    AudioDeviceConfig active_config_{};
 
     bool backend_initialized_{false}; // Control-thread-only.
 };

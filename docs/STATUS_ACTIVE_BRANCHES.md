@@ -1,8 +1,24 @@
-# VM SOUND — active draft branches
+# VM SOUND — branch and integration audit
 
 Last updated: 2026-12-11 — integration into main
 
 This document distinguishes code committed to draft branches from code integrated into `main`. A GitHub commit or an open pull request is not evidence of a validated or released product feature.
+
+## Branch audit after integration — 2026-12-11
+
+| Branch | Disposition |
+|---|---|
+| `feature/mixer-core-main` | PR #6 merged; `main` contains the newer defensive mixer implementation. |
+| `feature/audio-graph-core` | PR #7 merged; authoritative graph, playback, timeline, project and waveform implementation. |
+| `feature/clip-playback` | PR #3 closed as superseded after its unique security/WASAPI/PCM/WAV and test work was selectively integrated. |
+| `feature/mixer-core` | Older mixer variant; superseded by the more defensive mixer from PR #6. |
+| `feature/clip-playback-quality` | Older playback variant; superseded by the graph-integrated processor in `main`. |
+| `feature/clip-playback-refactor` | Earlier refactor snapshot; superseded by the implementation integrated through PR #7. |
+| `feature/wasapi-failure-classification` | Earlier backend-health iteration; the later implementation from PR #3 is in `main`. |
+| `feature/wav-decoder` | No commits ahead of `main`; decoder work is already superseded/integrated. |
+| `ci/foundation-validation` | Contains an older validation-document variant only; the current `main` document is more complete. |
+
+The branches remain available for history; this audit did not delete branches. No open pull requests were found after the PR #3 closure.
 
 ## Pull request #6 — Stereo Mixer Core
 

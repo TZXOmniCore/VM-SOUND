@@ -706,3 +706,29 @@ TEST_CASE("Clip playback rejects play before prepare and after release") {
     REQUIRE(after_release.error().code == vmsound::core::ErrorCode::InvalidState);
 }
 
+TEST_CASE("Clip playback seek after EOF resumes from the requested frame") {
+    using namespace vmsound::audio;
+
+    auto processor = make_playback_processor(
+        make_audio_clip(48000U, 1U, {0.125F, 0.25F, 0.5F, 0.75F}));
+    REQUIRE(processor != nullptr);
+    REQUIRE(processor->play());
+
+    std::array<float, 4U> initial_output{};
+    float* initial_channels[]{initial_output.data()};
+    processor->process({nullptr, initial_channels, 0U, 1U, 4U, 48000.0});
+    REQUIRE(initial_output == std::array<float, 4U>{0.125F, 0.25F, 0.5F, 0.75F});
+    REQUIRE(processor->state() == ClipPlaybackState::Finished);
+    REQUIRE(processor->position_frames() == 4U);
+
+    REQUIRE(processor->seek_to_frame(2U));
+    REQUIRE(processor->state() == ClipPlaybackState::Playing);
+
+    std::array<float, 2U> resumed_output{};
+    float* resumed_channels[]{resumed_output.data()};
+    processor->process({nullptr, resumed_channels, 0U, 1U, 2U, 48000.0});
+
+    REQUIRE(resumed_output == std::array<float, 2U>{0.5F, 0.75F});
+    REQUIRE(processor->state() == ClipPlaybackState::Finished);
+    REQUIRE(processor->position_frames() == 4U);
+}

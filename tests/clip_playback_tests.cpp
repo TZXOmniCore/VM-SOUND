@@ -717,7 +717,7 @@ TEST_CASE("Clip playback seek after EOF resumes from the requested frame") {
     std::array<float, 4U> initial_output{};
     float* initial_channels[]{initial_output.data()};
     processor->process({nullptr, initial_channels, 0U, 1U, 4U, 48000.0});
-    REQUIRE(initial_output == std::array<float, 4U>{0.125F, 0.25F, 0.5F, 0.75F});
+    REQUIRE((initial_output == std::array<float, 4U>{0.125F, 0.25F, 0.5F, 0.75F}));
     REQUIRE(processor->state() == ClipPlaybackState::Finished);
     REQUIRE(processor->position_frames() == 4U);
 
@@ -728,7 +728,7 @@ TEST_CASE("Clip playback seek after EOF resumes from the requested frame") {
     float* resumed_channels[]{resumed_output.data()};
     processor->process({nullptr, resumed_channels, 0U, 1U, 2U, 48000.0});
 
-    REQUIRE(resumed_output == std::array<float, 2U>{0.5F, 0.75F});
+    REQUIRE((resumed_output == std::array<float, 2U>{0.5F, 0.75F}));
     REQUIRE(processor->state() == ClipPlaybackState::Finished);
     REQUIRE(processor->position_frames() == 4U);
 }

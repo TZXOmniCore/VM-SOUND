@@ -4,17 +4,17 @@ VM SOUND is a Windows-first audio workstation in active development by TZX OmniC
 
 ## Current integration state — 2026-12-11
 
-The `main` branch now includes the audio graph, clip playback, timeline-region processing, project/media integration, WAV/AIFF decoding and waveform-analysis infrastructure.
+The `main` branch includes the audio graph, clip playback, timeline-region processing, project/media integration, WAV/AIFF decoding, waveform analysis/cache/viewport/geometry, stereo mixing and hardened Windows audio-backend diagnostics.
 
-The integrated source APIs currently cover:
-
-- Project open, create/replace and save operations.
-- WAV and uncompressed AIFF import for supported mono/stereo media.
-- A 32-track stereo graph with track and master gain, pan, mute, solo and Peak/RMS metering.
+Integrated source APIs currently cover:
+- Project open, create/replace, save and schema migration.
+- WAV PCM/IEEE Float and uncompressed AIFF import for supported mono/stereo media.
+- A 32-track stereo graph with track/master gain, pan, mute, solo and Peak/RMS metering.
 - Clip transport and seek, plus up to 64 frame-addressed regions per track.
 - Non-destructive region gain and linear fade-in/fade-out.
 - Timeline layout/hit-test geometry and waveform analysis, viewport and draw geometry.
-- Versioned project schema migration and project-local waveform cache.
+- Hardened project persistence/path handling, bounded JSON preflight and PCM extensible valid-bit conversion.
+- WASAPI asynchronous failure classification, endpoint-change notification and negotiated-format/health queries.
 
 These are integrated code paths, not a claim that the complete product workflow has passed a Windows end-to-end test.
 
@@ -42,9 +42,16 @@ From a Visual Studio Developer PowerShell:
 cmake -S . -B build -A x64 -DVMSOUND_BUILD_TESTS=ON
 cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure
+cmake --build build --config Release --target vmsound_wav_playback_smoke --parallel
 ```
 
-The default CMake project currently builds the core library and test executable; it does not yet produce the final desktop application. The developer-only WASAPI smoke tool remains a hardware diagnostic, not the DAW.
+The smoke target is opt-in and requires a Windows machine with an active output device plus a WAV file to play. It is a developer diagnostic, not the DAW application.
+
+## Validation record
+
+The CMake project currently registers 271 Catch2 cases across 21 test source files. They have not been executed as a complete passing suite for this snapshot. The first workflow run after the large integration, [run #48787187883](https://github.com/TZXOmniCore/VM-SOUND/actions/runs/48787187883), failed in both Windows/MSVC and Linux/POSIX jobs. GitHub did not expose the job logs/steps (404), so the failure causes remain undiagnosed. The current HEAD includes a later audio-format/API update that still needs a fresh integrated build and test run.
+
+See [docs/STATUS.md](docs/STATUS.md) and [docs/STATUS_ACTIVE_BRANCHES.md](docs/STATUS_ACTIVE_BRANCHES.md) for the evidence-based status.
 
 ## Engineering constraints
 
@@ -54,7 +61,3 @@ The default CMake project currently builds the core library and test executable;
 4. Project schema changes require explicit versioning and migration tests.
 5. Platform/framework details belong in adapters, not domain objects.
 6. Progress is based on executable behavior and validation evidence, not file count or visual appearance.
-
-## Validation record
-
-PR #7 records 185 registered Catch2 cases in its integration summary, but does not claim those tests were executed as a complete suite or that MSVC/CTest passed. The post-integration Windows workflow run for commit `562b2353c9989db1f7a5054ed16e879a169c585c` concluded with failure; its job logs were unavailable, so the cause is not attributed to source code without evidence. See [docs/STATUS.md](docs/STATUS.md) and [docs/STATUS_ACTIVE_BRANCHES.md](docs/STATUS_ACTIVE_BRANCHES.md) for the detailed, evidence-based status.

@@ -27,7 +27,7 @@ Validation:
 
 Branch: `feature/audio-graph-core`  
 Base: `main`  
-State: Draft, open, not integrated.
+State: Merged into `main` on 2026-12-11 (two-parent merge; source integration, not yet Windows-validated).
 
 Implemented in the branch:
 - A 32-track source graph with graph-owned, preallocated planar scratch buffers and a separate preallocated stereo master stage.
@@ -86,11 +86,9 @@ Security scope note: this change hardens creation of the temporary file itself. 
 
 Branch: `feature/clip-playback`  
 Base: `main`  
-State: Open; clip playback is superseded by the implementation integrated through PR #7. Exclusive WASAPI lifecycle/failure-classification and project-path hardening still require selective integration.
+State: Closed as superseded on 2026-12-11. Its unique WASAPI, persistence-security, PCM/WAV, smoke-tool and regression-test work was selectively integrated into `main`; the older overlapping playback and lifecycle files were replaced by the newer PR #7 implementation.
 
-The branch is the source of the decoded-clip playback implementation now copied into PR #7, including transport/seek, sample-rate conversion and its playback tests. PR #7 adds the processor release hook and the clip-to-track graph integration tests.
-
-The processor-preparation and AudioEngine files still overlap. The clip playback files also exist in both draft branches, with PR #7 carrying the new release implementation and graph integration. Their merge order and final diff must be reconciled before integrating either branch; do not merge them independently without reviewing that overlap.
+The branch supplied the first playback processor and several follow-on hardening changes. The newer PR #7 graph/clip implementation remains authoritative for processor lifecycle, release, transport and graph integration. The unique security and Windows backend changes were transplanted without replacing those newer files.
 
 ### Timeline EOF/seek race correction — current branch continuation
 
@@ -98,7 +96,7 @@ Changed the EOF transition in `AudioTimelineTrackProcessor::process()`: it atomi
 
 ## Current integration boundary
 
-PR #6 (mixer) and PR #7 (graph/playback/timeline/project/waveform core) are now present in `main`. This is source integration, not a validated Windows release: the full MSVC build, Catch2/CTest suite and end-to-end audible workflow remain unverified. PR #3 is still open for selective review of Windows backend and secure project-persistence improvements not carried by PR #7.
+PR #6 (mixer), PR #7 (graph/playback/timeline/project/waveform core) and the selectively retained work from PR #3 are now present in `main`. This is source integration, not a validated Windows release: the full MSVC build, Catch2/CTest suite and end-to-end audible workflow remain unverified. The old PR #3 was closed as superseded after its non-duplicate code and regression coverage were integrated.
 
 The graph currently supports stereo source tracks and frame-addressed multi-region timeline tracks with per-region gain and linear fades. Media import/decoding supports WAV PCM/IEEE Float and uncompressed AIFF PCM; FLAC and MP3 are not implemented. Project replacement is permitted only after the application and audio engine stop; seamless live swapping is not implemented. The runtime still has no visual editor, time-stretching, clip automation, buses, sends, sidechains, plugin host, effect rack or GUI. Those are subsequent implementation layers.
 

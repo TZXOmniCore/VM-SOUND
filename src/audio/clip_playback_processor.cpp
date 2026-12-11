@@ -378,17 +378,21 @@ void AudioClipPlaybackProcessor::clear_output(
 float AudioClipPlaybackProcessor::filtered_source_sample(
     std::size_t first_frame,
     std::size_t phase_index,
-    std::uint32_t source_channel) const noexcept {
+    std::uint32_t source_channel,
+    std::size_t source_start_frame,
+    std::size_t source_end_frame) const noexcept {
     const auto source_channels = static_cast<std::size_t>(clip_->channel_count);
     const auto* coefficients =
         resampler_coefficients_.data() + (phase_index * resampler_tap_count_);
-    const auto final_frame = clip_->frame_count - 1U;
+    const auto final_frame = source_end_frame - 1U;
 
-    // Split the convolution into replicated-left-edge, contiguous interior,
-    // and replicated-right-edge spans. The previous per-tap clamping branch
-    // was needlessly repeated across the whole FIR kernel on every output frame.
-    const auto left_padding_end = first_frame < resampler_left_taps_
-        ? resampler_left_taps_ - first_frame + 1U
+    // Replicate the selected region's own endpoints, not the file's endpoints.
+    // This prevents samples outside a non-destructive timeline trim from leaking
+    // through the FIR kernel at either edge of the region.
+    const auto first_frame_with_left_padding =
+        source_start_frame + resampler_left_taps_;
+    const auto left_padding_end = first_frame < first_frame_with_left_padding
+        ? first_frame_with_left_padding - first_frame + 1U
         : 0U;
     const auto remaining_frames = final_frame - first_frame;
     const auto right_padding_begin = std::min(
@@ -401,7 +405,9 @@ float AudioClipPlaybackProcessor::filtered_source_sample(
         for (std::size_t tap = 0U; tap < left_padding_end; ++tap) {
             coefficient_sum += static_cast<double>(coefficients[tap]);
         }
-        const float first_sample = clip_->interleaved_samples[source_channel];
+        const auto first_sample_offset =
+            source_start_frame * source_channels + source_channel;
+        const float first_sample = clip_->interleaved_samples[first_sample_offset];
         const double finite_sample = std::isfinite(first_sample)
             ? static_cast<double>(first_sample)
             : 0.0;
@@ -413,7 +419,7 @@ float AudioClipPlaybackProcessor::filtered_source_sample(
     if (left_padding_end < right_padding_begin) {
         const auto first_interior_frame = left_padding_end == 0U
             ? first_frame - resampler_left_taps_
-            : 1U;
+            : source_start_frame + 1U;
         const auto first_sample_offset =
             first_interior_frame * source_channels + source_channel;
         const float* source_sample =
@@ -462,7 +468,9 @@ float AudioClipPlaybackProcessor::filtered_source_sample(
 
 void AudioClipPlaybackProcessor::render_frame(
     const AudioProcessContext& context,
-    std::uint32_t output_frame) noexcept {
+    std::uint32_t output_frame,
+    std::size_t source_start_frame,
+    std::size_t source_end_frame) noexcept {
     const auto first_frame = static_cast<std::size_t>(cursor_frames_);
     const double fraction = cursor_frames_ - static_cast<double>(first_frame);
     const auto phase_index = std::min(
@@ -477,7 +485,11 @@ void AudioClipPlaybackProcessor::render_frame(
          source_channel < clip_->channel_count;
          ++source_channel) {
         source_samples[source_channel] = filtered_source_sample(
-            first_frame, phase_index, source_channel);
+            first_frame,
+            phase_index,
+            source_channel,
+            source_start_frame,
+            source_end_frame);
     }
 
     for (std::uint32_t output_channel = 0U;
@@ -505,11 +517,13 @@ void AudioClipPlaybackProcessor::render_frame(
 
 void AudioClipPlaybackProcessor::render_frames(
     const AudioProcessContext& context,
-    double source_frames_per_output_frame) noexcept {
-    const auto total_frames = clip_->frame_count;
+    double source_frames_per_output_frame,
+    std::size_t source_start_frame,
+    std::size_t source_end_frame) noexcept {
     for (std::uint32_t output_frame = 0; output_frame < context.frame_count; ++output_frame) {
-        if (cursor_frames_ >= static_cast<double>(total_frames)) break;
-        render_frame(context, output_frame);
+        if (cursor_frames_ >= static_cast<double>(source_end_frame)) break;
+        render_frame(
+            context, output_frame, source_start_frame, source_end_frame);
         cursor_frames_ += source_frames_per_output_frame;
     }
 }
@@ -517,13 +531,23 @@ void AudioClipPlaybackProcessor::render_frames(
 void AudioClipPlaybackProcessor::process_from_frame(
     const AudioProcessContext& context,
     double source_frame_position) noexcept {
+    process_from_frame(context, source_frame_position, 0U, clip_->frame_count);
+}
+
+void AudioClipPlaybackProcessor::process_from_frame(
+    const AudioProcessContext& context,
+    double source_frame_position,
+    std::size_t source_start_frame,
+    std::size_t source_end_frame) noexcept {
     clear_output(context);
     if (context.output_channels == nullptr ||
         context.output_channel_count == 0U ||
         context.frame_count == 0U ||
+        source_start_frame >= source_end_frame ||
+        source_end_frame > clip_->frame_count ||
         !std::isfinite(source_frame_position) ||
-        source_frame_position < 0.0 ||
-        source_frame_position >= static_cast<double>(clip_->frame_count) ||
+        source_frame_position < static_cast<double>(source_start_frame) ||
+        source_frame_position >= static_cast<double>(source_end_frame) ||
         !is_valid_output_sample_rate(context.sample_rate) ||
         context.sample_rate != prepared_output_sample_rate_ ||
         resampler_tap_count_ == 0U ||
@@ -534,7 +558,11 @@ void AudioClipPlaybackProcessor::process_from_frame(
     cursor_frames_ = source_frame_position;
     const double source_frames_per_output_frame =
         static_cast<double>(clip_->sample_rate) / context.sample_rate;
-    render_frames(context, source_frames_per_output_frame);
+    render_frames(
+        context,
+        source_frames_per_output_frame,
+        source_start_frame,
+        source_end_frame);
 }
 
 void AudioClipPlaybackProcessor::process(const AudioProcessContext& context) noexcept {
@@ -566,7 +594,8 @@ void AudioClipPlaybackProcessor::process(const AudioProcessContext& context) noe
 
     const double source_frames_per_output_frame =
         static_cast<double>(clip_->sample_rate) / context.sample_rate;
-    render_frames(context, source_frames_per_output_frame);
+    render_frames(
+        context, source_frames_per_output_frame, 0U, clip_->frame_count);
     publish_position(request_sequence);
 }
 

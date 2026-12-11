@@ -32,6 +32,12 @@ public:
         std::unique_ptr<IAudioProcessor> processor);
 
     [[nodiscard]] AudioEngineState state() const noexcept;
+    [[nodiscard]] AudioBackendFailureKind failure_kind() const noexcept {
+        return engine_ ? engine_->failure_kind() : AudioBackendFailureKind::None;
+    }
+    [[nodiscard]] bool device_change_pending() const noexcept {
+        return engine_ && engine_->device_change_pending();
+    }
 
 private:
     // Members are destroyed in reverse order: engine_ first, then processor_

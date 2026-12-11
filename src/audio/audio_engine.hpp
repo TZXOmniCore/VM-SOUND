@@ -30,6 +30,15 @@ public:
 
 using AudioCallback = void (*)(void* user_data, const AudioCallbackData& data) noexcept;
 
+enum class AudioBackendFailureKind {
+    None,
+    DeviceInvalidated,
+    ResourcesInvalidated,
+    ServiceNotRunning,
+    Other,
+    DeviceUnavailable
+};
+
 class IAudioDeviceBackend {
 public:
     virtual ~IAudioDeviceBackend() = default;
@@ -52,9 +61,18 @@ public:
     [[nodiscard]] virtual core::Result<void> stop() = 0;
     // Must also be safe after partial initialization.
     virtual void shutdown() noexcept = 0;
+
+    // Lock-free health queries for failures and endpoint changes that occur
+    // asynchronously after start() has returned. Existing test/fake backends
+    // remain source-compatible through neutral defaults.
+    [[nodiscard]] virtual bool has_runtime_error() const noexcept { return false; }
+    [[nodiscard]] virtual AudioBackendFailureKind runtime_failure_kind() const noexcept {
+        return AudioBackendFailureKind::None;
+    }
+    [[nodiscard]] virtual bool has_device_change_pending() const noexcept { return false; }
 };
 
-enum class AudioEngineState { Stopped, Starting, Running, Stopping };
+enum class AudioEngineState { Stopped, Starting, Running, Failed, Stopping };
 
 class AudioEngine final {
 public:
@@ -68,7 +86,18 @@ public:
     [[nodiscard]] core::Result<void> stop();
 
     [[nodiscard]] AudioEngineState state() const noexcept {
-        return state_.load(std::memory_order_acquire);
+        const auto current = state_.load(std::memory_order_seq_cst);
+        return current == AudioEngineState::Running && backend_.has_runtime_error()
+            ? AudioEngineState::Failed
+            : current;
+    }
+
+    [[nodiscard]] AudioBackendFailureKind failure_kind() const noexcept {
+        return backend_.runtime_failure_kind();
+    }
+
+    [[nodiscard]] bool device_change_pending() const noexcept {
+        return backend_.has_device_change_pending();
     }
 
 private:

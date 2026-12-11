@@ -204,6 +204,13 @@ public:
 
     [[nodiscard]] core::ApplicationState state() const noexcept;
     [[nodiscard]] audio::AudioEngineState audio_state() const noexcept;
+    [[nodiscard]] audio::AudioBackendFailureKind audio_failure_kind() const noexcept {
+        return audio_service_ ? audio_service_->failure_kind()
+                              : audio::AudioBackendFailureKind::None;
+    }
+    [[nodiscard]] bool audio_device_change_pending() const noexcept {
+        return audio_service_ && audio_service_->device_change_pending();
+    }
 
 private:
     AudioApplication() = default;

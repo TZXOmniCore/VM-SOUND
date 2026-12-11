@@ -35,6 +35,9 @@ public:
         const AudioDeviceConfig& requested) const noexcept override;
     [[nodiscard]] core::Result<void> stop() override;
     void shutdown() noexcept override;
+    [[nodiscard]] bool has_runtime_error() const noexcept override;
+    [[nodiscard]] AudioBackendFailureKind runtime_failure_kind() const noexcept override;
+    [[nodiscard]] bool has_device_change_pending() const noexcept override;
 
 private:
     struct Impl;

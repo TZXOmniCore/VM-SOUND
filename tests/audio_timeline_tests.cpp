@@ -356,3 +356,28 @@ TEST_CASE("Timeline track replay after EOF restarts from frame zero") {
     REQUIRE(left[2] == -0.25F);
     REQUIRE(timeline.state() == TimelinePlaybackState::Finished);
 }
+
+TEST_CASE("Timeline seek after EOF resumes from the requested frame") {
+    AudioTimelineTrackProcessor timeline(48000U);
+    const auto clip = make_shared_clip({0.125F, 0.25F, 0.5F, 0.75F});
+    REQUIRE(timeline.add_region(clip, 0U, 0U, 4U));
+    REQUIRE(timeline.prepare(stereo_config(4U)));
+    REQUIRE(timeline.play());
+
+    std::array<float, 4U> left{};
+    std::array<float, 4U> right{};
+    std::array<float*, 2U> outputs{left.data(), right.data()};
+    timeline.process({nullptr, outputs.data(), 0U, 2U, 4U, 48000.0});
+    REQUIRE(timeline.state() == TimelinePlaybackState::Finished);
+    REQUIRE(timeline.position_frames() == 4U);
+
+    REQUIRE(timeline.seek_to_frame(2U));
+    REQUIRE(timeline.position_frames() == 2U);
+    REQUIRE(timeline.play());
+    timeline.process({nullptr, outputs.data(), 0U, 2U, 2U, 48000.0});
+
+    REQUIRE(left[0] == 0.5F);
+    REQUIRE(left[1] == 0.75F);
+    REQUIRE(timeline.state() == TimelinePlaybackState::Finished);
+    REQUIRE(timeline.position_frames() == 4U);
+}

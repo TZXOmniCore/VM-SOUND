@@ -68,6 +68,12 @@ if(WIN32)
         target_compile_options(vmsound_wasapi_smoke PRIVATE /W4 /permissive- /Zc:preprocessor /EHsc)
     endif()
 
+    add_executable(vmsound_wasapi_capture_smoke EXCLUDE_FROM_ALL tools/wasapi_capture_smoke.cpp)
+    target_link_libraries(vmsound_wasapi_capture_smoke PRIVATE VMSound::Core)
+    if(MSVC)
+        target_compile_options(vmsound_wasapi_capture_smoke PRIVATE /W4 /permissive- /Zc:preprocessor /EHsc)
+    endif()
+
     add_executable(vmsound_wav_playback_smoke EXCLUDE_FROM_ALL tools/wav_playback_smoke.cpp)
     target_link_libraries(vmsound_wav_playback_smoke PRIVATE VMSound::Core)
     if(MSVC)

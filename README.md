@@ -60,7 +60,7 @@ Arguments are input channel count (1 or 2), requested sample rate, duration in s
 
 ## Validation record
 
-Catch2 includes registered regression coverage for the WAV recorder queue/file format, graph input tap and AudioApplication recording API with a simulated capture-capable backend. These tests have not been confirmed passing. The latest Foundation CI run for WASAPI polyphase capture resampling, [run #49026205430](https://github.com/TZXOmniCore/VM-SOUND/actions/runs/49026205430), failed in both Windows/MSVC and Linux/POSIX jobs. Both log downloads returned 404 BlobNotFound, so the technical causes remain undiagnosed. Recorder, capture-converter, endpoint-notification, backend-failure and polyphase-resampler tests are registered but not confirmed passing. No real microphone hardware test has been performed.
+Catch2 includes registered regression coverage for the WAV recorder queue/file format, graph input tap and AudioApplication recording API with a simulated capture-capable backend. These tests have not been confirmed passing. The latest Foundation CI run for input metering, [run #49027225356](https://github.com/TZXOmniCore/VM-SOUND/actions/runs/49027225356), failed in both Windows/MSVC and Linux/POSIX jobs. Both log downloads returned 404 BlobNotFound, so the technical causes remain undiagnosed. Recorder, capture-converter, endpoint-notification, backend-failure, polyphase-resampler and input-meter tests are registered but not confirmed passing. No real microphone hardware test has been performed.
 
 See [docs/STATUS.md](docs/STATUS.md) and [docs/STATUS_ACTIVE_BRANCHES.md](docs/STATUS_ACTIVE_BRANCHES.md) for the evidence-based status.
 

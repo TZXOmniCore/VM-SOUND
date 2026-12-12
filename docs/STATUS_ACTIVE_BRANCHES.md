@@ -351,3 +351,25 @@ Observed results:
 - Invalid rate re-prepare clears the previous prepared table.
 
 This is a portable algorithm smoke check only. It does not build the complete repository or the Windows WASAPI translation unit, and it does not replace Catch2/CTest or hardware testing.
+
+
+## Per-channel input metering — main continuation (2026-12-12)
+
+Commits:
+- \`2c8ce46\` — \`feat(audio): expose lock-free input peak and RMS metering\`.
+- \`7278dee\` — \`test(audio): isolate input meter graph test output\`.
+
+Implementation:
+- \`AudioGraphProcessor\` computes the absolute peak and RMS for each configured input channel once per device callback, before track processing.
+- Meter snapshots are published as IEEE-754 bit patterns in \`std::atomic<std::uint32_t>\`; a compile-time assertion requires lock-free 32-bit atomic operations.
+- \`AudioApplication::input_peak_level(channel)\` and \`input_rms_level(channel)\` forward the current snapshot to the UI/control thread.
+- Channels not enabled by the current device configuration return \`nullopt\`; release of the graph clears the configured input-channel count and meter values.
+- The graph regression test uses a dedicated silent-output processor to keep output summing independent of the input meter assertions. A project application test drives a fake capture backend and checks left/right peak and RMS values.
+
+Meter semantics:
+- These values represent the most recently received device callback block. UI code should apply visual ballistics/peak-hold separately.
+- They are not an integrated loudness measurement, LUFS, mastering analyzer, or long-window recording statistic.
+
+Validation:
+- Foundation CI run **#49027225356** / **#517** for commit \`7278dee\` failed both MSVC and Linux jobs; both job logs returned \`404 BlobNotFound\`. The failure cause is unknown.
+- No full repository build or CTest pass is confirmed for this meter addition; no physical microphone hardware test has been performed.

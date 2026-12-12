@@ -1,6 +1,6 @@
 # VM SOUND — branch and integration audit
 
-Last updated: 2026-12-11 — integration into main
+Last updated: 2026-12-12 — parametric EQ and project schema 5 integrated into main
 
 This document distinguishes code committed to draft branches from code integrated into `main`. A GitHub commit or an open pull request is not evidence of a validated or released product feature.
 
@@ -166,3 +166,18 @@ Added a clip-transport regression that renders a clip through EOF, seeks backwar
 ### Timeline region resampler trim-boundary isolation
 
 Timeline regions now pass their exclusive source-frame range to clip resampling. The FIR edge replication clamps to the region's first and final included source samples rather than the full media file's endpoints, preventing adjacent material outside a non-destructive trim from leaking into the rendered region. The full-clip playback entry point retains its previous [0, frame_count) range. A regression case uses non-unity sample-rate conversion and nonzero source offset, with nonzero audio immediately outside an otherwise silent trimmed range; the expected region output remains silent. The case is registered but has not been executed. Source-end frame bounds are calculated once with integer quotient/remainder arithmetic (including overflow checks) when the region is created and reused by the real-time callback.
+
+
+## Parametric EQ and project schema 5 — main continuation (2026-12-12)
+
+Integrated directly into `main` after the PR #6/#7 merge audit:
+
+- `ParametricEqualizer` implements eight stereo peaking/bell biquad bands per track. Each band exposes enable, frequency (20 Hz–20 kHz, constrained by Nyquist when enabled), gain (−24 to +24 dB) and Q (0.1–18).
+- Coefficients are calculated on the control thread and published through lock-free atomic fields with a bounded sequence snapshot. The audio callback does not lock, allocate, perform file I/O or calculate trigonometric coefficients. Abrupt coefficient transitions still need smoothing/crossfade work.
+- The signal chain is timeline processor → per-track EQ → stereo track mixer → master stage.
+- `AudioApplication` exposes per-track band set/get operations. Validated writes update both the live DSP state and the in-memory project model so later stopped-state rebuilds do not discard edits.
+- Project schema 5 persists eight settings per track. Schemas 1–4 migrate with all bands disabled at unity gain; codec validation rejects non-finite/out-of-range parameters and enabled frequencies above the project's conservative Nyquist limit.
+- Added six DSP tests, three codec/migration/validation tests and one graph-level sine-response test. They are registered in CMake but have not been confirmed as passing.
+- The latest CI run **#48978734411** failed both the MSVC x64 and Linux/POSIX jobs. Both log downloads returned `404 BlobNotFound`; no specific compiler diagnostic is available.
+
+This is DSP and project/session integration only. No equalizer GUI, response-curve painter, parameter automation, smoothing/crossfade, or verified hardware playback is claimed.

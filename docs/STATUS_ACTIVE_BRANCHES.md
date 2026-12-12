@@ -336,3 +336,18 @@ Follow-up to \`f15282d\`:
 Validation remains unchanged:
 - Latest Foundation CI run **#49026205430** / **#514** failed both jobs; both job-log downloads returned \`404 BlobNotFound\`. The cause is unknown.
 - This fail-closed adjustment is code-reviewed against the existing application failure lifecycle but has not received a successful Windows build, CTest run or microphone hardware validation.
+
+
+## Standalone resampler validation evidence (2026-12-12)
+
+A temporary, isolated C++20 harness was built using the polyphase sinc header/source content from current \`main\`, with GCC 14.2 and project warning flags:
+\`-Wall -Wextra -Wpedantic -Wconversion -Wshadow\`.
+
+Observed results:
+- 48 kHz → 24 kHz filter: 128 taps, 63 left-history samples.
+- DC preservation across fractional phases: maximum absolute error \(\approx 1.77\times10^{-8}\).
+- 0.4 cycles/source-sample test tone (above the 24 kHz output Nyquist limit): maximum residual peak \(\approx 2.25\times10^{-6}\).
+- 384 kHz → 8 kHz: 2048 taps, source/output step 48.
+- Invalid rate re-prepare clears the previous prepared table.
+
+This is a portable algorithm smoke check only. It does not build the complete repository or the Windows WASAPI translation unit, and it does not replace Catch2/CTest or hardware testing.

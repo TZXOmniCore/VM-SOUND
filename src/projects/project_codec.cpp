@@ -1,5 +1,6 @@
 #include "projects/project_codec.hpp"
 #include <nlohmann/json.hpp>
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <limits>

@@ -1365,7 +1365,32 @@ core::Result<void> AudioApplication::set_track_equalizer_band(
             core::ErrorCode::InvalidArgument,
             "The requested project track ID does not exist or has no equalizer.");
     }
-    return binding->equalizer->set_band(band_index, settings);
+    const float project_nyquist_limit = std::min(
+        20000.0F,
+        static_cast<float>(project_document_->settings.sample_rate) * 0.45F);
+    if (settings.enabled && settings.frequency_hz > project_nyquist_limit) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Validation,
+            "An enabled EQ band cannot exceed the project's safe Nyquist limit.");
+    }
+    const auto configured = binding->equalizer->set_band(band_index, settings);
+    if (!configured) return configured;
+
+    const auto model_track = std::find_if(
+        project_document_->tracks.begin(),
+        project_document_->tracks.end(),
+        [track_id](const projects::TrackDefinition& track) {
+            return track.id == track_id;
+        });
+    if (model_track == project_document_->tracks.end()) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Internal,
+            "The runtime EQ track is missing from the project document.");
+    }
+    model_track->equalizer_bands[band_index] = {
+        settings.enabled, settings.frequency_hz, settings.gain_db, settings.q
+    };
+    return core::Result<void>::success();
 }
 
 std::optional<audio::ParametricEqBandSettings>

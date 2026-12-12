@@ -2,7 +2,7 @@
 
 VM SOUND is a Windows-first audio workstation in active development by TZX OmniCore. The repository remains private.
 
-## Current integration state — 2026-12-11
+## Current integration state — 2026-12-12
 
 The `main` branch includes the audio graph, clip playback, timeline-region processing, project/media integration, WAV/AIFF decoding, waveform analysis/cache/viewport/geometry, stereo mixing and hardened Windows audio-backend diagnostics.
 
@@ -10,6 +10,7 @@ Integrated source APIs currently cover:
 - Project open, create/replace, save and schema migration.
 - WAV PCM/IEEE Float and uncompressed AIFF import for supported mono/stereo media.
 - A 32-track stereo graph with track/master gain, pan, mute, solo and Peak/RMS metering.
+- Eight-band parametric peaking EQ per track, with frequency/gain/Q controls and project persistence in schema 5.
 - Clip transport and seek, plus up to 64 frame-addressed regions per track.
 - Non-destructive region gain and linear fade-in/fade-out.
 - Timeline layout/hit-test geometry and waveform analysis, viewport and draw geometry.
@@ -24,7 +25,7 @@ These are integrated code paths, not a claim that the complete product workflow 
 - A user-facing executable named `VM SOUND.exe`.
 - Recording/capture and a complete GUI export workflow (the offline WAV export core is integrated; it still requires Windows build/test validation and UI wiring).
 - Installer `VM-SOUND-Setup.exe`, shortcuts and uninstaller.
-- Equalizer, compressor, effect rack, VST3 host, AI separation, Voice Lab, spatial audio and mastering.
+- Compressor, effect rack, VST3 host, AI separation, Voice Lab, spatial audio and mastering.
 
 The repository is therefore **not yet a usable installed Windows application**.
 
@@ -49,7 +50,7 @@ The smoke target is opt-in and requires a Windows machine with an active output 
 
 ## Validation record
 
-The CMake project currently registers 278 Catch2 cases across 22 test source files. They have not been executed as a complete passing suite for this snapshot. The first workflow run after the large integration, [run #48787187883](https://github.com/TZXOmniCore/VM-SOUND/actions/runs/48787187883), failed in both Windows/MSVC and Linux/POSIX jobs. GitHub did not expose the job logs/steps (404), so the failure causes remain undiagnosed. The current HEAD includes a later audio-format/API update that still needs a fresh integrated build and test run.
+Catch2 now includes regression coverage for the offline WAV exporter and the parametric EQ, including project-schema migration and the integrated track signal path. The current suite has not been confirmed as a complete passing run. The latest Foundation CI run after the EQ/schema integration failed in both Windows/MSVC and Linux/POSIX jobs; the technical causes remain undiagnosed because usable job logs are unavailable.
 
 See [docs/STATUS.md](docs/STATUS.md) and [docs/STATUS_ACTIVE_BRANCHES.md](docs/STATUS_ACTIVE_BRANCHES.md) for the evidence-based status.
 

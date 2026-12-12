@@ -166,3 +166,68 @@ TEST_CASE("Project audio graph factory restores track mute and solo controls") {
     REQUIRE(std::fabs(channel.pan() + 0.75F) < 1.0e-6F);
     REQUIRE(std::fabs(channel.gain_db() + 6.0206F) < 1.0e-3F);
 }
+
+
+TEST_CASE("Project audio graph factory applies persisted EQ before the track mixer") {
+    const auto sample_rate = 48000U;
+    const auto frame_count = static_cast<std::size_t>(sample_rate);
+    auto document = make_project_document();
+    document.assets.front().duration_seconds = 1.0;
+    document.tracks.front().gain_db = 0.0F;
+    document.tracks.front().regions = {
+        {"region-eq", "asset-main", 0U, 0U, frame_count}
+    };
+    document.tracks.front().equalizer_bands[0] = {true, 1000.0F, 12.0F, 1.0F};
+
+    std::vector<float> source(frame_count);
+    for (std::size_t frame = 0U; frame < frame_count; ++frame) {
+        const double phase = 2.0 * 3.14159265358979323846 *
+            1000.0 * static_cast<double>(frame) / static_cast<double>(sample_rate);
+        source[frame] = static_cast<float>(0.1 * std::sin(phase));
+    }
+    const auto source_rms = [&source]() {
+        double energy = 0.0;
+        for (std::size_t frame = 2048U; frame < source.size(); ++frame) {
+            const double sample = source[frame];
+            energy += sample * sample;
+        }
+        return std::sqrt(energy / static_cast<double>(source.size() - 2048U));
+    }();
+
+    auto clip = std::make_shared<const audio::DecodedAudioClip>(
+        audio::DecodedAudioClip{
+            sample_rate, 1U, frame_count, std::move(source)
+        });
+    projects::DecodedAudioAssetMap assets{{"asset-main", clip}};
+
+    auto built = projects::ProjectAudioGraphFactory::build(document, assets);
+    REQUIRE(built);
+    REQUIRE(built.value().tracks.front().equalizer != nullptr);
+
+    const auto restored = built.value().tracks.front().equalizer->band(0U);
+    REQUIRE(restored.has_value());
+    REQUIRE(restored->enabled);
+    REQUIRE(restored->frequency_hz == 1000.0F);
+    REQUIRE(restored->gain_db == 12.0F);
+
+    REQUIRE(built.value().processor->prepare(
+        audio::AudioDeviceConfig{48000.0, 256U, 0U, 2U}));
+    REQUIRE(built.value().tracks.front().timeline->play());
+
+    std::vector<float> left(frame_count, 0.0F);
+    std::vector<float> right(frame_count, 0.0F);
+    std::array<float*, 2U> outputs{left.data(), right.data()};
+    built.value().processor->process({
+        nullptr, outputs.data(), 0U, 2U,
+        static_cast<std::uint32_t>(frame_count), 48000.0
+    });
+
+    double output_energy = 0.0;
+    for (std::size_t frame = 2048U; frame < left.size(); ++frame) {
+        const double sample = left[frame];
+        output_energy += sample * sample;
+    }
+    const double output_rms =
+        std::sqrt(output_energy / static_cast<double>(left.size() - 2048U));
+    REQUIRE(std::fabs(output_rms / source_rms - 3.981) < 0.2);
+}

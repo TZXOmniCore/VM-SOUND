@@ -14,6 +14,7 @@
 #include <cmath>
 #include <exception>
 #include <limits>
+#include <new>
 #include <string>
 #include <system_error>
 #include <unordered_set>
@@ -353,6 +354,7 @@ AudioApplication::stop_audio_recording_to_track(
     std::string_view track_id,
     std::string region_id,
     std::uint64_t timeline_start_frame) {
+    try {
     using Result = core::Result<projects::MediaAssetReference>;
 
     if (!project_document_ || !input_recorder_ ||
@@ -542,8 +544,21 @@ AudioApplication::stop_audio_recording_to_track(
     }
 
     return Result::success(imported.value());
+    } catch (const std::bad_alloc&) {
+        return Result::failure(
+            core::ErrorCode::Internal,
+            "Insufficient memory while finalizing a recording into the project timeline.");
+    } catch (const std::exception& exception) {
+        return Result::failure(
+            core::ErrorCode::Internal,
+            std::string("Unable to finalize the recording into the project: ") +
+                exception.what());
+    } catch (...) {
+        return Result::failure(
+            core::ErrorCode::Internal,
+            "Unable to finalize the recording into the project due to an unknown exception.");
+    }
 }
-
 bool AudioApplication::is_recording() const noexcept {
     return input_recorder_ != nullptr && input_recorder_->is_recording();
 }

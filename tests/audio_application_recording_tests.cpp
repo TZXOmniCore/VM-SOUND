@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <limits>
 #include <stdexcept>
 
 namespace {
@@ -203,4 +204,45 @@ TEST_CASE("AudioApplication maps a recorded take to a lower-rate project timelin
     REQUIRE(persisted);
     REQUIRE(persisted.value().assets.size() == 1U);
     REQUIRE(persisted.value().tracks.front().regions.size() == 1U);
+}
+
+
+TEST_CASE("AudioApplication rejects invalid record positions before importing media") {
+    vmsound::test::TemporaryDirectory temporary("vmsound-recording-invalid-position");
+    const auto project_file = create_empty_recording_project(temporary.path());
+    const auto destination = temporary.path() / "UnplacedTake.wav";
+
+    auto backend = std::make_unique<CaptureTestBackend>();
+    auto* backend_view = backend.get();
+    auto opened = vmsound::app::AudioApplication::create_for_project(
+        std::move(backend),
+        project_file,
+        vmsound::audio::AudioDeviceConfig{48000.0, 16U, 2U, 2U});
+    REQUIRE(opened);
+    auto application = std::move(opened).value();
+
+    REQUIRE(application->start());
+    REQUIRE(application->start_audio_recording(destination));
+    const std::array<float, 4U> left{0.1F,0.2F,0.3F,0.4F};
+    const std::array<float, 4U> right{-0.1F,-0.2F,-0.3F,-0.4F};
+    const float* inputs[]{left.data(), right.data()};
+    std::array<float, 4U> output_left{};
+    std::array<float, 4U> output_right{};
+    float* outputs[]{output_left.data(), output_right.data()};
+    backend_view->emit(inputs, outputs, 4U);
+
+    const auto result = application->stop_audio_recording_to_track(
+        "input-track",
+        "out-of-range-region",
+        std::numeric_limits<std::uint64_t>::max());
+    REQUIRE_FALSE(result);
+    REQUIRE(result.error().code == vmsound::core::ErrorCode::Validation);
+    REQUIRE_FALSE(application->is_recording());
+    REQUIRE(application->audio_state() == vmsound::audio::AudioEngineState::Stopped);
+    REQUIRE(std::filesystem::is_regular_file(destination));
+
+    const auto persisted = vmsound::projects::ProjectStore::load(project_file);
+    REQUIRE(persisted);
+    REQUIRE(persisted.value().assets.empty());
+    REQUIRE(persisted.value().tracks.front().regions.empty());
 }

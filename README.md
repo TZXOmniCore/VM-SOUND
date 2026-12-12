@@ -52,7 +52,7 @@ The smoke target is opt-in and requires a Windows machine with an active output 
 
 ## Validation record
 
-Catch2 includes registered regression coverage for the WAV recorder queue/file format, graph input tap and AudioApplication recording API with a simulated capture-capable backend. These tests have not been confirmed passing. The latest Foundation CI run for project-level recording, [run #48998691263](https://github.com/TZXOmniCore/VM-SOUND/actions/runs/48998691263), failed in both Windows/MSVC and Linux/POSIX jobs. Both log downloads returned 404 BlobNotFound, so the technical causes remain undiagnosed.
+Catch2 includes registered regression coverage for the WAV recorder queue/file format, graph input tap and AudioApplication recording API with a simulated capture-capable backend. These tests have not been confirmed passing. The latest Foundation CI run for the implemented project recording lifecycle, [run #48999069596](https://github.com/TZXOmniCore/VM-SOUND/actions/runs/48999069596), failed in both Windows/MSVC and Linux/POSIX jobs. Both log downloads returned 404 BlobNotFound, so the technical causes remain undiagnosed. A later test-only commit adds coverage for automatic take finalization when stopping the project; it has not been executed.
 
 See [docs/STATUS.md](docs/STATUS.md) and [docs/STATUS_ACTIVE_BRANCHES.md](docs/STATUS_ACTIVE_BRANCHES.md) for the evidence-based status.
 

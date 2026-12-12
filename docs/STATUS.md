@@ -33,8 +33,8 @@ Last updated: 2026-12-12
 ## Inventário e validação
 
 - A suíte Catch2 está registrada no CMake; além de EQ/compressor e persistência schema 6, foram registrados testes do gravador WAV (canais intercalados, integridade do cabeçalho, rejeição de perda de frames, proteção contra sobrescrita e tap no grafo) e da API da aplicação com backend de captura simulado. Nenhum desses novos casos foi confirmado como aprovado.
-- O workflow mais recente desta sequência, run **#48998691263** (commit `d96d361`, gravação por projeto), terminou com falha nos jobs **MSVC x64 / CMake / Catch2** e **Linux / POSIX project persistence**. Ambos os downloads de log retornaram `404 BlobNotFound`; a causa técnica continua indeterminada.
-- O HEAD atual integra EQ/compressor por faixa, persistência schema 6, núcleo de gravação WAV Float32 e API de gravação por projeto. Os novos testes estão registrados, mas não aprovados. Não há build MSVC nem execução completa de CTest confirmados para este snapshot.
+- O último workflow de código com implementação da API de gravação, run **#48999069596** (commit `e750c89`), terminou com falha nos jobs **MSVC x64 / CMake / Catch2** e **Linux / POSIX project persistence**. Ambos os downloads de log retornaram `404 BlobNotFound`; não há diagnóstico técnico disponível. O commit posterior `a7faecc` adiciona cobertura para finalizar a tomada ao parar o projeto e não recebeu execução de workflow.
+- O HEAD atual integra EQ/compressor por faixa, persistência schema 6, núcleo de gravação WAV Float32, ciclo de vida da API de gravação por projeto e testes com backend simulado. Os testes estão registrados, mas não aprovados. Não há build MSVC nem execução completa de CTest confirmados para este snapshot.
 - O tool `vmsound_wav_playback_smoke.exe` é um teste de desenvolvimento opt-in. Ele decodifica um WAV e tenta reproduzi-lo no dispositivo Windows padrão; não é a interface do produto nem substitui um teste físico executado.
 - Não houve validação física de áudio, build MSVC bem-sucedido do snapshot atual, execução completa de CTest, instalação limpa, exportação WAV no Windows, teste de GUI, nem teste de instalação/desinstalação.
 

@@ -242,7 +242,6 @@ void AudioGraphProcessor::clear_outputs(const AudioProcessContext& context) cons
 }
 
 void AudioGraphProcessor::clear_track_meters() noexcept {
-    // A zero-frame process clears all mixer meters and performs no sample access.
     float unused_left = 0.0F;
     float unused_right = 0.0F;
     (void)mixer_.process(nullptr, 0U, &unused_left, &unused_right, 0U);
@@ -282,13 +281,18 @@ void AudioGraphProcessor::process(const AudioProcessContext& context) noexcept {
         return;
     }
 
+    // Capture the physical input once per device callback, before per-track
+    // processing. The recorder's producer path performs only bounded copies
+    // into its preallocated queue; the worker owns all disk operations.
+    if (auto* recorder = input_recorder_.load(std::memory_order_acquire)) {
+        recorder->capture(context);
+    }
+
     std::array<const float*, maximum_input_channels> block_inputs{};
     std::array<MixerChannelInput, maximum_mixer_channels> mixer_inputs{};
     const MixerChannelInput master_input{
         master_scratch_[0].data(), master_scratch_[1].data(), false};
 
-    // Meter windows span the full device callback, including every internal
-    // block-sized render chunk.
     mixer_.begin_meter_window();
     master_mixer_.begin_meter_window();
 

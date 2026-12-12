@@ -31,6 +31,7 @@ add_library(vmsound_core
     src/projects/project_store.cpp
     src/audio/audio_engine.cpp
     src/audio/audio_runtime_service.cpp
+    src/audio/audio_input_recorder.cpp
     src/audio/pcm_conversion.cpp
     src/audio/wav_decoder.cpp
     src/audio/aiff_decoder.cpp
@@ -61,15 +62,12 @@ if(WIN32)
     )
     target_link_libraries(vmsound_core PRIVATE ole32 uuid avrt propsys bcrypt)
 
-    # Developer-only hardware smoke test; not part of the DAW product or default build.
     add_executable(vmsound_wasapi_smoke EXCLUDE_FROM_ALL tools/wasapi_smoke.cpp)
     target_link_libraries(vmsound_wasapi_smoke PRIVATE VMSound::Core)
     if(MSVC)
         target_compile_options(vmsound_wasapi_smoke PRIVATE /W4 /permissive- /Zc:preprocessor /EHsc)
     endif()
 
-    # Developer-only end-to-end WAV decode and audible playback smoke test.
-    # This remains opt-in: it requires a Windows machine with an active output device.
     add_executable(vmsound_wav_playback_smoke EXCLUDE_FROM_ALL tools/wav_playback_smoke.cpp)
     target_link_libraries(vmsound_wav_playback_smoke PRIVATE VMSound::Core)
     if(MSVC)
@@ -115,6 +113,7 @@ if(VMSOUND_BUILD_TESTS)
         tests/parametric_equalizer_tests.cpp
         tests/stereo_compressor_tests.cpp
         tests/audio_graph_tests.cpp
+        tests/audio_input_recorder_tests.cpp
         tests/clip_playback_tests.cpp
         tests/audio_timeline_tests.cpp
         tests/timeline_layout_tests.cpp

@@ -1,11 +1,13 @@
 #pragma once
 
 #include "audio/audio_engine.hpp"
+#include "audio/audio_input_recorder.hpp"
 #include "audio/stereo_mixer.hpp"
 #include "audio/parametric_equalizer.hpp"
 #include "audio/stereo_compressor.hpp"
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -56,6 +58,12 @@ public:
     [[nodiscard]] StereoCompressor& track_compressor(std::size_t index);
     [[nodiscard]] const StereoCompressor& track_compressor(std::size_t index) const;
 
+    // Publish or detach the single capture sink. The recorder is non-owning and
+    // must outlive its attachment; atomic publication is safe while callbacks run.
+    void set_input_recorder(AudioInputRecorder* recorder) noexcept {
+        input_recorder_.store(recorder, std::memory_order_release);
+    }
+
     // Master controls are independent of per-track controls and are applied
     // after all source tracks have been summed.
     [[nodiscard]] MixerChannel& master_channel() noexcept {
@@ -87,6 +95,7 @@ private:
     std::array<std::vector<float>, 2U> master_scratch_{};
     StereoMixer mixer_{};
     StereoMixer master_mixer_{};
+    std::atomic<AudioInputRecorder*> input_recorder_{nullptr};
     std::size_t track_count_{0U}; // Control-thread-only topology.
     std::size_t prepared_track_count_{0U}; // Includes a child with a failed partial prepare.
     AudioDeviceConfig prepared_config_{};

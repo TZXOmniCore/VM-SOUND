@@ -1297,6 +1297,13 @@ TEST_CASE("WASAPI regression — WASAPI endpoint notifications are filtered to t
             WasapiEndpointNotificationKind::DefaultRenderConsoleChanged, false, false));
     }
 
+    SECTION("default capture role changes affect only streams following the default endpoint") {
+        REQUIRE(wasapi_endpoint_notification_affects_stream(
+            WasapiEndpointNotificationKind::DefaultCaptureConsoleChanged, true, false));
+        REQUIRE_FALSE(wasapi_endpoint_notification_affects_stream(
+            WasapiEndpointNotificationKind::DefaultCaptureConsoleChanged, false, false));
+    }
+
     SECTION("endpoint removal and unavailable state affect only the active endpoint") {
         REQUIRE(wasapi_endpoint_notification_affects_stream(
             WasapiEndpointNotificationKind::ActiveEndpointRemoved, false, true));
@@ -2070,3 +2077,85 @@ TEST_CASE("WASAPI regression — WASAPI cleanup wrapper contains failures in noe
     }
 }
 
+
+
+TEST_CASE("WASAPI regression — capture PCM conversion deinterleaves Float32, PCM16 and PCM24") {
+    using namespace vmsound::audio;
+
+    SECTION("Float32 preserves stereo channel order and sanitizes non-finite values") {
+        const std::array<float, 6U> interleaved{
+            0.25F, -0.5F, 0.75F, -1.25F,
+            std::numeric_limits<float>::quiet_NaN(), 1.0F
+        };
+        const auto* bytes = reinterpret_cast<const std::byte*>(interleaved.data());
+        std::array<float, 3U> left{};
+        std::array<float, 3U> right{};
+        float* outputs[]{left.data(), right.data()};
+
+        REQUIRE(convert_interleaved_to_planar_float(
+            bytes, 2U, 3U, {PcmEncoding::Float32, 4U, 32U},
+            outputs, left.size()));
+        REQUIRE(left[0] == 0.25F);
+        REQUIRE(left[1] == 0.75F);
+        REQUIRE(left[2] == 0.0F);
+        REQUIRE(right[0] == -0.5F);
+        REQUIRE(right[1] == -1.25F);
+        REQUIRE(right[2] == 1.0F);
+    }
+
+    SECTION("PCM16 decodes signed extrema to normalized float") {
+        const std::array<std::byte, 6U> interleaved{
+            std::byte{0x00}, std::byte{0x80},
+            std::byte{0xFF}, std::byte{0x7F},
+            std::byte{0x00}, std::byte{0x00}
+        };
+        std::array<float, 3U> mono{};
+        float* outputs[]{mono.data()};
+        REQUIRE(convert_interleaved_to_planar_float(
+            interleaved.data(), 1U, 3U,
+            {PcmEncoding::Signed16, 2U, 16U}, outputs, mono.size()));
+        REQUIRE(mono[0] == -1.0F);
+        REQUIRE(std::abs(mono[1] - (32767.0F / 32768.0F)) < 1.0e-6F);
+        REQUIRE(mono[2] == 0.0F);
+    }
+
+    SECTION("PCM24 handles sign extension and left-aligned valid bits") {
+        const std::array<std::byte, 9U> interleaved{
+            std::byte{0x00}, std::byte{0x00}, std::byte{0x80},
+            std::byte{0xFF}, std::byte{0xFF}, std::byte{0x7F},
+            std::byte{0x00}, std::byte{0x00}, std::byte{0x00}
+        };
+        std::array<float, 3U> mono{};
+        float* outputs[]{mono.data()};
+        REQUIRE(convert_interleaved_to_planar_float(
+            interleaved.data(), 1U, 3U,
+            {PcmEncoding::Signed24, 3U, 24U}, outputs, mono.size()));
+        REQUIRE(mono[0] == -1.0F);
+        REQUIRE(std::abs(mono[1] - (8388607.0F / 8388608.0F)) < 1.0e-6F);
+        REQUIRE(mono[2] == 0.0F);
+    }
+
+    SECTION("PCM with fewer valid bits is left-shifted in the container") {
+        const std::array<std::byte, 2U> left_aligned_12_bit{
+            std::byte{0x00}, std::byte{0x80}
+        };
+        std::array<float, 1U> mono{};
+        float* outputs[]{mono.data()};
+        REQUIRE(convert_interleaved_to_planar_float(
+            left_aligned_12_bit.data(), 1U, 1U,
+            {PcmEncoding::Signed16, 2U, 12U}, outputs, mono.size()));
+        REQUIRE(mono[0] == -1.0F);
+    }
+
+    SECTION("invalid format and undersized destination are rejected") {
+        const std::array<std::byte, 8U> input{};
+        std::array<float, 2U> mono{};
+        float* outputs[]{mono.data()};
+        REQUIRE_FALSE(convert_interleaved_to_planar_float(
+            input.data(), 1U, 2U,
+            {PcmEncoding::Signed16, 4U, 16U}, outputs, mono.size()));
+        REQUIRE_FALSE(convert_interleaved_to_planar_float(
+            input.data(), 1U, 2U,
+            {PcmEncoding::Signed16, 2U, 16U}, outputs, 1U));
+    }
+}

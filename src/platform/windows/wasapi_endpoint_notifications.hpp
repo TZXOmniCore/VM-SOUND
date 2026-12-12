@@ -6,6 +6,7 @@ namespace vmsound::audio::detail {
 
 enum class WasapiEndpointNotificationKind {
     DefaultRenderConsoleChanged,
+    DefaultCaptureConsoleChanged,
     ActiveEndpointRemoved,
     ActiveEndpointUnavailable
 };
@@ -19,6 +20,7 @@ enum class WasapiEndpointNotificationKind {
     bool notification_matches_active_endpoint) noexcept {
     switch (kind) {
     case WasapiEndpointNotificationKind::DefaultRenderConsoleChanged:
+    case WasapiEndpointNotificationKind::DefaultCaptureConsoleChanged:
         return follows_default_endpoint;
     case WasapiEndpointNotificationKind::ActiveEndpointRemoved:
     case WasapiEndpointNotificationKind::ActiveEndpointUnavailable:

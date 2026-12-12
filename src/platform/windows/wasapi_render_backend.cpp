@@ -22,6 +22,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -29,6 +30,7 @@
 #include <iomanip>
 #include <memory>
 #include <mutex>
+#include <limits>
 #include <new>
 #include <sstream>
 #include <string_view>
@@ -96,9 +98,11 @@ struct ScopedPropVariant final {
     return name;
 }
 
-[[nodiscard]] std::wstring default_render_device_id(IMMDeviceEnumerator* enumerator) {
+[[nodiscard]] std::wstring default_audio_device_id(
+    IMMDeviceEnumerator* enumerator,
+    EDataFlow flow) {
     ComPtr<IMMDevice> device;
-    if (FAILED(enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device)) || !device) return {};
+    if (FAILED(enumerator->GetDefaultAudioEndpoint(flow, eConsole, &device)) || !device) return {};
     LPWSTR raw_id = nullptr;
     const HRESULT id_result = device->GetId(&raw_id);
     std::unique_ptr<wchar_t, TaskMemStringDeleter> owned_id(raw_id);
@@ -111,9 +115,11 @@ public:
     WasapiEndpointNotificationClient(
         std::wstring active_endpoint_id,
         bool follows_default_endpoint,
+        EDataFlow flow,
         std::atomic_bool& device_change_pending)
         : active_endpoint_id_(std::move(active_endpoint_id)),
           follows_default_endpoint_(follows_default_endpoint),
+          flow_(flow),
           device_change_pending_(device_change_pending) {}
 
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID interface_id, void** object) override {
@@ -140,9 +146,11 @@ public:
 
     HRESULT STDMETHODCALLTYPE OnDefaultDeviceChanged(
         EDataFlow flow, ERole role, LPCWSTR) override {
-        if (flow == eRender && role == eConsole) {
-            signal_if_relevant(
-                detail::WasapiEndpointNotificationKind::DefaultRenderConsoleChanged, false);
+        if (flow == flow_ && role == eConsole) {
+            const auto kind = flow_ == eCapture
+                ? detail::WasapiEndpointNotificationKind::DefaultCaptureConsoleChanged
+                : detail::WasapiEndpointNotificationKind::DefaultRenderConsoleChanged;
+            signal_if_relevant(kind, false);
         }
         return S_OK;
     }
@@ -190,15 +198,19 @@ private:
     std::atomic<ULONG> references_{1U};
     const std::wstring active_endpoint_id_;
     const bool follows_default_endpoint_;
+    const EDataFlow flow_;
     std::atomic_bool& device_change_pending_;
 };
 
 } // namespace
 
 struct WasapiRenderBackend::Impl final {
-    explicit Impl(std::wstring id) : endpoint_id(std::move(id)) {}
+    explicit Impl(std::wstring id, std::wstring capture_id)
+        : endpoint_id(std::move(id)),
+          capture_endpoint_id(std::move(capture_id)) {}
 
     std::wstring endpoint_id;
+    std::wstring capture_endpoint_id;
     AudioDeviceConfig requested{};
     AudioDeviceConfig actual{};
     AudioCallback callback{nullptr};
@@ -227,17 +239,25 @@ struct WasapiRenderBackend::Impl final {
     struct WorkerResources final {
         // Declared before the enumerator so the notifier outlives its source
         // during reverse-order COM resource destruction.
+        ComPtr<IMMNotificationClient> capture_notification_client;
         ComPtr<IMMNotificationClient> notification_client;
         ComPtr<IMMDeviceEnumerator> enumerator;
         ComPtr<IMMDevice> device;
+        ComPtr<IMMDevice> capture_device;
         ComPtr<IAudioClient> audio_client;
         ComPtr<IAudioRenderClient> render_client;
+        ComPtr<IAudioClient> capture_audio_client;
+        ComPtr<IAudioCaptureClient> capture_client;
         HANDLE local_render_event{nullptr};
+        HANDLE local_capture_event{nullptr};
         HANDLE local_stop_event{nullptr};
         HANDLE mmcss_handle{nullptr};
         bool client_started{false};
+        bool capture_client_started{false};
         bool notifications_registered{false};
+        bool capture_notifications_registered{false};
         std::wstring active_endpoint_id;
+        std::wstring active_capture_endpoint_id;
         std::vector<std::byte> selected_format_storage;
         std::vector<float> planar_storage;
         std::vector<float*> output_channel_pointers;
@@ -246,8 +266,27 @@ struct WasapiRenderBackend::Impl final {
         UINT32 buffer_frames{0U};
         UINT32 channel_count{0U};
 
+        std::vector<std::byte> capture_format_storage;
+        PcmSampleFormat capture_pcm_format{};
+        UINT32 capture_buffer_frames{0U};
+        UINT32 capture_channel_count{0U};
+        std::vector<float> capture_packet_planar_storage;
+        std::vector<float*> capture_packet_channel_pointers;
+        std::vector<float> input_callback_planar_storage;
+        std::vector<const float*> input_callback_channel_views;
+        std::vector<float*> input_callback_channel_pointers;
+        std::vector<float> input_ring_storage;
+        std::size_t input_ring_capacity_frames{0U};
+        std::size_t input_ring_read_frame{0U};
+        std::size_t input_ring_write_frame{0U};
+        std::size_t input_ring_frames{0U};
+        double input_ring_read_phase{0.0};
+
         [[nodiscard]] const WAVEFORMATEX* active_format() const noexcept {
             return reinterpret_cast<const WAVEFORMATEX*>(selected_format_storage.data());
+        }
+        [[nodiscard]] const WAVEFORMATEX* active_capture_format() const noexcept {
+            return reinterpret_cast<const WAVEFORMATEX*>(capture_format_storage.data());
         }
     };
 
@@ -256,10 +295,10 @@ struct WasapiRenderBackend::Impl final {
         if (!config.is_valid()) {
             return Result<void>::failure(ErrorCode::InvalidArgument, "Invalid WASAPI configuration.");
         }
-        if (config.input_channels != 0U) {
+        if (config.input_channels > 2U) {
             return Result<void>::failure(
                 ErrorCode::InvalidArgument,
-                "The initial WASAPI renderer is output-only; set input_channels to zero.");
+                "WASAPI capture currently supports one or two input channels.");
         }
         if (config.sample_rate != static_cast<double>(static_cast<std::uint32_t>(config.sample_rate))) {
             return Result<void>::failure(ErrorCode::InvalidArgument, "WASAPI sample rate must be an integer value.");
@@ -659,7 +698,214 @@ struct WasapiRenderBackend::Impl final {
         }
     }
 
-    [[nodiscard]] bool render_one_buffer(const WorkerResources& resources) {
+
+    [[nodiscard]] bool append_capture_packet(
+        WorkerResources& resources,
+        UINT32 frame_count) {
+        const auto frames = static_cast<std::size_t>(frame_count);
+        if (resources.input_ring_frames > resources.input_ring_capacity_frames ||
+            frames > resources.input_ring_capacity_frames -
+                resources.input_ring_frames) {
+            report_runtime_failure(
+                "WASAPI capture FIFO overflowed before the render worker could consume input.");
+            return false;
+        }
+
+        const auto channels =
+            static_cast<std::size_t>(resources.capture_channel_count);
+        for (std::size_t frame = 0U; frame < frames; ++frame) {
+            const auto ring_frame = resources.input_ring_write_frame;
+            for (std::size_t channel = 0U; channel < channels; ++channel) {
+                resources.input_ring_storage[ring_frame * channels + channel] =
+                    resources.capture_packet_channel_pointers[channel][frame];
+            }
+            resources.input_ring_write_frame =
+                (resources.input_ring_write_frame + 1U) %
+                resources.input_ring_capacity_frames;
+        }
+        resources.input_ring_frames += frames;
+        return true;
+    }
+
+    [[nodiscard]] bool drain_capture_packets(WorkerResources& resources) {
+        if (!resources.capture_client) return true;
+
+        for (;;) {
+            UINT32 next_packet_frames = 0U;
+            HRESULT result =
+                resources.capture_client->GetNextPacketSize(&next_packet_frames);
+            if (FAILED(result)) {
+                report_runtime_failure(
+                    describe_hresult(
+                        "IAudioCaptureClient::GetNextPacketSize", result),
+                    result);
+                return false;
+            }
+            if (next_packet_frames == 0U) return true;
+
+            BYTE* packet_data = nullptr;
+            UINT32 packet_frames = 0U;
+            DWORD packet_flags = 0U;
+            UINT64 device_position = 0U;
+            UINT64 qpc_position = 0U;
+            result = resources.capture_client->GetBuffer(
+                &packet_data,
+                &packet_frames,
+                &packet_flags,
+                &device_position,
+                &qpc_position);
+            if (FAILED(result)) {
+                report_runtime_failure(
+                    describe_hresult("IAudioCaptureClient::GetBuffer", result),
+                    result);
+                return false;
+            }
+
+            (void)device_position;
+            (void)qpc_position;
+            bool packet_valid =
+                packet_frames > 0U &&
+                packet_frames <= resources.capture_buffer_frames &&
+                packet_frames <= resources.input_ring_capacity_frames;
+
+            if ((packet_flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) != 0U) {
+                // A discontinuity invalidates the previous time relationship.
+                // Drop queued pre-gap samples and restart from the new packet.
+                resources.input_ring_read_frame = 0U;
+                resources.input_ring_write_frame = 0U;
+                resources.input_ring_frames = 0U;
+                resources.input_ring_read_phase = 0.0;
+            }
+
+            if (packet_valid) {
+                if ((packet_flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0U) {
+                    for (std::uint32_t channel = 0U;
+                         channel < resources.capture_channel_count;
+                         ++channel) {
+                        std::fill_n(
+                            resources.capture_packet_channel_pointers[channel],
+                            packet_frames,
+                            0.0F);
+                    }
+                } else if (packet_data == nullptr) {
+                    packet_valid = false;
+                } else {
+                    packet_valid = convert_interleaved_to_planar_float(
+                        reinterpret_cast<const std::byte*>(packet_data),
+                        resources.capture_channel_count,
+                        packet_frames,
+                        resources.capture_pcm_format,
+                        resources.capture_packet_channel_pointers.data(),
+                        resources.capture_buffer_frames);
+                }
+            }
+
+            if (packet_valid) {
+                packet_valid = append_capture_packet(resources, packet_frames);
+            }
+
+            // GetBuffer and ReleaseBuffer are paired on this same COM worker
+            // thread, and the acquired packet is released even if validation
+            // or conversion rejects its contents.
+            const HRESULT release_result =
+                resources.capture_client->ReleaseBuffer(packet_frames);
+            if (FAILED(release_result)) {
+                report_runtime_failure(
+                    describe_hresult(
+                        "IAudioCaptureClient::ReleaseBuffer", release_result),
+                    release_result);
+                return false;
+            }
+            if (!packet_valid) {
+                report_runtime_failure(
+                    "WASAPI capture packet was empty, invalid or exceeded the preallocated FIFO.");
+                return false;
+            }
+        }
+    }
+
+    void prepare_callback_input(
+        WorkerResources& resources,
+        UINT32 output_frames) noexcept {
+        const auto channels =
+            static_cast<std::size_t>(resources.capture_channel_count);
+        const auto target_frames = std::max<std::size_t>(
+            64U, static_cast<std::size_t>(resources.buffer_frames));
+        const double nominal_rate_ratio =
+            static_cast<double>(resources.active_capture_format()->nSamplesPerSec) /
+            static_cast<double>(resources.active_format()->nSamplesPerSec);
+
+        for (std::uint32_t frame = 0U; frame < output_frames; ++frame) {
+            if (resources.input_ring_frames < 2U) {
+                for (std::size_t channel = 0U; channel < channels; ++channel) {
+                    resources.input_callback_channel_pointers[channel][frame] = 0.0F;
+                }
+                continue;
+            }
+
+            const auto base_offset =
+                static_cast<std::size_t>(resources.input_ring_read_phase);
+            if (base_offset + 1U >= resources.input_ring_frames) {
+                for (std::size_t channel = 0U; channel < channels; ++channel) {
+                    resources.input_callback_channel_pointers[channel][frame] = 0.0F;
+                }
+                continue;
+            }
+
+            const double fraction =
+                resources.input_ring_read_phase -
+                static_cast<double>(base_offset);
+            const auto first_frame =
+                (resources.input_ring_read_frame + base_offset) %
+                resources.input_ring_capacity_frames;
+            const auto second_frame =
+                (first_frame + 1U) % resources.input_ring_capacity_frames;
+
+            for (std::size_t channel = 0U; channel < channels; ++channel) {
+                const float first = resources.input_ring_storage[
+                    first_frame * channels + channel];
+                const float second = resources.input_ring_storage[
+                    second_frame * channels + channel];
+                resources.input_callback_channel_pointers[channel][frame] =
+                    first + (second - first) * static_cast<float>(fraction);
+            }
+
+            // Independent render/capture clocks drift even when both streams
+            // share the same nominal sample rate. A bounded occupancy servo
+            // adjusts a linear interpolator to prevent unbounded FIFO growth.
+            const double occupancy_error =
+                (static_cast<double>(resources.input_ring_frames) -
+                 static_cast<double>(target_frames)) /
+                static_cast<double>(target_frames);
+            const double correction = std::clamp(
+                occupancy_error * 0.0005, -0.001, 0.001);
+            resources.input_ring_read_phase +=
+                nominal_rate_ratio * (1.0 + correction);
+        }
+
+        auto consumed_frames =
+            static_cast<std::size_t>(resources.input_ring_read_phase);
+        if (resources.input_ring_frames > 0U) {
+            consumed_frames = std::min(
+                consumed_frames, resources.input_ring_frames - 1U);
+        } else {
+            consumed_frames = 0U;
+        }
+        if (consumed_frames > 0U) {
+            resources.input_ring_read_frame =
+                (resources.input_ring_read_frame + consumed_frames) %
+                resources.input_ring_capacity_frames;
+            resources.input_ring_frames -= consumed_frames;
+            resources.input_ring_read_phase -=
+                static_cast<double>(consumed_frames);
+        }
+    }
+
+    [[nodiscard]] bool render_one_buffer(WorkerResources& resources) {
+        if (resources.capture_client && !drain_capture_packets(resources)) {
+            return false;
+        }
+
         UINT32 padding = 0U;
         HRESULT result = resources.audio_client->GetCurrentPadding(&padding);
         if (FAILED(result)) {
@@ -708,11 +954,17 @@ struct WasapiRenderBackend::Impl final {
             std::fill_n(resources.output_channel_pointers[channel], frames_available, 0.0F);
         }
 
+        if (resources.capture_client) {
+            prepare_callback_input(resources, frames_available);
+        }
+
         if (callback != nullptr) {
             const AudioCallbackData callback_data{
-                nullptr,
+                resources.capture_client
+                    ? resources.input_callback_channel_views.data()
+                    : nullptr,
                 resources.output_channel_pointers.data(),
-                0U,
+                resources.capture_client ? resources.capture_channel_count : 0U,
                 resources.channel_count,
                 frames_available};
             callback(callback_user_data, callback_data);
@@ -756,36 +1008,50 @@ struct WasapiRenderBackend::Impl final {
         return stop_requested.load(std::memory_order_acquire);
     }
 
-    void render_loop(const WorkerResources& resources) {
-        HANDLE wait_handles[2] = {resources.local_stop_event, resources.local_render_event};
+    void render_loop(WorkerResources& resources) {
+        HANDLE wait_handles[3]{
+            resources.local_stop_event,
+            resources.capture_client
+                ? resources.local_capture_event
+                : resources.local_render_event,
+            resources.capture_client
+                ? resources.local_render_event
+                : nullptr
+        };
+        const DWORD handle_count = resources.capture_client ? 3U : 2U;
+        const DWORD render_handle_index = resources.capture_client ? 2U : 1U;
         constexpr DWORD stop_poll_interval_ms = 250U;
+
         for (;;) {
             const DWORD wait_result = WaitForMultipleObjects(
-                2U, wait_handles, FALSE, stop_poll_interval_ms);
-            const auto outcome = detail::classify_wasapi_wait_result(
-                wait_result,
-                WAIT_OBJECT_0,
-                WAIT_OBJECT_0 + 1U,
-                WAIT_TIMEOUT,
-                WAIT_FAILED);
-
-            if (outcome == detail::WasapiWaitOutcome::Failed) {
+                handle_count, wait_handles, FALSE, stop_poll_interval_ms);
+            if (wait_result == WAIT_FAILED) {
                 const DWORD wait_error = GetLastError();
                 report_runtime_failure(
-                    "WASAPI event wait failed. Win32 error: " + std::to_string(wait_error));
+                    "WASAPI event wait failed. Win32 error: " +
+                    std::to_string(wait_error));
                 return;
             }
-            if (detail::wasapi_should_stop_render_worker(
-                    outcome == detail::WasapiWaitOutcome::StopSignaled,
-                    stop_was_requested())) {
+            if (wait_result == WAIT_TIMEOUT) {
+                if (stop_was_requested()) return;
+                continue;
+            }
+            if (wait_result == WAIT_OBJECT_0) {
                 return;
             }
-            if (outcome == detail::WasapiWaitOutcome::Timeout) continue;
-            if (outcome == detail::WasapiWaitOutcome::Unexpected) {
-                report_runtime_failure("WASAPI event wait returned an unexpected result.");
-                return;
+            if (resources.capture_client &&
+                wait_result == WAIT_OBJECT_0 + 1U) {
+                if (!drain_capture_packets(resources)) return;
+                continue;
             }
-            if (!render_one_buffer(resources)) return;
+            if (wait_result == WAIT_OBJECT_0 + render_handle_index) {
+                if (!render_one_buffer(resources)) return;
+                continue;
+            }
+
+            report_runtime_failure(
+                "WASAPI event wait returned an unexpected handle index.");
+            return;
         }
     }
 
@@ -833,7 +1099,8 @@ struct WasapiRenderBackend::Impl final {
         resources.active_endpoint_id.assign(owned_endpoint_id.get());
 
         auto* notification_client = new (std::nothrow) WasapiEndpointNotificationClient(
-            resources.active_endpoint_id, endpoint_id.empty(), device_change_pending);
+            resources.active_endpoint_id, endpoint_id.empty(), eRender,
+            device_change_pending);
         if (notification_client == nullptr) {
             report_initialization_failure(
                 "Unable to allocate the WASAPI endpoint notification client.");
@@ -867,7 +1134,7 @@ struct WasapiRenderBackend::Impl final {
         // For the default-device mode, verify that the endpoint resolved before
         // registration is still the eConsole default after notifications are live.
         if (endpoint_id.empty()) {
-            const auto current_default_id = default_render_device_id(resources.enumerator.Get());
+            const auto current_default_id = default_audio_device_id(resources.enumerator.Get(), eRender);
             if (current_default_id.empty() || current_default_id != resources.active_endpoint_id) {
                 device_change_pending.store(true, std::memory_order_release);
             }
@@ -882,6 +1149,98 @@ struct WasapiRenderBackend::Impl final {
         if (!resources.audio_client) {
             report_initialization_failure(
                 "IMMDevice::Activate(IAudioClient) succeeded but returned a null interface.");
+            return false;
+        }
+        return true;
+    }
+
+
+    [[nodiscard]] bool initialize_capture_endpoint(WorkerResources& resources) {
+        if (requested.input_channels == 0U) return true;
+
+        HRESULT result = capture_endpoint_id.empty()
+            ? resources.enumerator->GetDefaultAudioEndpoint(
+                  eCapture, eConsole, &resources.capture_device)
+            : resources.enumerator->GetDevice(
+                  capture_endpoint_id.c_str(), &resources.capture_device);
+        if (FAILED(result) || !resources.capture_device) {
+            report_initialization_failure(
+                FAILED(result)
+                    ? describe_hresult("Resolve WASAPI capture endpoint", result)
+                    : "Resolving the WASAPI capture endpoint returned a null device interface.",
+                FAILED(result) ? result : E_POINTER);
+            return false;
+        }
+
+        LPWSTR raw_endpoint_id = nullptr;
+        result = resources.capture_device->GetId(&raw_endpoint_id);
+        std::unique_ptr<wchar_t, TaskMemStringDeleter> owned_endpoint_id(raw_endpoint_id);
+        if (FAILED(result) || !owned_endpoint_id) {
+            report_initialization_failure(
+                FAILED(result)
+                    ? describe_hresult("IMMDevice::GetId(capture endpoint)", result)
+                    : "IMMDevice::GetId(capture endpoint) returned a null ID.",
+                FAILED(result) ? result : E_POINTER);
+            return false;
+        }
+        resources.active_capture_endpoint_id.assign(owned_endpoint_id.get());
+
+        auto* notification_client = new (std::nothrow) WasapiEndpointNotificationClient(
+            resources.active_capture_endpoint_id,
+            capture_endpoint_id.empty(),
+            eCapture,
+            device_change_pending);
+        if (notification_client == nullptr) {
+            report_initialization_failure(
+                "Unable to allocate the WASAPI capture endpoint notification client.");
+            return false;
+        }
+        resources.capture_notification_client.Attach(
+            static_cast<IMMNotificationClient*>(notification_client));
+
+        result = resources.enumerator->RegisterEndpointNotificationCallback(
+            resources.capture_notification_client.Get());
+        if (FAILED(result)) {
+            report_initialization_failure(
+                describe_hresult(
+                    "IMMDeviceEnumerator::RegisterEndpointNotificationCallback(capture)",
+                    result),
+                result);
+            return false;
+        }
+        resources.capture_notifications_registered = true;
+
+        DWORD endpoint_state = 0U;
+        result = resources.capture_device->GetState(&endpoint_state);
+        if (FAILED(result)) {
+            report_initialization_failure(
+                describe_hresult("IMMDevice::GetState(capture endpoint)", result),
+                result);
+            return false;
+        }
+        if ((endpoint_state & DEVICE_STATE_ACTIVE) == 0U) {
+            device_change_pending.store(true, std::memory_order_release);
+        }
+
+        if (capture_endpoint_id.empty()) {
+            const auto current_default_id =
+                default_audio_device_id(resources.enumerator.Get(), eCapture);
+            if (current_default_id.empty() ||
+                current_default_id != resources.active_capture_endpoint_id) {
+                device_change_pending.store(true, std::memory_order_release);
+            }
+        }
+
+        result = resources.capture_device->Activate(
+            __uuidof(IAudioClient), CLSCTX_ALL, nullptr,
+            &resources.capture_audio_client);
+        if (FAILED(result) || !resources.capture_audio_client) {
+            report_initialization_failure(
+                FAILED(result)
+                    ? describe_hresult(
+                        "IMMDevice::Activate(IAudioClient capture)", result)
+                    : "Activating the capture IAudioClient returned a null interface.",
+                FAILED(result) ? result : E_POINTER);
             return false;
         }
         return true;
@@ -962,6 +1321,107 @@ struct WasapiRenderBackend::Impl final {
         if (resources.channel_count != requested.output_channels) {
             report_initialization_failure(
                 "WASAPI selected a different channel count than requested; channel mapping is not implemented.");
+            return false;
+        }
+        return true;
+    }
+
+
+    [[nodiscard]] bool select_capture_format(WorkerResources& resources) {
+        if (requested.input_channels == 0U) return true;
+
+        WAVEFORMATEX* raw_mix_format = nullptr;
+        HRESULT result =
+            resources.capture_audio_client->GetMixFormat(&raw_mix_format);
+        std::unique_ptr<WAVEFORMATEX, TaskMemDeleter> mix_format(raw_mix_format);
+        if (FAILED(result) || !mix_format) {
+            report_initialization_failure(
+                FAILED(result)
+                    ? describe_hresult("IAudioClient::GetMixFormat(capture)", result)
+                    : "IAudioClient::GetMixFormat(capture) returned a null format.",
+                FAILED(result) ? result : E_POINTER);
+            return false;
+        }
+
+        WAVEFORMATEXTENSIBLE desired{};
+        desired.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
+        desired.Format.nChannels = static_cast<WORD>(requested.input_channels);
+        desired.Format.nSamplesPerSec =
+            resources.active_format()->nSamplesPerSec;
+        desired.Format.wBitsPerSample = 32U;
+        desired.Format.nBlockAlign =
+            static_cast<WORD>(requested.input_channels * sizeof(float));
+        desired.Format.nAvgBytesPerSec =
+            desired.Format.nSamplesPerSec * desired.Format.nBlockAlign;
+        desired.Format.cbSize =
+            static_cast<WORD>(sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX));
+        desired.Samples.wValidBitsPerSample = 32U;
+        desired.dwChannelMask = requested.input_channels == 1U
+            ? SPEAKER_FRONT_CENTER
+            : SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT;
+        desired.SubFormat = KSDATAFORMAT_SUBTYPE_IEEE_FLOAT;
+
+        WAVEFORMATEX* raw_closest_match = nullptr;
+        const HRESULT support_result =
+            resources.capture_audio_client->IsFormatSupported(
+                AUDCLNT_SHAREMODE_SHARED,
+                &desired.Format,
+                &raw_closest_match);
+        std::unique_ptr<WAVEFORMATEX, TaskMemDeleter> closest_match(raw_closest_match);
+
+        if (FAILED(support_result) &&
+            support_result != AUDCLNT_E_UNSUPPORTED_FORMAT) {
+            report_initialization_failure(
+                describe_hresult(
+                    "IAudioClient::IsFormatSupported(capture)", support_result),
+                support_result);
+            return false;
+        }
+        if (support_result == S_FALSE && !closest_match) {
+            report_initialization_failure(
+                "WASAPI capture negotiation returned S_FALSE without a closest-match format.");
+            return false;
+        }
+
+        const WAVEFORMATEX* selected_format = nullptr;
+        if (support_result == S_OK) {
+            selected_format = &desired.Format;
+        } else if (support_result == S_FALSE) {
+            selected_format = closest_match.get();
+        } else {
+            selected_format = mix_format.get();
+        }
+
+        const auto selected_size = wave_format_size(selected_format);
+        if (selected_size < sizeof(WAVEFORMATEX) || selected_size > 1024U) {
+            report_initialization_failure(
+                "WASAPI returned an invalid capture wave format descriptor.");
+            return false;
+        }
+        resources.capture_format_storage.resize(selected_size);
+        std::memcpy(
+            resources.capture_format_storage.data(),
+            selected_format,
+            selected_size);
+
+        if (!detail::decode_wasapi_wave_format(
+                resources.active_capture_format(),
+                resources.capture_pcm_format,
+                resources.capture_channel_count)) {
+            report_initialization_failure(
+                "Unsupported WASAPI capture format. Supported formats: Float32, PCM16, PCM24 and PCM32.");
+            return false;
+        }
+        if (resources.capture_channel_count != requested.input_channels) {
+            report_initialization_failure(
+                "The WASAPI capture endpoint channel count differs from the requested input channels.");
+            return false;
+        }
+        if (resources.active_capture_format()->nSamplesPerSec !=
+            resources.active_format()->nSamplesPerSec) {
+            report_initialization_failure(
+                "The capture endpoint cannot negotiate the render sample rate. "
+                "Select a compatible input/output device pair.");
             return false;
         }
         return true;
@@ -1071,6 +1531,124 @@ struct WasapiRenderBackend::Impl final {
         return true;
     }
 
+
+    [[nodiscard]] bool initialize_capture_stream(WorkerResources& resources) {
+        if (requested.input_channels == 0U) return true;
+
+        resources.local_capture_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        if (resources.local_capture_event == nullptr) {
+            const DWORD error = GetLastError();
+            report_initialization_failure(
+                "Unable to create WASAPI capture event. Win32 error: " +
+                    std::to_string(error));
+            return false;
+        }
+
+        HRESULT result = resources.capture_audio_client->Initialize(
+            AUDCLNT_SHAREMODE_SHARED,
+            AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_NOPERSIST,
+            0, 0, resources.active_capture_format(), nullptr);
+        if (FAILED(result)) {
+            report_initialization_failure(
+                describe_hresult("IAudioClient::Initialize(capture/shared/event)", result),
+                result);
+            return false;
+        }
+
+        result = resources.capture_audio_client->SetEventHandle(
+            resources.local_capture_event);
+        if (FAILED(result)) {
+            report_initialization_failure(
+                describe_hresult("IAudioClient::SetEventHandle(capture)", result),
+                result);
+            return false;
+        }
+
+        result = resources.capture_audio_client->GetBufferSize(
+            &resources.capture_buffer_frames);
+        if (FAILED(result) || resources.capture_buffer_frames == 0U ||
+            resources.capture_buffer_frames > 262144U) {
+            report_initialization_failure(
+                FAILED(result)
+                    ? describe_hresult("IAudioClient::GetBufferSize(capture)", result)
+                    : "WASAPI capture endpoint returned an unsupported buffer frame count.",
+                FAILED(result) ? result : E_INVALIDARG);
+            return false;
+        }
+
+        result = resources.capture_audio_client->GetService(
+            IID_PPV_ARGS(&resources.capture_client));
+        if (FAILED(result) || !resources.capture_client) {
+            report_initialization_failure(
+                FAILED(result)
+                    ? describe_hresult(
+                        "IAudioClient::GetService(IAudioCaptureClient)", result)
+                    : "IAudioClient::GetService returned a null IAudioCaptureClient.",
+                FAILED(result) ? result : E_POINTER);
+            return false;
+        }
+
+        const auto capture_frames =
+            static_cast<std::size_t>(resources.capture_buffer_frames);
+        const auto channels =
+            static_cast<std::size_t>(resources.capture_channel_count);
+        if (capture_frames >
+            std::numeric_limits<std::size_t>::max() / channels) {
+            report_initialization_failure(
+                "WASAPI capture buffer dimensions overflow addressable memory.");
+            return false;
+        }
+
+        resources.capture_packet_planar_storage.assign(
+            capture_frames * channels, 0.0F);
+        resources.capture_packet_channel_pointers.resize(channels);
+        for (std::size_t channel = 0U; channel < channels; ++channel) {
+            resources.capture_packet_channel_pointers[channel] =
+                resources.capture_packet_planar_storage.data() +
+                channel * capture_frames;
+        }
+
+        constexpr std::size_t minimum_fifo_frames = 65536U;
+        constexpr std::size_t maximum_fifo_frames = 262144U;
+        const auto requested_fifo_frames =
+            capture_frames > maximum_fifo_frames / 8U
+                ? maximum_fifo_frames
+                : capture_frames * 8U;
+        resources.input_ring_capacity_frames = std::clamp(
+            requested_fifo_frames,
+            minimum_fifo_frames,
+            maximum_fifo_frames);
+        if (resources.input_ring_capacity_frames >
+            std::numeric_limits<std::size_t>::max() / channels) {
+            report_initialization_failure(
+                "WASAPI capture FIFO dimensions overflow addressable memory.");
+            return false;
+        }
+        resources.input_ring_storage.assign(
+            resources.input_ring_capacity_frames * channels, 0.0F);
+
+        const auto render_frames =
+            static_cast<std::size_t>(resources.buffer_frames);
+        if (render_frames >
+            std::numeric_limits<std::size_t>::max() / channels) {
+            report_initialization_failure(
+                "WASAPI callback input buffer dimensions overflow addressable memory.");
+            return false;
+        }
+        resources.input_callback_planar_storage.assign(
+            render_frames * channels, 0.0F);
+        resources.input_callback_channel_pointers.resize(channels);
+        resources.input_callback_channel_views.resize(channels);
+        for (std::size_t channel = 0U; channel < channels; ++channel) {
+            auto* channel_data =
+                resources.input_callback_planar_storage.data() +
+                channel * render_frames;
+            resources.input_callback_channel_pointers[channel] = channel_data;
+            resources.input_callback_channel_views[channel] = channel_data;
+        }
+        return true;
+    }
+
     void allocate_render_buffers(WorkerResources& resources) {
         const auto samples_count =
             static_cast<std::size_t>(resources.buffer_frames) *
@@ -1090,11 +1668,18 @@ struct WasapiRenderBackend::Impl final {
         if (!initialize_endpoint(resources)) return false;
         if (!select_render_format(resources)) return false;
         if (!initialize_render_stream(resources)) return false;
+        if (requested.input_channels > 0U) {
+            if (!initialize_capture_endpoint(resources)) return false;
+            if (!select_capture_format(resources)) return false;
+            if (!initialize_capture_stream(resources)) return false;
+        }
 
         AudioDeviceConfig negotiated = requested;
         negotiated.sample_rate = static_cast<double>(resources.active_format()->nSamplesPerSec);
         negotiated.block_size = resources.buffer_frames;
-        negotiated.input_channels = 0U;
+        negotiated.input_channels = resources.capture_client
+            ? resources.capture_channel_count
+            : 0U;
         negotiated.output_channels = resources.channel_count;
         if (!negotiated.is_valid()) {
             report_initialization_failure(
@@ -1148,6 +1733,16 @@ struct WasapiRenderBackend::Impl final {
             (void)AvSetMmThreadPriority(resources.mmcss_handle, AVRT_PRIORITY_HIGH);
         }
 
+        if (resources.capture_audio_client) {
+            const HRESULT capture_start_result =
+                resources.capture_audio_client->Start();
+            if (FAILED(capture_start_result)) {
+                report_start_result(capture_start_result);
+                return false;
+            }
+            resources.capture_client_started = true;
+        }
+
         const HRESULT result = resources.audio_client->Start();
         return detail::record_wasapi_start_result(
             SUCCEEDED(result),
@@ -1156,6 +1751,25 @@ struct WasapiRenderBackend::Impl final {
     }
 
     void cleanup_worker_resources(WorkerResources& resources) noexcept {
+        if (resources.capture_notifications_registered &&
+            resources.enumerator &&
+            resources.capture_notification_client) {
+            const HRESULT unregister_result =
+                resources.enumerator->UnregisterEndpointNotificationCallback(
+                    resources.capture_notification_client.Get());
+            if (FAILED(unregister_result)) {
+                try {
+                    report_runtime_failure(
+                        describe_hresult(
+                            "IMMDeviceEnumerator::UnregisterEndpointNotificationCallback(capture)",
+                            unregister_result),
+                        unregister_result);
+                } catch (...) {
+                    publish_worker_failure_fallback();
+                }
+            }
+            resources.capture_notifications_registered = false;
+        }
         if (resources.notifications_registered &&
             resources.enumerator &&
             resources.notification_client) {
@@ -1174,6 +1788,24 @@ struct WasapiRenderBackend::Impl final {
                 }
             }
             resources.notifications_registered = false;
+        }
+        if (resources.capture_client_started && resources.capture_audio_client) {
+            HRESULT stop_result = E_UNEXPECTED;
+            (void)detail::run_wasapi_cleanup_noexcept(
+                [&]() noexcept {
+                    stop_result = resources.capture_audio_client->Stop();
+                    return SUCCEEDED(stop_result);
+                },
+                [&]() noexcept {
+                    try {
+                        report_runtime_failure(
+                            describe_hresult("IAudioClient::Stop(capture)", stop_result),
+                            stop_result);
+                    } catch (...) {
+                        publish_worker_failure_fallback();
+                    }
+                });
+            resources.capture_client_started = false;
         }
         if (resources.client_started && resources.audio_client) {
             HRESULT stop_result = E_UNEXPECTED;
@@ -1207,6 +1839,20 @@ struct WasapiRenderBackend::Impl final {
         }
         close_worker_events(resources.local_render_event, resources.local_stop_event);
         resources.local_render_event = nullptr;
+        if (resources.local_capture_event != nullptr) {
+            DWORD capture_close_error = ERROR_GEN_FAILURE;
+            (void)detail::run_wasapi_cleanup_noexcept(
+                [&]() noexcept {
+                    if (CloseHandle(resources.local_capture_event)) return true;
+                    capture_close_error = GetLastError();
+                    return false;
+                },
+                [&]() noexcept {
+                    report_win32_cleanup_failure_noexcept(
+                        "CloseHandle(capture event)", capture_close_error);
+                });
+            resources.local_capture_event = nullptr;
+        }
         resources.local_stop_event = nullptr;
     }
 
@@ -1247,8 +1893,11 @@ private:
     DWORD mmcss_task_index{0U};
 };
 
-WasapiRenderBackend::WasapiRenderBackend(std::wstring endpoint_id)
-    : impl_(std::make_unique<Impl>(std::move(endpoint_id))) {}
+WasapiRenderBackend::WasapiRenderBackend(
+    std::wstring endpoint_id,
+    std::wstring capture_endpoint_id)
+    : impl_(std::make_unique<Impl>(
+          std::move(endpoint_id), std::move(capture_endpoint_id))) {}
 
 WasapiRenderBackend::~WasapiRenderBackend() { shutdown(); }
 
@@ -1285,7 +1934,7 @@ Result<std::vector<WasapiDeviceInfo>> WasapiRenderBackend::enumerate_output_devi
                 "IMMDeviceEnumerator::EnumAudioEndpoints succeeded but returned a null collection.");
         }
 
-        const auto default_id = default_render_device_id(enumerator.Get());
+        const auto default_id = default_audio_device_id(enumerator.Get(), eRender);
         UINT count = 0U;
         result = collection->GetCount(&count);
         if (FAILED(result)) {

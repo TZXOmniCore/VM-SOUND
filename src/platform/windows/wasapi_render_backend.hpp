@@ -16,11 +16,13 @@ struct WasapiDeviceInfo {
     bool is_default{false};
 };
 
-// Shared-mode WASAPI renderer. This first backend deliberately supports output
-// only; capture and synchronized duplex operation are implemented separately.
+// Shared-mode WASAPI renderer with optional default-capture input. When capture
+// is requested, both clients are serviced by the same COM worker thread.
 class WasapiRenderBackend final : public IAudioDeviceBackend {
 public:
-    explicit WasapiRenderBackend(std::wstring endpoint_id = {});
+    explicit WasapiRenderBackend(
+        std::wstring endpoint_id = {},
+        std::wstring capture_endpoint_id = {});
     ~WasapiRenderBackend() override;
 
     WasapiRenderBackend(const WasapiRenderBackend&) = delete;

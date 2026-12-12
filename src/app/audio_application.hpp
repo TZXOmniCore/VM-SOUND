@@ -133,6 +133,11 @@ public:
 
     [[nodiscard]] core::Result<void> set_track_gain_db(
         std::string_view track_id, float decibels);
+    [[nodiscard]] core::Result<void> set_track_equalizer_band(
+        std::string_view track_id, std::size_t band_index,
+        const audio::ParametricEqBandSettings& settings);
+    [[nodiscard]] std::optional<audio::ParametricEqBandSettings> track_equalizer_band(
+        std::string_view track_id, std::size_t band_index) const noexcept;
     [[nodiscard]] core::Result<void> set_track_pan(
         std::string_view track_id, float pan);
     [[nodiscard]] core::Result<void> set_track_muted(

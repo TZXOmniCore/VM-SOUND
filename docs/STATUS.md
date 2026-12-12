@@ -1,6 +1,6 @@
 # VM SOUND — status atual
 
-Last updated: 2026-12-11
+Last updated: 2026-12-12
 
 ## Integrações concluídas na main
 
@@ -13,6 +13,7 @@ Last updated: 2026-12-11
 | Área | Estado | Limite conhecido |
 |---|---|---|
 | Mixer DSP | Em desenvolvimento | Núcleo integrado; precisa de validação e conexão com a GUI |
+| Equalizador paramétrico | Em desenvolvimento | DSP bell de 8 bandas integrado por faixa antes do mixer; frequência, ganho e Q via API da sessão; falta persistência no projeto, automação/suavização de parâmetros e GUI |
 | Audio graph | Em desenvolvimento | Até 32 tracks estéreo; sem buses/sends avançados |
 | Playback/transporte | Em desenvolvimento | APIs integradas; ainda sem teste físico ponta a ponta confirmado |
 | Importação WAV | Em desenvolvimento | PCM/IEEE Float nos formatos suportados |
@@ -30,7 +31,7 @@ Last updated: 2026-12-11
 
 ## Inventário e validação
 
-- Há **278 casos Catch2 registrados em 22 arquivos de teste CMake** após adicionar a cobertura de regressão WASAPI e segurança de projetos. Registro não significa aprovação; a suíte completa ainda não foi executada neste snapshot.
+- A suíte Catch2 está registrada no CMake; os seis testes do DSP paramétrico foram adicionados, mas ainda não têm aprovação de execução confirmada.
 - O workflow acionado após as integrações, run **#48787187883**, terminou com falha tanto no job **MSVC x64 / CMake / Catch2** quanto no job **Linux / POSIX project persistence**. As consultas de logs/etapas retornaram 404/sem conteúdo, portanto a causa técnica permanece indeterminada. Não atribuo a falha a um erro específico sem logs.
 - O commit atual inclui também a consulta do formato negociado e do diagnóstico do backend através de AudioEngine, AudioRuntimeService e AudioApplication; esse commit posterior ainda precisa de uma nova compilação integrada.
 - O tool `vmsound_wav_playback_smoke.exe` é um teste de desenvolvimento opt-in. Ele decodifica um WAV e tenta reproduzi-lo no dispositivo Windows padrão; não é a interface do produto nem substitui um teste físico executado.

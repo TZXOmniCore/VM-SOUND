@@ -2,6 +2,7 @@
 
 #include "audio/audio_engine.hpp"
 #include "audio/stereo_mixer.hpp"
+#include "audio/parametric_equalizer.hpp"
 
 #include <array>
 #include <cstddef>
@@ -48,6 +49,10 @@ public:
     [[nodiscard]] MixerChannel& track_channel(std::size_t index);
     [[nodiscard]] const MixerChannel& track_channel(std::size_t index) const;
 
+    // Per-track eight-band insert EQ, updated through the control-thread API.
+    [[nodiscard]] ParametricEqualizer& track_equalizer(std::size_t index);
+    [[nodiscard]] const ParametricEqualizer& track_equalizer(std::size_t index) const;
+
     // Master controls are independent of per-track controls and are applied
     // after all source tracks have been summed.
     [[nodiscard]] MixerChannel& master_channel() noexcept {
@@ -64,6 +69,7 @@ public:
 private:
     struct TrackNode final {
         std::unique_ptr<IAudioProcessor> processor;
+        std::unique_ptr<ParametricEqualizer> equalizer;
         std::array<std::vector<float>, 2U> scratch;
         std::array<float*, 2U> output_channels{nullptr, nullptr};
     };

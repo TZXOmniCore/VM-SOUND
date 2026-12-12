@@ -149,7 +149,8 @@ Result<ProjectAudioGraph> ProjectAudioGraphFactory::build(
                 track_definition.id,
                 track_definition.name,
                 raw_processor,
-                &channel
+                &channel,
+                &result.processor->track_equalizer(added_track.value())
             });
         }
 

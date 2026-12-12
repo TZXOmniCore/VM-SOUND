@@ -17,6 +17,7 @@ struct RuntimeTrackBinding final {
     std::string name;
     audio::AudioTimelineTrackProcessor* timeline{nullptr}; // Owned by graph.
     audio::MixerChannel* mixer{nullptr}; // Owned by graph; control writes are atomic.
+    audio::ParametricEqualizer* equalizer{nullptr}; // Owned by graph.
 };
 
 struct ProjectAudioGraph final {

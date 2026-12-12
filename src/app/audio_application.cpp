@@ -1330,6 +1330,31 @@ core::Result<void> AudioApplication::set_track_solo(
     return core::Result<void>::success();
 }
 
+core::Result<void> AudioApplication::set_track_equalizer_band(
+    std::string_view track_id,
+    std::size_t band_index,
+    const audio::ParametricEqBandSettings& settings) {
+    if (!project_document_) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState, "No project session is loaded.");
+    }
+    auto* binding = find_runtime_binding(track_id);
+    if (binding == nullptr || binding->equalizer == nullptr) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidArgument,
+            "The requested project track ID does not exist or has no equalizer.");
+    }
+    return binding->equalizer->set_band(band_index, settings);
+}
+
+std::optional<audio::ParametricEqBandSettings>
+AudioApplication::track_equalizer_band(
+    std::string_view track_id, std::size_t band_index) const noexcept {
+    const auto* binding = find_runtime_binding(track_id);
+    if (binding == nullptr || binding->equalizer == nullptr) return std::nullopt;
+    return binding->equalizer->band(band_index);
+}
+
 std::optional<float> AudioApplication::track_gain_db(
     std::string_view track_id) const noexcept {
     const auto* binding = find_runtime_binding(track_id);

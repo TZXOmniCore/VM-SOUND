@@ -28,7 +28,15 @@ core::Result<std::size_t> AudioGraphProcessor::add_track(
     }
 
     const auto index = track_count_;
-    tracks_[index].processor = std::move(processor);
+    try {
+        auto equalizer = std::make_unique<ParametricEqualizer>();
+        tracks_[index].processor = std::move(processor);
+        tracks_[index].equalizer = std::move(equalizer);
+    } catch (const std::bad_alloc&) {
+        return core::Result<std::size_t>::failure(
+            core::ErrorCode::Internal,
+            "Insufficient memory to allocate the track equalizer.");
+    }
     ++track_count_;
     return core::Result<std::size_t>::success(index);
 }
@@ -113,6 +121,14 @@ core::Result<void> AudioGraphProcessor::prepare(const AudioDeviceConfig& config)
                 release();
                 return core::Result<void>::failure(child_prepared.error().code, message);
             }
+            const auto equalizer_prepared = track.equalizer->prepare(config.sample_rate);
+            if (!equalizer_prepared) {
+                const std::string message =
+                    "Unable to prepare track equalizer " + std::to_string(index) +
+                    ": " + equalizer_prepared.error().message;
+                release();
+                return core::Result<void>::failure(equalizer_prepared.error().code, message);
+            }
         }
     } catch (const std::bad_alloc&) {
         release();
@@ -145,6 +161,7 @@ void AudioGraphProcessor::release() noexcept {
         if (index < prepared_track_count_) {
             track.processor->release();
         }
+        if (track.equalizer != nullptr) track.equalizer->release();
         for (auto& channel_buffer : track.scratch) {
             std::vector<float>().swap(channel_buffer);
         }
@@ -169,6 +186,20 @@ const MixerChannel& AudioGraphProcessor::track_channel(std::size_t index) const 
         throw std::out_of_range("Audio graph track index is out of range.");
     }
     return mixer_.channel(index);
+}
+
+ParametricEqualizer& AudioGraphProcessor::track_equalizer(std::size_t index) {
+    if (index >= track_count_ || tracks_[index].equalizer == nullptr) {
+        throw std::out_of_range("Audio graph track equalizer is unavailable.");
+    }
+    return *tracks_[index].equalizer;
+}
+
+const ParametricEqualizer& AudioGraphProcessor::track_equalizer(std::size_t index) const {
+    if (index >= track_count_ || tracks_[index].equalizer == nullptr) {
+        throw std::out_of_range("Audio graph track equalizer is unavailable.");
+    }
+    return *tracks_[index].equalizer;
 }
 
 void AudioGraphProcessor::clear_outputs(const AudioProcessContext& context) const noexcept {
@@ -267,6 +298,9 @@ void AudioGraphProcessor::process(const AudioProcessContext& context) noexcept {
                 context.sample_rate
             };
             track.processor->process(track_context);
+            track.equalizer->process(
+                track.output_channels[0], track.output_channels[1],
+                static_cast<std::uint32_t>(block_frames));
 
             mixer_inputs[track_index] = {
                 track.output_channels[0],

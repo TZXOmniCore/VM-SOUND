@@ -10,7 +10,8 @@ Integrated source APIs currently cover:
 - Project open, create/replace, save and schema migration.
 - WAV PCM/IEEE Float and uncompressed AIFF import for supported mono/stereo media.
 - A 32-track stereo graph with track/master gain, pan, mute, solo and Peak/RMS metering.
-- Eight-band parametric peaking EQ per track, with frequency/gain/Q controls and project persistence in schema 5.
+- Eight-band parametric peaking EQ per track, with frequency/gain/Q controls and project persistence in schema 6.
+- Stereo-linked per-track compressor with threshold, ratio, attack/release, soft knee and makeup gain; settings persist in schema 6.
 - Clip transport and seek, plus up to 64 frame-addressed regions per track.
 - Non-destructive region gain and linear fade-in/fade-out.
 - Timeline layout/hit-test geometry and waveform analysis, viewport and draw geometry.
@@ -25,7 +26,7 @@ These are integrated code paths, not a claim that the complete product workflow 
 - A user-facing executable named `VM SOUND.exe`.
 - Recording/capture and a complete GUI export workflow (the offline WAV export core is integrated; it still requires Windows build/test validation and UI wiring).
 - Installer `VM-SOUND-Setup.exe`, shortcuts and uninstaller.
-- Compressor, effect rack, VST3 host, AI separation, Voice Lab, spatial audio and mastering.
+- Effect rack, VST3 host, AI separation, Voice Lab, spatial audio and mastering.
 
 The repository is therefore **not yet a usable installed Windows application**.
 
@@ -50,7 +51,7 @@ The smoke target is opt-in and requires a Windows machine with an active output 
 
 ## Validation record
 
-Catch2 now includes regression coverage for the offline WAV exporter and the parametric EQ, including project-schema migration, the integrated track signal path and application-level save/reopen coverage. The current suite has not been confirmed as a complete passing run. The latest Foundation CI run after the EQ/schema integration failed in both Windows/MSVC and Linux/POSIX jobs; the technical causes remain undiagnosed because usable job logs are unavailable.
+Catch2 now includes regression coverage for the offline WAV exporter and the parametric EQ, including project-schema migration and integrated EQ/compressor signal-path and application-level save/reopen coverage. The current suite has not been confirmed as a complete passing run. The latest Foundation CI run after the EQ/schema integration failed in both Windows/MSVC and Linux/POSIX jobs; the technical causes remain undiagnosed because usable job logs are unavailable.
 
 See [docs/STATUS.md](docs/STATUS.md) and [docs/STATUS_ACTIVE_BRANCHES.md](docs/STATUS_ACTIVE_BRANCHES.md) for the evidence-based status.
 

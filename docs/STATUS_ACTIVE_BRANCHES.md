@@ -1,6 +1,6 @@
 # VM SOUND — branch and integration audit
 
-Last updated: 2026-12-12 — parametric EQ and project schema 5 integrated into main
+Last updated: 2026-12-12 — parametric EQ, compressor and project schema 6 integrated into main
 
 This document distinguishes code committed to draft branches from code integrated into `main`. A GitHub commit or an open pull request is not evidence of a validated or released product feature.
 
@@ -181,3 +181,15 @@ Integrated directly into `main` after the PR #6/#7 merge audit:
 - The latest CI run **#48978734411** failed both the MSVC x64 and Linux/POSIX jobs. Both log downloads returned `404 BlobNotFound`; no specific compiler diagnostic is available.
 
 This is DSP and project/session integration only. No equalizer GUI, response-curve painter, parameter automation, smoothing/crossfade, or verified hardware playback is claimed.
+
+
+## Stereo compressor and project schema 6 — main continuation (2026-12-12)
+
+- `StereoCompressor` implements stereo-linked peak detection, attack/release envelope, hard/soft-knee ratio curve and makeup gain. Settings and timing coefficients are published from the control thread; audio processing performs bounded arithmetic without allocation or mutex.
+- The per-track path is timeline → eight-band parametric EQ → stereo-linked compressor → track mixer → master.
+- `AudioApplication` exposes compressor settings by stable track ID; accepted edits update the live DSP and the in-memory project model.
+- Project schema 6 persists compressor enable, threshold, ratio, attack, release, knee and makeup gain. Schemas 1–5 migrate to a disabled neutral compressor. Validation rejects non-finite and out-of-range parameters.
+- Added seven compressor DSP tests, three codec/migration/validation tests, one graph restoration test and one application save/reopen test. They are registered in CMake but have not been confirmed passing.
+- Full MSVC and CTest approval remains unavailable; recent Actions runs fail both jobs and log downloads return 404 BlobNotFound.
+
+This does not yet include a compressor GUI, per-parameter automation, sidechain routing, or hardware-verified audio.

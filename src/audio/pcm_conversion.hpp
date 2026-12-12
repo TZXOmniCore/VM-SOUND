@@ -31,4 +31,14 @@ struct PcmSampleFormat {
     std::byte* destination,
     std::size_t destination_capacity) noexcept;
 
+// Converts interleaved little-endian Float32/PCM capture data into planar float
+// buffers. The caller owns and preallocates every destination channel.
+[[nodiscard]] bool convert_interleaved_to_planar_float(
+    const std::byte* source,
+    std::uint32_t channel_count,
+    std::uint32_t frame_count,
+    PcmSampleFormat format,
+    float* const* destination_channels,
+    std::size_t destination_capacity_frames) noexcept;
+
 } // namespace vmsound::audio

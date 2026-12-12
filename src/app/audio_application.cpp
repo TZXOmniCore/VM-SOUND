@@ -23,6 +23,17 @@
 namespace vmsound::app {
 namespace {
 
+[[nodiscard]] std::string path_for_diagnostic(
+    const std::filesystem::path& path) noexcept {
+    try {
+        const auto utf8 = path.u8string();
+        return std::string(
+            reinterpret_cast<const char*>(utf8.data()), utf8.size());
+    } catch (...) {
+        return "<path unavailable>";
+    }
+}
+
 [[nodiscard]] core::Result<std::filesystem::path> canonical_project_file(
     const std::filesystem::path& project_file) {
     if (project_file.empty()) {
@@ -281,15 +292,28 @@ core::Result<void> AudioApplication::start() {
 
 core::Result<void> AudioApplication::stop() {
     if (input_recorder_ && input_recorder_->has_session()) {
+        const bool backend_failed =
+            audio_state() == audio::AudioEngineState::Failed;
         if (graph_processor_ != nullptr) {
             graph_processor_->set_input_recorder(nullptr);
         }
         const auto recording = input_recorder_->stop();
         const auto application_stop = application_.stop();
-        if (!application_stop) return application_stop;
         if (!recording) {
             return core::Result<void>::failure(
                 recording.error().code, recording.error().message);
+        }
+        if (backend_failed || !application_stop) {
+            std::string message =
+                "The audio backend failed during recording. The finalized WAV may be incomplete and was left at: " +
+                path_for_diagnostic(recording.value().output_file);
+            if (!application_stop) {
+                message += ". Audio shutdown also reported: " +
+                    application_stop.error().message;
+            }
+            return core::Result<void>::failure(
+                backend_failed ? core::ErrorCode::Backend : application_stop.error().code,
+                std::move(message));
         }
         return core::Result<void>::success();
     }
@@ -347,10 +371,26 @@ AudioApplication::stop_audio_recording() {
             core::ErrorCode::InvalidState,
             "There is no active input recording to stop.");
     }
+    const bool backend_failed =
+        audio_state() == audio::AudioEngineState::Failed;
     if (graph_processor_ != nullptr) {
         graph_processor_->set_input_recorder(nullptr);
     }
-    return input_recorder_->stop();
+    auto recording = input_recorder_->stop();
+    if (!recording) return recording;
+
+    if (backend_failed) {
+        const auto stopped = application_.stop();
+        std::string message =
+            "The audio backend failed during recording. The finalized WAV may be incomplete and was left at: " +
+            path_for_diagnostic(recording.value().output_file);
+        if (!stopped) {
+            message += ". Audio shutdown also reported: " + stopped.error().message;
+        }
+        return core::Result<audio::AudioRecordingResult>::failure(
+            core::ErrorCode::Backend, std::move(message));
+    }
+    return recording;
 }
 
 core::Result<projects::MediaAssetReference>
@@ -400,14 +440,25 @@ AudioApplication::stop_audio_recording_to_track(
             "The requested recording region ID is already in use.");
     }
 
+    const bool backend_failed =
+        audio_state() == audio::AudioEngineState::Failed;
     graph_processor_->set_input_recorder(nullptr);
     const auto recording = input_recorder_->stop();
     const auto stopped = application_.stop();
-    if (!stopped) {
-        return Result::failure(stopped.error().code, stopped.error().message);
-    }
     if (!recording) {
         return Result::failure(recording.error().code, recording.error().message);
+    }
+    if (backend_failed || !stopped) {
+        std::string message =
+            "The audio backend failed during recording. The finalized WAV may be incomplete and was left at: " +
+            path_for_diagnostic(recording.value().output_file) +
+            ". The take was not imported into the project.";
+        if (!stopped) {
+            message += " Audio shutdown also reported: " + stopped.error().message;
+        }
+        return Result::failure(
+            backend_failed ? core::ErrorCode::Backend : stopped.error().code,
+            std::move(message));
     }
     if (recording.value().frame_count == 0U) {
         return Result::failure(

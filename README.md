@@ -51,7 +51,7 @@ The smoke target is opt-in and requires a Windows machine with an active output 
 
 ## Validation record
 
-Catch2 now includes regression coverage for the offline WAV exporter and the parametric EQ, including project-schema migration and integrated EQ/compressor signal-path and application-level save/reopen coverage. The current suite has not been confirmed as a complete passing run. The latest Foundation CI run after the EQ/schema integration failed in both Windows/MSVC and Linux/POSIX jobs; the technical causes remain undiagnosed because usable job logs are unavailable.
+Catch2 now includes regression coverage for the offline WAV exporter and the parametric EQ, including project-schema migration and integrated EQ/compressor signal-path and application-level save/reopen coverage. The current suite has not been confirmed as a complete passing run. The latest Foundation CI run for compressor persistence, [run #48980774722](https://github.com/TZXOmniCore/VM-SOUND/actions/runs/48980774722), failed in both Windows/MSVC and Linux/POSIX jobs. Both log downloads returned 404 BlobNotFound, so the technical causes remain undiagnosed.
 
 See [docs/STATUS.md](docs/STATUS.md) and [docs/STATUS_ACTIVE_BRANCHES.md](docs/STATUS_ACTIVE_BRANCHES.md) for the evidence-based status.
 

@@ -190,6 +190,6 @@ This is DSP and project/session integration only. No equalizer GUI, response-cur
 - `AudioApplication` exposes compressor settings by stable track ID; accepted edits update the live DSP and the in-memory project model.
 - Project schema 6 persists compressor enable, threshold, ratio, attack, release, knee and makeup gain. Schemas 1–5 migrate to a disabled neutral compressor. Validation rejects non-finite and out-of-range parameters.
 - Added seven compressor DSP tests, three codec/migration/validation tests, one graph restoration test and one application save/reopen test. They are registered in CMake but have not been confirmed passing.
-- Full MSVC and CTest approval remains unavailable; recent Actions runs fail both jobs and log downloads return 404 BlobNotFound.
+- Full MSVC and CTest approval remains unavailable; run #48980774722 for compressor persistence failed both jobs and log downloads return 404 BlobNotFound.
 
 This does not yet include a compressor GUI, per-parameter automation, sidechain routing, or hardware-verified audio.

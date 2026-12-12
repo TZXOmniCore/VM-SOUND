@@ -25,7 +25,7 @@ Last updated: 2026-12-12
 | Waveform | Em desenvolvimento | Análise/cache/viewport/geometry; painter GUI ainda ausente |
 | Diagnóstico WASAPI | Em desenvolvimento | Classificação assíncrona e notificação de endpoint; hardware ainda não validado |
 | Exportação WAV | Em desenvolvimento | Renderizador offline integrado: PCM 16/24/32 e Float32, progresso, cancelamento e publicação atômica; falta build/teste integrado e conexão à GUI |
-| Gravação | Em desenvolvimento | Captura WASAPI opcional em duplex; enumeração separada de endpoints, IDs pela fábrica, resampler sinc polifásico Blackman (64–2048 taps) com ajuste de deriva de relógio e smoke tool de métricas. Falha/underflow impede importação de take incompleto. Falta executar em microfone físico, UI de endpoint, monitoramento/arm/punch e GUI |
+| Gravação | Em desenvolvimento | Captura WASAPI opcional em duplex; enumeração separada de endpoints, IDs pela fábrica, resampler sinc polifásico Blackman (64–2048 taps) com ajuste de deriva, rejeição de FIFO underflow/overflow e DATA_DISCONTINUITY, e smoke tool de métricas. Falha impede importação de take incompleto. Falta executar em microfone físico, UI de endpoint, monitoramento/arm/punch e GUI |
 | Interface desktop | Não iniciado | Layout existente ainda não conectado |
 | Executável de produto | Não iniciado | Não existe ainda `VM SOUND.exe` para usuário final |
 | Instalador | Não iniciado | Não existe ainda `VM-SOUND-Setup.exe` |

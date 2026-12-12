@@ -773,9 +773,12 @@ struct WasapiRenderBackend::Impl final {
                 packet_frames <= resources.input_ring_capacity_frames;
 
             if ((packet_flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) != 0U) {
-                // A discontinuity invalidates the previous time relationship.
-                // Reset the FIFO and FIR history to silence before this packet.
-                reset_capture_fifo(resources);
+                // A discontinuity means the captured timeline has a missing or
+                // unknown interval. Do not silently bridge it and later publish
+                // a take that appears continuous.
+                packet_valid = false;
+                report_runtime_failure(
+                    "WASAPI capture reported DATA_DISCONTINUITY; the take cannot be treated as gap-free.");
             }
 
             if (packet_valid) {
@@ -825,22 +828,6 @@ struct WasapiRenderBackend::Impl final {
         }
     }
 
-    void reset_capture_fifo(WorkerResources& resources) noexcept {
-        const auto history_frames = resources.capture_resampler.left_taps();
-        const auto channels =
-            static_cast<std::size_t>(resources.capture_channel_count);
-        resources.input_ring_read_frame = 0U;
-        resources.input_ring_write_frame =
-            history_frames % resources.input_ring_capacity_frames;
-        resources.input_ring_frames = history_frames;
-        resources.input_ring_read_phase = static_cast<double>(history_frames);
-
-        for (std::size_t frame = 0U; frame < history_frames; ++frame) {
-            for (std::size_t channel = 0U; channel < channels; ++channel) {
-                resources.input_ring_storage[frame * channels + channel] = 0.0F;
-            }
-        }
-    }
 
     [[nodiscard]] bool prepare_callback_input(
         WorkerResources& resources,

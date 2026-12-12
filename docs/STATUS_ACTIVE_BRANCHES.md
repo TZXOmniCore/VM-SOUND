@@ -323,3 +323,16 @@ Validation boundary:
 - CI run **#49026205430** / **#514** for commit \`f15282d\` failed both MSVC x64 and Linux jobs; both job logs returned \`404 BlobNotFound\`. No compiler or test failure details were available.
 - The new tests are registered but not confirmed passing. The helper has not been built in this environment, and no Windows hardware validation has been run.
 - The algorithm's unit checks do not establish actual endpoint synchronization, latency, stability under long-running drift, or sound quality on physical devices. The opt-in \`vmsound_wasapi_capture_smoke.exe\` remains the next hardware validation step.
+
+
+## Capture discontinuity fail-closed policy — main continuation (2026-12-12)
+
+Follow-up to \`f15282d\`:
+- WASAPI capture packets marked \`AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY\` now cause a runtime backend failure instead of resetting the FIFO and continuing.
+- This policy prevents the application from silently dropping a device-time interval and then registering a shortened or apparently continuous take in the project timeline.
+- The normal recording error path detaches the capture sink, preserves the finalized WAV for recovery and refuses project insertion when the backend reports failure.
+- The unused FIFO reset helper was removed after discontinuities became terminal for the active capture session.
+
+Validation remains unchanged:
+- Latest Foundation CI run **#49026205430** / **#514** failed both jobs; both job-log downloads returned \`404 BlobNotFound\`. The cause is unknown.
+- This fail-closed adjustment is code-reviewed against the existing application failure lifecycle but has not received a successful Windows build, CTest run or microphone hardware validation.

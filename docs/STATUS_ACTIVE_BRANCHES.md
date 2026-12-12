@@ -244,3 +244,23 @@ Validation and remaining limits:
 - The capture path is opt-in through \`AudioDeviceConfig::input_channels\`. The current product factory uses the default Windows capture endpoint; there is no GUI endpoint selector or independent capture device enumeration UI yet.
 - Input is limited to mono/stereo. Mismatched input/output sample rates are rejected; no asynchronous sample-rate conversion, channel remapping, ASIO capture, loopback mode, monitoring controls, record-arm, punch-in/out, input metering UI or recording GUI is included.
 - Existing project take finalization inserts the WAV as an asset/region and saves the project. This WASAPI commit does not add desktop UI, executable packaging or installer.
+
+
+## Capture endpoint discovery and take integrity — main continuation (2026-12-12)
+
+Commits:
+- \`3b9218e\` — \`feat(platform): expose WASAPI capture endpoint discovery\`.
+- \`a0f8375\` — \`fix(app): align capture endpoint factory declaration\`; the capture endpoint parameter belongs to \`create_default_for_project()\`, not \`create_for_project()\`.
+- \`978d500\` — \`fix(recording): reject takes after backend runtime failure\`.
+
+Integrated changes:
+- \`WasapiRenderBackend::enumerate_capture_devices()\` complements output-device enumeration and marks the current eConsole default capture endpoint.
+- The platform factory now accepts separate render and capture endpoint IDs. \`AudioApplication::create_default()\` and \`create_default_for_project()\` forward both IDs; the ordinary \`create_for_project()\` API remains unchanged.
+- Capture remains opt-in through \`AudioDeviceConfig::input_channels\`; zero channels preserve the prior render-only behavior.
+- If the backend enters its runtime-failed state during a take, finalization preserves the WAV at its requested destination for recovery, returns a backend error and refuses to import it into the project timeline as a complete take.
+- Diagnostic file paths are rendered as UTF-8 with a non-throwing fallback so a path conversion failure cannot escape lifecycle/error handling.
+- Added a fake-backend integration test that reports a runtime failure during a take and verifies that the standalone WAV is preserved while the project has no new media asset or timeline region.
+
+Validation:
+- CI run **#49024979175** / **#510** for the factory API change failed both jobs; both logs returned \`404 BlobNotFound\`. The signature correction \`a0f8375\` has the same CI run because it followed the initial API commit; the subsequent take-integrity commit \`978d500\` has no associated workflow run.
+- These tests are registered but no passing build or test execution is established. Windows endpoint enumeration, hardware capture, long-running clock stability and actual device-loss recovery remain unverified.

@@ -17,7 +17,7 @@ Integrated source APIs currently cover:
 - Timeline layout/hit-test geometry and waveform analysis, viewport and draw geometry.
 - Hardened project persistence/path handling, bounded JSON preflight and PCM extensible valid-bit conversion.
 - WASAPI asynchronous failure classification, endpoint-change notification and negotiated-format/health queries.
-- Optional WASAPI capture input (mono/stereo) serviced with render on one COM worker, packet draining through `IAudioCaptureClient`, interleaved PCM-to-planar-float conversion and bounded FIFO clock-drift correction; project recording can import a completed take onto a timeline track.
+- Optional WASAPI capture input (mono/stereo) serviced with render on one COM worker, packet draining through `IAudioCaptureClient`, interleaved PCM-to-planar-float conversion and bounded FIFO clock-drift correction. The platform API enumerates input devices and the default-backend factory accepts separate render/capture endpoint IDs; project recording can import a completed take onto a timeline track. If the backend fails during capture, the WAV is preserved as a recovery file but is not registered as a complete timeline take.
 
 These are integrated code paths, not a claim that the complete product workflow has passed a Windows end-to-end test.
 
@@ -25,7 +25,7 @@ These are integrated code paths, not a claim that the complete product workflow 
 
 - Desktop GUI and the supplied VM SOUND workspace layout.
 - A user-facing executable named `VM SOUND.exe`.
-- A verified end-to-end recording experience: WASAPI capture code is now integrated, and the project API can finalize a take, import it as media, place a timeline region and save the project. Hardware validation, user-facing capture-device selection, monitoring/record-arm controls and the recording UI are still pending. Input/output sample rates must currently match; the backend rejects mismatched pairs rather than resampling.
+- A verified end-to-end recording experience: WASAPI capture code is now integrated, and the project API can finalize a take, import it as media, place a timeline region and save the project. Hardware validation, a visual capture-device picker, monitoring/record-arm controls and the recording UI are still pending. Input/output sample rates must currently match; the backend rejects mismatched pairs rather than resampling.
 - A complete GUI export/recording workflow (the offline WAV export core is integrated; Windows build/test validation and UI wiring remain pending).
 - Installer `VM-SOUND-Setup.exe`, shortcuts and uninstaller.
 - Effect rack, VST3 host, AI separation, Voice Lab, spatial audio and mastering.
@@ -53,7 +53,7 @@ The smoke target is opt-in and requires a Windows machine with an active output 
 
 ## Validation record
 
-Catch2 includes registered regression coverage for the WAV recorder queue/file format, graph input tap and AudioApplication recording API with a simulated capture-capable backend. These tests have not been confirmed passing. The latest Foundation CI run for WASAPI duplex capture, [run #49024523253](https://github.com/TZXOmniCore/VM-SOUND/actions/runs/49024523253), failed in both Windows/MSVC and Linux/POSIX jobs. Both log downloads returned 404 BlobNotFound, so the technical causes remain undiagnosed. Recorder, PCM-capture-conversion and endpoint-notification tests are registered but not confirmed as executed or passing. No real microphone hardware test has been performed.
+Catch2 includes registered regression coverage for the WAV recorder queue/file format, graph input tap and AudioApplication recording API with a simulated capture-capable backend. These tests have not been confirmed passing. The latest Foundation CI run for capture-endpoint factory integration, [run #49024979175](https://github.com/TZXOmniCore/VM-SOUND/actions/runs/49024979175), failed in both Windows/MSVC and Linux/POSIX jobs. Both log downloads returned 404 BlobNotFound, so the technical causes remain undiagnosed. Recorder, capture-converter, endpoint-notification and backend-failure regression tests are registered but not confirmed passing. No real microphone hardware test has been performed.
 
 See [docs/STATUS.md](docs/STATUS.md) and [docs/STATUS_ACTIVE_BRANCHES.md](docs/STATUS_ACTIVE_BRANCHES.md) for the evidence-based status.
 

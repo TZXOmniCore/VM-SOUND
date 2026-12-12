@@ -1901,12 +1901,17 @@ WasapiRenderBackend::WasapiRenderBackend(
 
 WasapiRenderBackend::~WasapiRenderBackend() { shutdown(); }
 
-Result<std::vector<WasapiDeviceInfo>> WasapiRenderBackend::enumerate_output_devices() {
+namespace {
+
+[[nodiscard]] Result<std::vector<WasapiDeviceInfo>> enumerate_wasapi_devices(
+    EDataFlow flow,
+    const char* device_kind) {
     try {
         ComApartment apartment;
         if (!apartment.usable()) {
             return Result<std::vector<WasapiDeviceInfo>>::failure(
-                ErrorCode::Backend, describe_hresult("CoInitializeEx", apartment.result));
+                ErrorCode::Backend,
+                describe_hresult("CoInitializeEx", apartment.result));
         }
 
         ComPtr<IMMDeviceEnumerator> enumerator;
@@ -1914,32 +1919,36 @@ Result<std::vector<WasapiDeviceInfo>> WasapiRenderBackend::enumerate_output_devi
             __uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&enumerator));
         if (FAILED(result)) {
             return Result<std::vector<WasapiDeviceInfo>>::failure(
-                ErrorCode::Backend, describe_hresult("CoCreateInstance(MMDeviceEnumerator)", result));
+                ErrorCode::Backend,
+                describe_hresult("CoCreateInstance(MMDeviceEnumerator)", result));
         }
         if (!enumerator) {
             return Result<std::vector<WasapiDeviceInfo>>::failure(
                 ErrorCode::Backend,
-                "CoCreateInstance(MMDeviceEnumerator) succeeded but returned a null interface.");
+                "CoCreateInstance(MMDeviceEnumerator) returned a null interface.");
         }
 
         ComPtr<IMMDeviceCollection> collection;
-        result = enumerator->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &collection);
+        result = enumerator->EnumAudioEndpoints(
+            flow, DEVICE_STATE_ACTIVE, &collection);
         if (FAILED(result)) {
             return Result<std::vector<WasapiDeviceInfo>>::failure(
-                ErrorCode::Backend, describe_hresult("IMMDeviceEnumerator::EnumAudioEndpoints", result));
+                ErrorCode::Backend,
+                describe_hresult("IMMDeviceEnumerator::EnumAudioEndpoints", result));
         }
         if (!collection) {
             return Result<std::vector<WasapiDeviceInfo>>::failure(
                 ErrorCode::Backend,
-                "IMMDeviceEnumerator::EnumAudioEndpoints succeeded but returned a null collection.");
+                "IMMDeviceEnumerator::EnumAudioEndpoints returned a null collection.");
         }
 
-        const auto default_id = default_audio_device_id(enumerator.Get(), eRender);
+        const auto default_id = default_audio_device_id(enumerator.Get(), flow);
         UINT count = 0U;
         result = collection->GetCount(&count);
         if (FAILED(result)) {
             return Result<std::vector<WasapiDeviceInfo>>::failure(
-                ErrorCode::Backend, describe_hresult("IMMDeviceCollection::GetCount", result));
+                ErrorCode::Backend,
+                describe_hresult("IMMDeviceCollection::GetCount", result));
         }
 
         std::vector<WasapiDeviceInfo> devices;
@@ -1954,24 +1963,44 @@ Result<std::vector<WasapiDeviceInfo>> WasapiRenderBackend::enumerate_output_devi
             if (FAILED(id_result) || !owned_id) continue;
 
             std::wstring id(owned_id.get());
-            devices.push_back(WasapiDeviceInfo{id, device_friendly_name(device.Get(), id), id == default_id});
+            devices.push_back(WasapiDeviceInfo{
+                id,
+                device_friendly_name(device.Get(), id),
+                id == default_id
+            });
         }
 
         return Result<std::vector<WasapiDeviceInfo>>::success(std::move(devices));
     } catch (const std::bad_alloc&) {
         return Result<std::vector<WasapiDeviceInfo>>::failure(
             ErrorCode::Internal,
-            "Insufficient memory to enumerate WASAPI output devices.");
+            std::string("Insufficient memory to enumerate WASAPI ") +
+                device_kind + " devices.");
     } catch (const std::exception& exception) {
         return Result<std::vector<WasapiDeviceInfo>>::failure(
             ErrorCode::Backend,
-            std::string("Unable to enumerate WASAPI output devices: ") + exception.what());
+            std::string("Unable to enumerate WASAPI ") + device_kind +
+                " devices: " + exception.what());
     } catch (...) {
         return Result<std::vector<WasapiDeviceInfo>>::failure(
             ErrorCode::Backend,
-            "Unable to enumerate WASAPI output devices due to an unknown exception.");
+            std::string("Unable to enumerate WASAPI ") + device_kind +
+                " devices due to an unknown exception.");
     }
 }
+
+} // namespace
+
+Result<std::vector<WasapiDeviceInfo>>
+WasapiRenderBackend::enumerate_output_devices() {
+    return enumerate_wasapi_devices(eRender, "output");
+}
+
+Result<std::vector<WasapiDeviceInfo>>
+WasapiRenderBackend::enumerate_capture_devices() {
+    return enumerate_wasapi_devices(eCapture, "capture");
+}
+
 
 Result<void> WasapiRenderBackend::initialize(
     const AudioDeviceConfig& config, AudioCallback callback, void* user_data) {

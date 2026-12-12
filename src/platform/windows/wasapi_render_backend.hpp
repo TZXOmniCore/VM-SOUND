@@ -29,6 +29,7 @@ public:
     WasapiRenderBackend& operator=(const WasapiRenderBackend&) = delete;
 
     [[nodiscard]] static core::Result<std::vector<WasapiDeviceInfo>> enumerate_output_devices();
+    [[nodiscard]] static core::Result<std::vector<WasapiDeviceInfo>> enumerate_capture_devices();
 
     [[nodiscard]] core::Result<void> initialize(
         const AudioDeviceConfig& config, AudioCallback callback, void* user_data) override;

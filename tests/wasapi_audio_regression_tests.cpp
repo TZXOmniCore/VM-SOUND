@@ -2159,3 +2159,18 @@ TEST_CASE("WASAPI regression — capture PCM conversion deinterleaves Float32, P
             {PcmEncoding::Signed16, 2U, 16U}, outputs, 1U));
     }
 }
+
+
+TEST_CASE("WASAPI regression — platform audio factory accepts distinct render and capture endpoint IDs") {
+    const auto result = vmsound::platform::create_default_audio_backend(
+        L"VM-SOUND-TEST-RENDER-ENDPOINT",
+        L"VM-SOUND-TEST-CAPTURE-ENDPOINT");
+#ifdef _WIN32
+    REQUIRE(result);
+    REQUIRE(result.value() != nullptr);
+    REQUIRE(dynamic_cast<vmsound::audio::WasapiRenderBackend*>(result.value().get()) != nullptr);
+#else
+    REQUIRE_FALSE(result);
+    REQUIRE(result.error().code == vmsound::core::ErrorCode::Backend);
+#endif
+}

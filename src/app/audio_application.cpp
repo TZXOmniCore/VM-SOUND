@@ -140,7 +140,8 @@ core::Result<std::unique_ptr<AudioApplication>> AudioApplication::create(
 core::Result<std::unique_ptr<AudioApplication>> AudioApplication::create_default(
     std::unique_ptr<audio::IAudioProcessor> processor,
     audio::AudioDeviceConfig config,
-    std::wstring endpoint_id) {
+    std::wstring endpoint_id,
+    std::wstring capture_endpoint_id) {
     if (!processor) {
         return core::Result<std::unique_ptr<AudioApplication>>::failure(
             core::ErrorCode::InvalidArgument,
@@ -152,7 +153,8 @@ core::Result<std::unique_ptr<AudioApplication>> AudioApplication::create_default
             "Audio application configuration is invalid.");
     }
 
-    auto backend = platform::create_default_audio_backend(std::move(endpoint_id));
+    auto backend = platform::create_default_audio_backend(
+        std::move(endpoint_id), std::move(capture_endpoint_id));
     if (!backend) {
         return core::Result<std::unique_ptr<AudioApplication>>::failure(
             backend.error().code, backend.error().message);
@@ -246,14 +248,16 @@ core::Result<std::unique_ptr<AudioApplication>> AudioApplication::create_default
     audio::AudioDeviceConfig config,
     std::wstring endpoint_id,
     audio::AudioDecodeOptions decode_options,
-    std::size_t max_total_decoded_bytes) {
+    std::size_t max_total_decoded_bytes,
+    std::wstring capture_endpoint_id) {
     if (!config.is_valid()) {
         return core::Result<std::unique_ptr<AudioApplication>>::failure(
             core::ErrorCode::InvalidArgument,
             "Audio application configuration is invalid.");
     }
 
-    auto backend = platform::create_default_audio_backend(std::move(endpoint_id));
+    auto backend = platform::create_default_audio_backend(
+        std::move(endpoint_id), std::move(capture_endpoint_id));
     if (!backend) {
         return core::Result<std::unique_ptr<AudioApplication>>::failure(
             backend.error().code, backend.error().message);
@@ -314,8 +318,8 @@ core::Result<void> AudioApplication::start_audio_recording(
     if (config.input_channels == 0U) {
         return core::Result<void>::failure(
             core::ErrorCode::Backend,
-            "The active audio backend exposes no capture input. The current Windows "
-            "WASAPI renderer is output-only; a capture-capable backend is required.");
+            "The active audio configuration has no capture input channels. Recreate the "
+            "application with input_channels set to one or two and a capture-capable endpoint.");
     }
     if (config.input_channels > audio::AudioInputRecorder::maximum_channels ||
         config.sample_rate < 8000.0 || config.sample_rate > 384000.0 ||

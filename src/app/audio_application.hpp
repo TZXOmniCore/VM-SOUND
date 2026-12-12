@@ -34,10 +34,13 @@ public:
         std::unique_ptr<audio::IAudioProcessor> processor,
         audio::AudioDeviceConfig config);
 
+    // Endpoint IDs are independently selected for render and capture. Capture
+    // is activated only when config.input_channels is nonzero.
     [[nodiscard]] static core::Result<std::unique_ptr<AudioApplication>> create_default(
         std::unique_ptr<audio::IAudioProcessor> processor,
         audio::AudioDeviceConfig config,
-        std::wstring endpoint_id = {});
+        std::wstring endpoint_id = {},
+        std::wstring capture_endpoint_id = {});
 
     [[nodiscard]] static core::Result<std::unique_ptr<AudioApplication>> create_for_project(
         std::unique_ptr<audio::IAudioDeviceBackend> backend,
@@ -45,7 +48,8 @@ public:
         audio::AudioDeviceConfig config,
         audio::AudioDecodeOptions decode_options = {},
         std::size_t max_total_decoded_bytes =
-            projects::ProjectMediaAssetLoader::default_max_total_decoded_bytes);
+            projects::ProjectMediaAssetLoader::default_max_total_decoded_bytes,
+        std::wstring capture_endpoint_id = {});
 
     [[nodiscard]] static core::Result<std::unique_ptr<AudioApplication>> create_default_for_project(
         const std::filesystem::path& project_file,

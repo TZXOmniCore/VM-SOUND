@@ -215,3 +215,32 @@ Integration boundary:
 - `stop_audio_recording()` still supports a standalone WAV take. `stop_audio_recording_to_track()` provides the integrated API path: it validates before media copying, imports the WAV, adds a timeline region and saves the project. Record-arm/monitor controls, punch/loop recording and a GUI recording workflow are not implemented.
 - The queue is bounded and 4 GiB RIFF/WAV-limited; RF64, crash recovery and power-loss durability are not included.
 - The new Catch2 tests are registered but have not been confirmed passing. Foundation CI run #48999968062 (#506) for commit `eab8b88` failed both MSVC x64 and Linux jobs; both job-log downloads returned 404 BlobNotFound, leaving the cause unknown. No successful build or CTest result is confirmed for this recording integration.
+
+
+## WASAPI input capture and duplex render — main continuation (2026-12-12)
+
+Commit: \`3aa46c2\` — \`feat(windows): add WASAPI input capture to duplex audio worker\`.
+
+Integrated files:
+- \`src/platform/windows/wasapi_render_backend.cpp/.hpp\`
+- \`src/platform/windows/wasapi_endpoint_notifications.hpp\`
+- \`src/audio/pcm_conversion.cpp\`
+- \`tests/wasapi_audio_regression_tests.cpp\`
+
+Implementation:
+- The Windows backend now accepts optional capture-channel configuration (one or two channels) while preserving the existing output-only path when \`input_channels == 0\`.
+- The default capture endpoint is resolved independently from the render endpoint. The backend constructor also accepts an optional capture endpoint ID; the product-facing default factory currently uses the Windows default capture endpoint.
+- Capture and rendering clients are initialized and serviced by the same COM worker thread. The worker waits on stop, capture and render events when capture is enabled; output-only mode still waits on only stop/render events.
+- Capture uses \`IAudioCaptureClient\`. The worker drains all available packets, pairs each successful \`GetBuffer\` with \`ReleaseBuffer\` on the same thread, handles silent packets and discontinuity flags, and reports packet/FIFO failures as backend runtime errors.
+- A bounded preallocated packet buffer and input FIFO convert interleaved Float32/PCM16/PCM24/PCM32 into planar float data. The input callback planes are preallocated before starting the clients.
+- Render blocks read the input FIFO using linear interpolation and a small bounded occupancy correction to account for independent capture/render clock drift. No capture-thread file writes or allocations were introduced; the application recorder remains the separate disk worker.
+- Capture endpoint default-device notifications now join render endpoint notifications, so a default capture change is reflected in the existing lock-free device-change state.
+- Capture format negotiation requires the requested channel count and nominal sample rate to match the active render format. It fails initialization rather than silently misaligning streams. A general-purpose asynchronous sample-rate converter for mismatched devices is not included.
+- Added pure conversion regression coverage for Float32 stereo ordering/non-finite input, PCM16/PCM24 signed extrema, left-aligned valid bits and invalid buffer/format parameters, plus default-capture endpoint-notification filtering.
+
+Validation and remaining limits:
+- The commit is integrated in \`main\`, but the corresponding Foundation CI run **#49024523253** / **#508** failed both MSVC x64 and Linux jobs. Both job log downloads returned \`404 BlobNotFound\`; the technical cause is unknown.
+- The helper converter and WASAPI implementation have not been confirmed by a complete MSVC build/CTest run. The Windows-only capture branch cannot be compiled by the Linux job; actual microphone hardware and full-duplex drift have not been tested.
+- The capture path is opt-in through \`AudioDeviceConfig::input_channels\`. The current product factory uses the default Windows capture endpoint; there is no GUI endpoint selector or independent capture device enumeration UI yet.
+- Input is limited to mono/stereo. Mismatched input/output sample rates are rejected; no asynchronous sample-rate conversion, channel remapping, ASIO capture, loopback mode, monitoring controls, record-arm, punch-in/out, input metering UI or recording GUI is included.
+- Existing project take finalization inserts the WAV as an asset/region and saves the project. This WASAPI commit does not add desktop UI, executable packaging or installer.

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "audio/audio_runtime_service.hpp"
+#include "audio/audio_input_recorder.hpp"
 #include "audio/stereo_compressor.hpp"
 #include "audio/waveform_analysis_service.hpp"
 #include "audio/waveform_viewport.hpp"
@@ -61,6 +62,10 @@ public:
 
     [[nodiscard]] core::Result<void> start();
     [[nodiscard]] core::Result<void> stop();
+    [[nodiscard]] core::Result<void> start_audio_recording(
+        const std::filesystem::path& destination);
+    [[nodiscard]] core::Result<audio::AudioRecordingResult> stop_audio_recording();
+    [[nodiscard]] bool is_recording() const noexcept;
     [[nodiscard]] core::Result<void> save_project();
     // Renders an immutable snapshot of the active project to WAV without
     // taking over or stopping the live WASAPI playback engine.
@@ -256,6 +261,8 @@ private:
 
     core::Application application_;
     std::shared_ptr<audio::AudioRuntimeService> audio_service_;
+    audio::AudioGraphProcessor* graph_processor_{nullptr}; // Non-owning; owned by audio_service_.
+    std::unique_ptr<audio::AudioInputRecorder> input_recorder_;
     audio::MixerChannel* master_mixer_{nullptr}; // Owned by the runtime graph.
 
     // Declared after the runtime service and destroyed before it. The app

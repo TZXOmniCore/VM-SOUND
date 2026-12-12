@@ -766,6 +766,11 @@ core::Result<void> AudioApplication::rebuild_project_session(
             core::ErrorCode::InvalidState,
             "Stop the application and audio engine before editing timeline regions.");
     }
+    if (input_recorder_ && input_recorder_->has_session()) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "Finalize the active recording before rebuilding the project audio graph.");
+    }
 
     try {
         const auto validation = projects::ProjectCodec::validate(document);
@@ -791,6 +796,7 @@ core::Result<void> AudioApplication::rebuild_project_session(
         }
 
         auto graph = std::move(runtime_graph).value();
+        auto* replacement_graph = graph.processor.get();
 
         // Stage all potentially allocating state before destroying the old
         // engine/processor. Only non-throwing swaps remain after replacement.
@@ -821,6 +827,7 @@ core::Result<void> AudioApplication::rebuild_project_session(
         decoded_assets_.swap(replacement_assets);
         runtime_tracks_.swap(replacement_tracks);
         master_mixer_ = replacement_master;
+        graph_processor_ = replacement_graph;
         waveform_session_generation_ = allocate_waveform_session_generation();
         return core::Result<void>::success();
     } catch (const std::exception& exception) {

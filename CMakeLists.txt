@@ -99,6 +99,7 @@ if(VMSOUND_BUILD_TESTS)
         tests/project_audio_graph_tests.cpp
         tests/project_media_asset_loader_tests.cpp
         tests/project_application_tests.cpp
+        tests/audio_application_recording_tests.cpp
         tests/aiff_decoder_tests.cpp
         tests/sha256_tests.cpp
         tests/waveform_cache_tests.cpp

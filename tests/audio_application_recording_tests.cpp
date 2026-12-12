@@ -1,0 +1,131 @@
+#include "app/audio_application.hpp"
+#include "projects/project_store.hpp"
+#include "support/temporary_directory.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <stdexcept>
+
+namespace {
+
+class CaptureTestBackend final : public vmsound::audio::IAudioDeviceBackend {
+public:
+    vmsound::core::Result<void> initialize(
+        const vmsound::audio::AudioDeviceConfig& config,
+        vmsound::audio::AudioCallback callback,
+        void* user_data) override {
+        config_ = config;
+        callback_ = callback;
+        user_data_ = user_data;
+        return vmsound::core::Result<void>::success();
+    }
+
+    vmsound::core::Result<void> start() override {
+        running_ = true;
+        return vmsound::core::Result<void>::success();
+    }
+
+    vmsound::core::Result<void> stop() override {
+        running_ = false;
+        return vmsound::core::Result<void>::success();
+    }
+
+    void shutdown() noexcept override { running_ = false; }
+
+    void emit(
+        const float* const* inputs,
+        float* const* outputs,
+        std::uint32_t frames) noexcept {
+        if (!running_ || callback_ == nullptr) return;
+        callback_(
+            user_data_,
+            {inputs, outputs, config_.input_channels,
+             config_.output_channels, frames});
+    }
+
+private:
+    vmsound::audio::AudioDeviceConfig config_{};
+    vmsound::audio::AudioCallback callback_{nullptr};
+    void* user_data_{nullptr};
+    bool running_{false};
+};
+
+[[nodiscard]] std::filesystem::path create_empty_recording_project(
+    const std::filesystem::path& root) {
+    vmsound::projects::ProjectDocument document;
+    document.id = "recording-project";
+    document.name = "Recording Project";
+    document.settings.sample_rate = 48000U;
+    document.tracks.push_back({
+        "input-track", "Input", 0.0F, 0.0F, false, false, {}
+    });
+
+    const auto project_file = root / "Recording.vmsproj";
+    const auto saved = vmsound::projects::ProjectStore::save(
+        project_file, document);
+    if (!saved) throw std::runtime_error(saved.error().message);
+    return project_file;
+}
+
+} // namespace
+
+TEST_CASE("AudioApplication records capture buffers from a capture-capable backend") {
+    vmsound::test::TemporaryDirectory temporary("vmsound-recording-application");
+    const auto project_file = create_empty_recording_project(temporary.path());
+    const auto destination = temporary.path() / "Take.wav";
+
+    auto backend = std::make_unique<CaptureTestBackend>();
+    auto* backend_view = backend.get();
+    auto opened = vmsound::app::AudioApplication::create_for_project(
+        std::move(backend),
+        project_file,
+        vmsound::audio::AudioDeviceConfig{48000.0, 16U, 2U, 2U});
+    REQUIRE(opened);
+    auto application = std::move(opened).value();
+
+    REQUIRE(application->start());
+    REQUIRE_FALSE(application->is_recording());
+    REQUIRE(application->start_audio_recording(destination));
+    REQUIRE(application->is_recording());
+
+    const std::array<float, 4U> left{0.1F, 0.2F, 0.3F, 0.4F};
+    const std::array<float, 4U> right{-0.1F, -0.2F, -0.3F, -0.4F};
+    const float* inputs[]{left.data(), right.data()};
+    std::array<float, 4U> output_left{};
+    std::array<float, 4U> output_right{};
+    float* outputs[]{output_left.data(), output_right.data()};
+    backend_view->emit(inputs, outputs, 4U);
+
+    const auto result = application->stop_audio_recording();
+    REQUIRE(result);
+    REQUIRE_FALSE(application->is_recording());
+    REQUIRE(result.value().sample_rate == 48000U);
+    REQUIRE(result.value().channel_count == 2U);
+    REQUIRE(result.value().frame_count == 4U);
+    REQUIRE(std::filesystem::is_regular_file(destination));
+    REQUIRE(application->stop());
+}
+
+TEST_CASE("AudioApplication rejects recording when the device exposes no capture input") {
+    vmsound::test::TemporaryDirectory temporary("vmsound-recording-no-input");
+    const auto project_file = create_empty_recording_project(temporary.path());
+
+    auto opened = vmsound::app::AudioApplication::create_for_project(
+        std::make_unique<CaptureTestBackend>(),
+        project_file,
+        vmsound::audio::AudioDeviceConfig{48000.0, 16U, 0U, 2U});
+    REQUIRE(opened);
+    auto application = std::move(opened).value();
+    REQUIRE(application->start());
+
+    const auto result = application->start_audio_recording(
+        temporary.path() / "NoInput.wav");
+    REQUIRE_FALSE(result);
+    REQUIRE(result.error().code == vmsound::core::ErrorCode::Backend);
+    REQUIRE_FALSE(application->is_recording());
+    REQUIRE(application->stop());
+}

@@ -33,6 +33,7 @@ add_library(vmsound_core
     src/audio/audio_runtime_service.cpp
     src/audio/audio_input_recorder.cpp
     src/audio/pcm_conversion.cpp
+    src/audio/polyphase_sinc_resampler.cpp
     src/audio/wav_decoder.cpp
     src/audio/aiff_decoder.cpp
     src/audio/audio_file_decoder.cpp
@@ -115,6 +116,7 @@ if(VMSOUND_BUILD_TESTS)
         tests/waveform_analysis_service_tests.cpp
         tests/audio_tests.cpp
         tests/wasapi_audio_regression_tests.cpp
+        tests/polyphase_sinc_resampler_tests.cpp
         tests/project_security_regression_tests.cpp
         tests/stereo_mixer_tests.cpp
         tests/parametric_equalizer_tests.cpp

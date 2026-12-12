@@ -7,6 +7,7 @@
 #include "platform/windows/wasapi_buffer_lifecycle.hpp"
 #include "platform/windows/wasapi_endpoint_notifications.hpp"
 #include "audio/pcm_conversion.hpp"
+#include "audio/polyphase_sinc_resampler.hpp"
 
 #include <Windows.h>
 #include <audioclient.h>
@@ -276,7 +277,10 @@ struct WasapiRenderBackend::Impl final {
         std::vector<const float*> input_callback_channel_views;
         std::vector<float*> input_callback_channel_pointers;
         std::vector<float> input_ring_storage;
+        PolyphaseSincResampler capture_resampler;
         std::size_t input_ring_capacity_frames{0U};
+        std::size_t input_ring_prefill_frames{0U};
+        std::size_t input_ring_target_frames{0U};
         std::size_t input_ring_read_frame{0U};
         std::size_t input_ring_write_frame{0U};
         std::size_t input_ring_frames{0U};
@@ -770,11 +774,8 @@ struct WasapiRenderBackend::Impl final {
 
             if ((packet_flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) != 0U) {
                 // A discontinuity invalidates the previous time relationship.
-                // Drop queued pre-gap samples and restart from the new packet.
-                resources.input_ring_read_frame = 0U;
-                resources.input_ring_write_frame = 0U;
-                resources.input_ring_frames = 0U;
-                resources.input_ring_read_phase = 0.0;
+                // Reset the FIFO and FIR history to silence before this packet.
+                reset_capture_fifo(resources);
             }
 
             if (packet_valid) {
@@ -824,74 +825,95 @@ struct WasapiRenderBackend::Impl final {
         }
     }
 
-    void prepare_callback_input(
+    void reset_capture_fifo(WorkerResources& resources) noexcept {
+        const auto history_frames = resources.capture_resampler.left_taps();
+        const auto channels =
+            static_cast<std::size_t>(resources.capture_channel_count);
+        resources.input_ring_read_frame = 0U;
+        resources.input_ring_write_frame =
+            history_frames % resources.input_ring_capacity_frames;
+        resources.input_ring_frames = history_frames;
+        resources.input_ring_read_phase = static_cast<double>(history_frames);
+
+        for (std::size_t frame = 0U; frame < history_frames; ++frame) {
+            for (std::size_t channel = 0U; channel < channels; ++channel) {
+                resources.input_ring_storage[frame * channels + channel] = 0.0F;
+            }
+        }
+    }
+
+    [[nodiscard]] bool prepare_callback_input(
         WorkerResources& resources,
         UINT32 output_frames) noexcept {
         const auto channels =
             static_cast<std::size_t>(resources.capture_channel_count);
-        const auto target_frames = std::max<std::size_t>(
-            64U, static_cast<std::size_t>(resources.buffer_frames));
-        const double nominal_rate_ratio =
-            static_cast<double>(resources.active_capture_format()->nSamplesPerSec) /
-            static_cast<double>(resources.active_format()->nSamplesPerSec);
+        const auto source_step =
+            resources.capture_resampler.source_frames_per_output_frame();
+        const auto left_taps = resources.capture_resampler.left_taps();
+        const auto right_taps = resources.capture_resampler.right_taps();
 
         for (std::uint32_t frame = 0U; frame < output_frames; ++frame) {
-            if (resources.input_ring_frames < 2U) {
-                for (std::size_t channel = 0U; channel < channels; ++channel) {
-                    resources.input_callback_channel_pointers[channel][frame] = 0.0F;
-                }
-                continue;
+            if (resources.input_ring_read_phase <
+                static_cast<double>(left_taps)) {
+                return false;
             }
 
             const auto base_offset =
                 static_cast<std::size_t>(resources.input_ring_read_phase);
-            if (base_offset + 1U >= resources.input_ring_frames) {
-                for (std::size_t channel = 0U; channel < channels; ++channel) {
-                    resources.input_callback_channel_pointers[channel][frame] = 0.0F;
-                }
-                continue;
+            if (base_offset + right_taps >= resources.input_ring_frames) {
+                return false;
             }
 
             const double fraction =
                 resources.input_ring_read_phase -
                 static_cast<double>(base_offset);
-            const auto first_frame =
-                (resources.input_ring_read_frame + base_offset) %
-                resources.input_ring_capacity_frames;
-            const auto second_frame =
-                (first_frame + 1U) % resources.input_ring_capacity_frames;
+            const auto phase =
+                resources.capture_resampler.phase_index(fraction);
+            const auto* coefficients =
+                resources.capture_resampler.coefficients_for_phase(phase);
+            if (coefficients == nullptr) return false;
 
+            const auto first_offset = base_offset - left_taps;
             for (std::size_t channel = 0U; channel < channels; ++channel) {
-                const float first = resources.input_ring_storage[
-                    first_frame * channels + channel];
-                const float second = resources.input_ring_storage[
-                    second_frame * channels + channel];
+                double sum = 0.0;
+                for (std::size_t tap = 0U;
+                     tap < resources.capture_resampler.tap_count();
+                     ++tap) {
+                    const auto source_frame =
+                        (resources.input_ring_read_frame + first_offset + tap) %
+                        resources.input_ring_capacity_frames;
+                    const double sample = static_cast<double>(
+                        resources.input_ring_storage[source_frame * channels + channel]);
+                    sum += sample * static_cast<double>(coefficients[tap]);
+                }
+                if (!std::isfinite(sum)) return false;
+
+                const double float_limit =
+                    static_cast<double>(std::numeric_limits<float>::max());
                 resources.input_callback_channel_pointers[channel][frame] =
-                    first + (second - first) * static_cast<float>(fraction);
+                    static_cast<float>(std::clamp(sum, -float_limit, float_limit));
             }
 
-            // Independent render/capture clocks drift even when both streams
-            // share the same nominal sample rate. A bounded occupancy servo
-            // adjusts a linear interpolator to prevent unbounded FIFO growth.
+            // Independent capture/render clocks drift even when their nominal
+            // sample rates match. Correct only this small clock error; the sinc
+            // filter performs the actual nominal-rate conversion.
             const double occupancy_error =
                 (static_cast<double>(resources.input_ring_frames) -
-                 static_cast<double>(target_frames)) /
-                static_cast<double>(target_frames);
+                 static_cast<double>(resources.input_ring_target_frames)) /
+                static_cast<double>(resources.input_ring_target_frames);
             const double correction = std::clamp(
                 occupancy_error * 0.0005, -0.001, 0.001);
             resources.input_ring_read_phase +=
-                nominal_rate_ratio * (1.0 + correction);
+                source_step * (1.0 + correction);
         }
 
-        auto consumed_frames =
+        const auto center_after_block =
             static_cast<std::size_t>(resources.input_ring_read_phase);
-        if (resources.input_ring_frames > 0U) {
-            consumed_frames = std::min(
-                consumed_frames, resources.input_ring_frames - 1U);
-        } else {
-            consumed_frames = 0U;
-        }
+        const auto consumed_frames = center_after_block > left_taps
+            ? center_after_block - left_taps
+            : 0U;
         if (consumed_frames > 0U) {
+            if (consumed_frames >= resources.input_ring_frames) return false;
             resources.input_ring_read_frame =
                 (resources.input_ring_read_frame + consumed_frames) %
                 resources.input_ring_capacity_frames;
@@ -899,11 +921,19 @@ struct WasapiRenderBackend::Impl final {
             resources.input_ring_read_phase -=
                 static_cast<double>(consumed_frames);
         }
+        return true;
     }
 
     [[nodiscard]] bool render_one_buffer(WorkerResources& resources) {
         if (resources.capture_client && !drain_capture_packets(resources)) {
             return false;
+        }
+        // Wait for the FIR history, right-hand lookahead and one complete
+        // render block to be present. This avoids recording startup zeros
+        // simply because the capture endpoint has not delivered enough packets.
+        if (resources.capture_client &&
+            resources.input_ring_frames < resources.input_ring_prefill_frames) {
+            return true;
         }
 
         UINT32 padding = 0U;
@@ -954,8 +984,28 @@ struct WasapiRenderBackend::Impl final {
             std::fill_n(resources.output_channel_pointers[channel], frames_available, 0.0F);
         }
 
-        if (resources.capture_client) {
-            prepare_callback_input(resources, frames_available);
+        if (resources.capture_client &&
+            !prepare_callback_input(resources, frames_available)) {
+            HRESULT release_result = S_OK;
+            const bool release_succeeded = detail::release_wasapi_buffer(
+                true,
+                false,
+                [&](detail::WasapiBufferReleaseMode mode) {
+                    const DWORD flags = mode == detail::WasapiBufferReleaseMode::Silent
+                        ? AUDCLNT_BUFFERFLAGS_SILENT
+                        : 0U;
+                    release_result =
+                        resources.render_client->ReleaseBuffer(frames_available, flags);
+                    return SUCCEEDED(release_result);
+                });
+            report_runtime_failure(
+                release_succeeded
+                    ? "WASAPI capture FIFO underflowed before a complete resampled input block was ready."
+                    : describe_hresult(
+                        "IAudioRenderClient::ReleaseBuffer(capture FIFO underflow)",
+                        release_result),
+                release_succeeded ? E_UNEXPECTED : release_result);
+            return false;
         }
 
         if (callback != nullptr) {
@@ -1009,17 +1059,18 @@ struct WasapiRenderBackend::Impl final {
     }
 
     void render_loop(WorkerResources& resources) {
+        // Render is deliberately placed before capture in the wait array.
+        // When both auto-reset events are signaled, process a render deadline
+        // first and drain capture packets in render_one_buffer(). This avoids
+        // sustained capture notifications starving the output clock.
         HANDLE wait_handles[3]{
             resources.local_stop_event,
-            resources.capture_client
-                ? resources.local_capture_event
-                : resources.local_render_event,
-            resources.capture_client
-                ? resources.local_render_event
-                : nullptr
+            resources.local_render_event,
+            resources.capture_client ? resources.local_capture_event : nullptr
         };
         const DWORD handle_count = resources.capture_client ? 3U : 2U;
-        const DWORD render_handle_index = resources.capture_client ? 2U : 1U;
+        constexpr DWORD render_handle_index = 1U;
+        constexpr DWORD capture_handle_index = 2U;
         constexpr DWORD stop_poll_interval_ms = 250U;
 
         for (;;) {
@@ -1039,13 +1090,13 @@ struct WasapiRenderBackend::Impl final {
             if (wait_result == WAIT_OBJECT_0) {
                 return;
             }
-            if (resources.capture_client &&
-                wait_result == WAIT_OBJECT_0 + 1U) {
-                if (!drain_capture_packets(resources)) return;
-                continue;
-            }
             if (wait_result == WAIT_OBJECT_0 + render_handle_index) {
                 if (!render_one_buffer(resources)) return;
+                continue;
+            }
+            if (resources.capture_client &&
+                wait_result == WAIT_OBJECT_0 + capture_handle_index) {
+                if (!drain_capture_packets(resources)) return;
                 continue;
             }
 
@@ -1417,11 +1468,13 @@ struct WasapiRenderBackend::Impl final {
                 "The WASAPI capture endpoint channel count differs from the requested input channels.");
             return false;
         }
-        if (resources.active_capture_format()->nSamplesPerSec !=
-            resources.active_format()->nSamplesPerSec) {
+        const auto resampler_prepared = resources.capture_resampler.prepare(
+            static_cast<double>(resources.active_capture_format()->nSamplesPerSec),
+            static_cast<double>(resources.active_format()->nSamplesPerSec));
+        if (!resampler_prepared) {
             report_initialization_failure(
-                "The capture endpoint cannot negotiate the render sample rate. "
-                "Select a compatible input/output device pair.");
+                "Unable to prepare the capture input sample-rate converter: " +
+                    resampler_prepared.error().message);
             return false;
         }
         return true;
@@ -1627,22 +1680,54 @@ struct WasapiRenderBackend::Impl final {
         resources.input_ring_storage.assign(
             resources.input_ring_capacity_frames * channels, 0.0F);
 
+        const double source_step =
+            resources.capture_resampler.source_frames_per_output_frame();
         const auto render_frames =
             static_cast<std::size_t>(resources.buffer_frames);
-        if (render_frames >
+        const auto maximum_output_source_frames =
+            static_cast<std::size_t>(std::ceil(
+                static_cast<double>(render_frames) * source_step));
+        const auto required_prefill =
+            resources.capture_resampler.left_taps() +
+            maximum_output_source_frames +
+            resources.capture_resampler.right_taps() + 2U;
+        if (required_prefill >= resources.input_ring_capacity_frames) {
+            report_initialization_failure(
+                "The negotiated capture/render ratio requires more input prefill than the bounded FIFO can hold.");
+            return false;
+        }
+        resources.input_ring_prefill_frames = required_prefill;
+        const auto target_candidate =
+            required_prefill + std::max(
+                maximum_output_source_frames, capture_frames * 2U);
+        resources.input_ring_target_frames = std::min(
+            target_candidate,
+            resources.input_ring_capacity_frames - 1U);
+
+        // Seed the FIR's left history with silence. The first valid output
+        // position is left_taps frames from the oldest retained sample.
+        const auto history_frames = resources.capture_resampler.left_taps();
+        resources.input_ring_read_frame = 0U;
+        resources.input_ring_write_frame = history_frames;
+        resources.input_ring_frames = history_frames;
+        resources.input_ring_read_phase = static_cast<double>(history_frames);
+
+        const auto render_callback_frames =
+            static_cast<std::size_t>(resources.buffer_frames);
+        if (render_callback_frames >
             std::numeric_limits<std::size_t>::max() / channels) {
             report_initialization_failure(
                 "WASAPI callback input buffer dimensions overflow addressable memory.");
             return false;
         }
         resources.input_callback_planar_storage.assign(
-            render_frames * channels, 0.0F);
+            render_callback_frames * channels, 0.0F);
         resources.input_callback_channel_pointers.resize(channels);
         resources.input_callback_channel_views.resize(channels);
         for (std::size_t channel = 0U; channel < channels; ++channel) {
             auto* channel_data =
                 resources.input_callback_planar_storage.data() +
-                channel * render_frames;
+                channel * render_callback_frames;
             resources.input_callback_channel_pointers[channel] = channel_data;
             resources.input_callback_channel_views[channel] = channel_data;
         }

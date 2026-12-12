@@ -459,3 +459,31 @@ TEST_CASE("Audio graph reports invalid track channel indices") {
     const AudioGraphProcessor& const_graph = graph;
     REQUIRE_THROWS_AS(const_graph.track_channel(1U), std::out_of_range);
 }
+
+
+TEST_CASE("Audio graph publishes per-channel input peak and RMS meters atomically") {
+    AudioGraphProcessor graph;
+    REQUIRE(graph.add_track(std::make_unique<ConstantProcessor>(0.0F, 0.0F)));
+    REQUIRE(graph.prepare(AudioDeviceConfig{48000.0, 16U, 2U, 2U}));
+
+    const std::array<float, 4U> left_input{0.25F, -0.5F, 0.75F, -1.0F};
+    const std::array<float, 4U> right_input{0.5F, -0.5F, 0.25F, -0.25F};
+    const float* inputs[]{left_input.data(), right_input.data()};
+    std::array<float, 4U> left_output{};
+    std::array<float, 4U> right_output{};
+    float* outputs[]{left_output.data(), right_output.data()};
+
+    graph.process({inputs, outputs, 2U, 2U, 4U, 48000.0});
+
+    REQUIRE(graph.input_peak_level(0U).has_value());
+    REQUIRE(graph.input_peak_level(1U).has_value());
+    REQUIRE(std::fabs(*graph.input_peak_level(0U) - 1.0F) < 1.0e-6F);
+    REQUIRE(std::fabs(*graph.input_peak_level(1U) - 0.5F) < 1.0e-6F);
+    REQUIRE(std::fabs(*graph.input_rms_level(0U) - std::sqrt(0.46875F)) < 1.0e-6F);
+    REQUIRE(std::fabs(*graph.input_rms_level(1U) - std::sqrt(0.15625F)) < 1.0e-6F);
+    REQUIRE_FALSE(graph.input_peak_level(2U).has_value());
+
+    graph.release();
+    REQUIRE_FALSE(graph.input_peak_level(0U).has_value());
+    REQUIRE_FALSE(graph.input_rms_level(1U).has_value());
+}

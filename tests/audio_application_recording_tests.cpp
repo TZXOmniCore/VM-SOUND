@@ -5,6 +5,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -300,4 +301,40 @@ TEST_CASE("AudioApplication never inserts a take after the capture backend fails
     REQUIRE(persisted);
     REQUIRE(persisted.value().assets.empty());
     REQUIRE(persisted.value().tracks.front().regions.empty());
+}
+
+
+TEST_CASE("AudioApplication exposes live microphone input peak and RMS levels") {
+    vmsound::test::TemporaryDirectory temporary("vmsound-recording-input-meters");
+    const auto project_file = create_empty_recording_project(temporary.path());
+
+    auto backend = std::make_unique<CaptureTestBackend>();
+    auto* backend_view = backend.get();
+    auto opened = vmsound::app::AudioApplication::create_for_project(
+        std::move(backend),
+        project_file,
+        vmsound::audio::AudioDeviceConfig{48000.0, 16U, 2U, 2U});
+    REQUIRE(opened);
+    auto application = std::move(opened).value();
+
+    REQUIRE_FALSE(application->input_peak_level(0U).has_value());
+    REQUIRE(application->start());
+
+    const std::array<float, 4U> left{0.25F, -0.5F, 0.75F, -1.0F};
+    const std::array<float, 4U> right{0.5F, -0.5F, 0.25F, -0.25F};
+    const float* inputs[]{left.data(), right.data()};
+    std::array<float, 4U> output_left{};
+    std::array<float, 4U> output_right{};
+    float* outputs[]{output_left.data(), output_right.data()};
+    backend_view->emit(inputs, outputs, 4U);
+
+    REQUIRE(application->input_peak_level(0U).has_value());
+    REQUIRE(application->input_rms_level(1U).has_value());
+    REQUIRE(std::fabs(*application->input_peak_level(0U) - 1.0F) < 1.0e-6F);
+    REQUIRE(std::fabs(*application->input_peak_level(1U) - 0.5F) < 1.0e-6F);
+    REQUIRE(std::fabs(*application->input_rms_level(0U) - std::sqrt(0.46875F)) < 1.0e-6F);
+    REQUIRE(std::fabs(*application->input_rms_level(1U) - std::sqrt(0.15625F)) < 1.0e-6F);
+
+    REQUIRE(application->stop());
+    REQUIRE_FALSE(application->input_peak_level(0U).has_value());
 }

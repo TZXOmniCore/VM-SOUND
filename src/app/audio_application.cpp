@@ -1888,6 +1888,18 @@ std::optional<float> AudioApplication::master_rms_level() const noexcept {
     return master_mixer_->rms_level();
 }
 
+std::optional<float> AudioApplication::input_peak_level(
+    std::size_t channel) const noexcept {
+    if (graph_processor_ == nullptr) return std::nullopt;
+    return graph_processor_->input_peak_level(channel);
+}
+
+std::optional<float> AudioApplication::input_rms_level(
+    std::size_t channel) const noexcept {
+    if (graph_processor_ == nullptr) return std::nullopt;
+    return graph_processor_->input_rms_level(channel);
+}
+
 std::optional<std::uint64_t> AudioApplication::track_position_frames(
     std::string_view track_id) const noexcept {
     const auto* timeline = find_timeline_track(track_id);

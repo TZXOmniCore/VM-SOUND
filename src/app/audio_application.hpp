@@ -175,6 +175,10 @@ public:
     [[nodiscard]] std::optional<bool> master_muted() const noexcept;
     [[nodiscard]] std::optional<float> master_peak_level() const noexcept;
     [[nodiscard]] std::optional<float> master_rms_level() const noexcept;
+    [[nodiscard]] std::optional<float> input_peak_level(
+        std::size_t channel) const noexcept;
+    [[nodiscard]] std::optional<float> input_rms_level(
+        std::size_t channel) const noexcept;
 
     [[nodiscard]] std::optional<float> track_gain_db(
         std::string_view track_id) const noexcept;

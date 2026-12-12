@@ -1,6 +1,8 @@
 #include "audio/audio_graph_processor.hpp"
 
 #include <algorithm>
+#include <bit>
+#include <cmath>
 #include <exception>
 #include <new>
 #include <string>
@@ -87,6 +89,8 @@ core::Result<void> AudioGraphProcessor::prepare(const AudioDeviceConfig& config)
             "Audio graph must be released before preparing it again.");
     }
     prepared_track_count_ = 0U;
+    active_input_channels_.store(0U, std::memory_order_release);
+    clear_input_meters();
     clear_track_meters();
 
     if (!config.is_valid()) {
@@ -159,6 +163,7 @@ core::Result<void> AudioGraphProcessor::prepare(const AudioDeviceConfig& config)
     }
 
     prepared_config_ = config;
+    active_input_channels_.store(config.input_channels, std::memory_order_release);
     prepared_ = true;
     return core::Result<void>::success();
 }
@@ -166,6 +171,8 @@ core::Result<void> AudioGraphProcessor::prepare(const AudioDeviceConfig& config)
 void AudioGraphProcessor::release() noexcept {
     // The owner must guarantee callback quiescence before this method is called.
     prepared_ = false;
+    active_input_channels_.store(0U, std::memory_order_release);
+    clear_input_meters();
     prepared_config_ = AudioDeviceConfig{};
     for (std::size_t index = 0U; index < track_count_; ++index) {
         auto& track = tracks_[index];
@@ -239,6 +246,25 @@ void AudioGraphProcessor::set_input_recorder(AudioInputRecorder* recorder) noexc
     }
 }
 
+
+std::optional<float> AudioGraphProcessor::input_peak_level(
+    std::size_t channel) const noexcept {
+    if (channel >= active_input_channels_.load(std::memory_order_acquire)) {
+        return std::nullopt;
+    }
+    return std::bit_cast<float>(
+        input_peak_bits_[channel].load(std::memory_order_acquire));
+}
+
+std::optional<float> AudioGraphProcessor::input_rms_level(
+    std::size_t channel) const noexcept {
+    if (channel >= active_input_channels_.load(std::memory_order_acquire)) {
+        return std::nullopt;
+    }
+    return std::bit_cast<float>(
+        input_rms_bits_[channel].load(std::memory_order_acquire));
+}
+
 void AudioGraphProcessor::clear_outputs(const AudioProcessContext& context) const noexcept {
     if (context.output_channels == nullptr) {
         return;
@@ -250,6 +276,16 @@ void AudioGraphProcessor::clear_outputs(const AudioProcessContext& context) cons
         if (output != nullptr) {
             std::fill_n(output, context.frame_count, 0.0F);
         }
+    }
+}
+
+void AudioGraphProcessor::clear_input_meters() noexcept {
+    const auto zero = std::bit_cast<std::uint32_t>(0.0F);
+    for (auto& peak : input_peak_bits_) {
+        peak.store(zero, std::memory_order_relaxed);
+    }
+    for (auto& rms : input_rms_bits_) {
+        rms.store(zero, std::memory_order_relaxed);
     }
 }
 
@@ -272,6 +308,7 @@ void AudioGraphProcessor::process(const AudioProcessContext& context) noexcept {
         context.input_channel_count > maximum_input_channels ||
         (context.input_channel_count > 0U && context.input_channels == nullptr)) {
         clear_outputs(context);
+        clear_input_meters();
         clear_track_meters();
         return;
     }
@@ -281,6 +318,7 @@ void AudioGraphProcessor::process(const AudioProcessContext& context) noexcept {
          ++input_channel) {
         if (context.input_channels[input_channel] == nullptr) {
             clear_outputs(context);
+            clear_input_meters();
             clear_track_meters();
             return;
         }
@@ -289,8 +327,39 @@ void AudioGraphProcessor::process(const AudioProcessContext& context) noexcept {
     const auto maximum_block_frames = static_cast<std::size_t>(prepared_config_.block_size);
     const auto total_frames = static_cast<std::size_t>(context.frame_count);
     if (total_frames == 0U) {
+        clear_input_meters();
         clear_track_meters();
         return;
+    }
+
+    // Publish input peak/RMS once per device callback. Local accumulators keep
+    // the audio path bounded; UI reads only lock-free atomic snapshots.
+    for (std::uint32_t channel = 0U;
+         channel < context.input_channel_count;
+         ++channel) {
+        double sum_squares = 0.0;
+        float peak = 0.0F;
+        const auto* input = context.input_channels[channel];
+        for (std::uint32_t frame = 0U; frame < context.frame_count; ++frame) {
+            const float sample =
+                std::isfinite(input[frame]) ? input[frame] : 0.0F;
+            peak = std::max(peak, std::fabs(sample));
+            const double wide_sample = static_cast<double>(sample);
+            sum_squares += wide_sample * wide_sample;
+        }
+        const float rms = static_cast<float>(std::sqrt(
+            sum_squares / static_cast<double>(context.frame_count)));
+        input_peak_bits_[channel].store(
+            std::bit_cast<std::uint32_t>(peak), std::memory_order_release);
+        input_rms_bits_[channel].store(
+            std::bit_cast<std::uint32_t>(rms), std::memory_order_release);
+    }
+    const auto zero = std::bit_cast<std::uint32_t>(0.0F);
+    for (std::uint32_t channel = context.input_channel_count;
+         channel < maximum_input_channels;
+         ++channel) {
+        input_peak_bits_[channel].store(zero, std::memory_order_relaxed);
+        input_rms_bits_[channel].store(zero, std::memory_order_relaxed);
     }
 
     // Capture the physical input once per device callback, before per-track

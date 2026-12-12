@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <vector>
 
@@ -58,6 +59,13 @@ public:
     [[nodiscard]] StereoCompressor& track_compressor(std::size_t index);
     [[nodiscard]] const StereoCompressor& track_compressor(std::size_t index) const;
 
+    // Live input metering is published atomically for control/UI readers.
+    // An unconfigured input channel returns nullopt.
+    [[nodiscard]] std::optional<float> input_peak_level(
+        std::size_t channel) const noexcept;
+    [[nodiscard]] std::optional<float> input_rms_level(
+        std::size_t channel) const noexcept;
+
     // Publish or detach the single capture sink. The recorder is non-owning and
     // must outlive its attachment; atomic publication is safe while callbacks run.
     void set_input_recorder(AudioInputRecorder* recorder) noexcept;
@@ -88,6 +96,7 @@ private:
 
     void clear_outputs(const AudioProcessContext& context) const noexcept;
     void clear_track_meters() noexcept;
+    void clear_input_meters() noexcept;
 
     std::array<TrackNode, maximum_mixer_channels> tracks_{};
     std::array<std::vector<float>, 2U> master_scratch_{};
@@ -95,10 +104,16 @@ private:
     StereoMixer master_mixer_{};
     std::atomic<AudioInputRecorder*> input_recorder_{nullptr};
     std::atomic<std::uint32_t> active_recording_taps_{0U};
+    std::array<std::atomic<std::uint32_t>, maximum_input_channels> input_peak_bits_{};
+    std::array<std::atomic<std::uint32_t>, maximum_input_channels> input_rms_bits_{};
+    std::atomic<std::uint32_t> active_input_channels_{0U};
     std::size_t track_count_{0U}; // Control-thread-only topology.
     std::size_t prepared_track_count_{0U}; // Includes a child with a failed partial prepare.
     AudioDeviceConfig prepared_config_{};
     bool prepared_{false}; // Immutable while callback delivery is active.
 };
+
+static_assert(std::atomic<std::uint32_t>::is_always_lock_free,
+              "Input meter publication must be lock-free.");
 
 } // namespace vmsound::audio

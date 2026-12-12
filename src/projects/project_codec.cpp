@@ -65,6 +65,25 @@ Result<void> ProjectCodec::validate(const ProjectDocument& document) {
             return Result<void>::failure(ErrorCode::Validation, "Track gain must be between -90 and +12 dB.");
         if (!std::isfinite(track.pan) || track.pan < -1.0F || track.pan > 1.0F)
             return Result<void>::failure(ErrorCode::Validation, "Track pan must be between -1 and +1.");
+        for (const auto& band : track.equalizer_bands) {
+            if (!std::isfinite(band.frequency_hz) ||
+                !std::isfinite(band.gain_db) ||
+                !std::isfinite(band.q) ||
+                band.frequency_hz < 20.0F || band.frequency_hz > 20000.0F ||
+                band.gain_db < -24.0F || band.gain_db > 24.0F ||
+                band.q < 0.1F || band.q > 18.0F) {
+                return Result<void>::failure(
+                    ErrorCode::Validation,
+                    "Track EQ frequency, gain or Q is outside the supported range.");
+            }
+            const float nyquist_limit = std::min(
+                20000.0F, static_cast<float>(document.settings.sample_rate) * 0.45F);
+            if (band.enabled && band.frequency_hz > nyquist_limit) {
+                return Result<void>::failure(
+                    ErrorCode::Validation,
+                    "An enabled EQ frequency exceeds the safe Nyquist limit for this project sample rate.");
+            }
+        }
     }
 
     std::unordered_set<std::string> asset_ids;
@@ -174,8 +193,17 @@ Result<std::string> ProjectCodec::encode(const ProjectDocument& document) {
             Json track_json{
                 {"id", track.id}, {"name", track.name}, {"gain_db", track.gain_db},
                 {"pan", track.pan}, {"muted", track.muted}, {"solo", track.solo},
-                {"regions", Json::array()}
+                {"regions", Json::array()},
+                {"eq_bands", Json::array()}
             };
+            for (const auto& band : track.equalizer_bands) {
+                track_json["eq_bands"].push_back({
+                    {"enabled", band.enabled},
+                    {"frequency_hz", band.frequency_hz},
+                    {"gain_db", band.gain_db},
+                    {"q", band.q}
+                });
+            }
             for (const auto& region : track.regions) {
                 track_json["regions"].push_back({
                     {"id", region.id},
@@ -244,7 +272,8 @@ Result<ProjectDocument> ProjectCodec::decode(std::string_view json_text) {
 
         // Schema 1 had no timeline regions; schema 2 added them. Schema 3
         // added master-mix settings. Schema 4 adds per-region gain and linear
-        // fades; legacy regions receive unity gain and zero-length fades.
+        // fades; schema 5 adds the eight persistent parametric EQ bands.
+        // Older projects migrate with all EQ bands disabled at neutral gain.
         document.schema_version = kCurrentProjectSchemaVersion;
 
         const auto& project = root.at("project");
@@ -269,6 +298,26 @@ Result<ProjectDocument> ProjectCodec::decode(std::string_view json_text) {
                 item.at("solo").get<bool>(),
                 {}
             };
+            if (source_schema_version >= 5U) {
+                if (!item.contains("eq_bands") ||
+                    !item.at("eq_bands").is_array() ||
+                    item.at("eq_bands").size() != kProjectEqualizerBandCount) {
+                    return Result<ProjectDocument>::failure(
+                        ErrorCode::Parse,
+                        "Schema 5 tracks must contain exactly eight EQ band settings.");
+                }
+                for (std::size_t band_index = 0U;
+                     band_index < kProjectEqualizerBandCount;
+                     ++band_index) {
+                    const auto& band_item = item.at("eq_bands").at(band_index);
+                    track.equalizer_bands[band_index] = {
+                        band_item.at("enabled").get<bool>(),
+                        band_item.at("frequency_hz").get<float>(),
+                        band_item.at("gain_db").get<float>(),
+                        band_item.at("q").get<float>()
+                    };
+                }
+            }
             if (item.contains("regions") && !item.at("regions").is_null()) {
                 for (const auto& region_item : item.at("regions")) {
                     ClipRegionDefinition region{

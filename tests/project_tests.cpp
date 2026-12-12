@@ -104,7 +104,7 @@ TEST_CASE("Project codec round-trips frame-addressed clip regions") {
     REQUIRE(region.fade_out_frames == 2400U);
 }
 
-TEST_CASE("Project codec migrates schema 1 documents to schema 4 with empty timelines") {
+TEST_CASE("Project codec migrates schema 1 documents to schema 5 with empty timelines") {
     constexpr std::string_view legacy = R"json({
       "schema_version": 1,
       "project": {"id": "legacy-project", "name": "Legacy Session"},
@@ -121,7 +121,7 @@ TEST_CASE("Project codec migrates schema 1 documents to schema 4 with empty time
 
     const auto migrated = vmsound::projects::ProjectCodec::decode(legacy);
     REQUIRE(migrated);
-    REQUIRE(migrated.value().schema_version == 4U);
+    REQUIRE(migrated.value().schema_version == 5U);
     REQUIRE(migrated.value().tracks.size() == 1U);
     REQUIRE(migrated.value().tracks.front().regions.empty());
 
@@ -130,7 +130,7 @@ TEST_CASE("Project codec migrates schema 1 documents to schema 4 with empty time
     REQUIRE(saved_again.value().find("\"regions\"") != std::string::npos);
 }
 
-TEST_CASE("Project codec migrates schema 2 timelines to schema 4 neutral clip processing") {
+TEST_CASE("Project codec migrates schema 2 timelines to schema 5 neutral clip processing") {
     constexpr std::string_view schema_two = R"json({
       "schema_version": 2,
       "project": {"id": "schema-two-project", "name": "Schema Two Session"},
@@ -153,7 +153,7 @@ TEST_CASE("Project codec migrates schema 2 timelines to schema 4 neutral clip pr
 
     const auto migrated = vmsound::projects::ProjectCodec::decode(schema_two);
     REQUIRE(migrated);
-    REQUIRE(migrated.value().schema_version == 4U);
+    REQUIRE(migrated.value().schema_version == 5U);
     REQUIRE(migrated.value().tracks.size() == 1U);
     REQUIRE(migrated.value().tracks.front().regions.size() == 1U);
     REQUIRE(migrated.value().tracks.front().regions.front().timeline_start_frame == 10U);
@@ -167,7 +167,7 @@ TEST_CASE("Project codec migrates schema 2 timelines to schema 4 neutral clip pr
     REQUIRE_FALSE(migrated.value().master_mix.muted);
 }
 
-TEST_CASE("Project codec round-trips and validates schema 4 master mix settings") {
+TEST_CASE("Project codec round-trips and validates schema 5 master mix settings") {
     using namespace vmsound::projects;
     auto document = make_project();
     document.master_mix.gain_db = -4.5F;
@@ -180,7 +180,7 @@ TEST_CASE("Project codec round-trips and validates schema 4 master mix settings"
 
     const auto decoded = ProjectCodec::decode(encoded.value());
     REQUIRE(decoded);
-    REQUIRE(decoded.value().schema_version == 4U);
+    REQUIRE(decoded.value().schema_version == 5U);
     REQUIRE(std::fabs(decoded.value().master_mix.gain_db + 4.5F) < 1.0e-6F);
     REQUIRE(std::fabs(decoded.value().master_mix.pan - 0.35F) < 1.0e-6F);
     REQUIRE(decoded.value().master_mix.muted);
@@ -218,7 +218,7 @@ TEST_CASE("Project codec migrates schema 3 master mix while defaulting new regio
 
     const auto migrated = vmsound::projects::ProjectCodec::decode(schema_three);
     REQUIRE(migrated);
-    REQUIRE(migrated.value().schema_version == 4U);
+    REQUIRE(migrated.value().schema_version == 5U);
     REQUIRE(migrated.value().master_mix.gain_db == -2.0F);
     const auto& region = migrated.value().tracks.front().regions.front();
     REQUIRE(region.gain_db == 0.0F);
@@ -280,5 +280,73 @@ TEST_CASE("Project codec rejects track gain outside the actual mixer range") {
     REQUIRE_FALSE(ProjectCodec::validate(document));
 
     document.tracks.front().gain_db = 12.01F;
+    REQUIRE_FALSE(ProjectCodec::validate(document));
+}
+
+
+TEST_CASE("Project codec persists all eight parametric EQ bands per track") {
+    using namespace vmsound::projects;
+    auto document = make_project();
+    document.tracks.front().equalizer_bands[0] = {true, 80.0F, 4.5F, 0.72F};
+    document.tracks.front().equalizer_bands[3] = {true, 2400.0F, -7.0F, 1.8F};
+    document.tracks.front().equalizer_bands[7] = {false, 16000.0F, 0.0F, 0.70710678F};
+
+    const auto encoded = ProjectCodec::encode(document);
+    REQUIRE(encoded);
+    const auto decoded = ProjectCodec::decode(encoded.value());
+    REQUIRE(decoded);
+    REQUIRE(decoded.value().schema_version == 5U);
+
+    const auto& bands = decoded.value().tracks.front().equalizer_bands;
+    REQUIRE(bands.size() == 8U);
+    REQUIRE(bands[0].enabled);
+    REQUIRE(bands[0].frequency_hz == 80.0F);
+    REQUIRE(bands[0].gain_db == 4.5F);
+    REQUIRE(bands[0].q == 0.72F);
+    REQUIRE(bands[3].enabled);
+    REQUIRE(bands[3].frequency_hz == 2400.0F);
+    REQUIRE(bands[3].gain_db == -7.0F);
+    REQUIRE(bands[3].q == 1.8F);
+    REQUIRE_FALSE(bands[7].enabled);
+    REQUIRE(bands[7].frequency_hz == 16000.0F);
+}
+
+TEST_CASE("Project codec migrates schema 4 with neutral disabled EQ bands") {
+    constexpr std::string_view schema_four = R"json({
+      "schema_version": 4,
+      "project": {"id": "schema-four-project", "name": "Schema Four"},
+      "settings": {"sample_rate": 48000, "tempo_bpm": 120.0},
+      "master": {"gain_db": 0.0, "pan": 0.0, "muted": false},
+      "tracks": [
+        {"id": "track-1", "name": "Audio", "gain_db": 0.0,
+         "pan": 0.0, "muted": false, "solo": false, "regions": []}
+      ],
+      "assets": []
+    })json";
+
+    const auto migrated = vmsound::projects::ProjectCodec::decode(schema_four);
+    REQUIRE(migrated);
+    REQUIRE(migrated.value().schema_version == 5U);
+    const auto& bands = migrated.value().tracks.front().equalizer_bands;
+    REQUIRE(bands.size() == 8U);
+    for (const auto& band : bands) {
+        REQUIRE_FALSE(band.enabled);
+        REQUIRE(band.gain_db == 0.0F);
+        REQUIRE(band.frequency_hz == 1000.0F);
+    }
+}
+
+TEST_CASE("Project codec rejects EQ bands outside the project Nyquist and parameter limits") {
+    using namespace vmsound::projects;
+    auto document = make_project();
+    document.settings.sample_rate = 8000U;
+    document.tracks.front().equalizer_bands[0] = {true, 3601.0F, 0.0F, 1.0F};
+    REQUIRE_FALSE(ProjectCodec::validate(document));
+
+    document.settings.sample_rate = 48000U;
+    document.tracks.front().equalizer_bands[0] = {true, 1000.0F, 24.1F, 1.0F};
+    REQUIRE_FALSE(ProjectCodec::validate(document));
+
+    document.tracks.front().equalizer_bands[0] = {true, 1000.0F, 0.0F, 18.1F};
     REQUIRE_FALSE(ProjectCodec::validate(document));
 }

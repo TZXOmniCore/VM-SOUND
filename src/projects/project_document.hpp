@@ -1,12 +1,15 @@
 #pragma once
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
 
 namespace vmsound::projects {
 
-inline constexpr std::uint32_t kCurrentProjectSchemaVersion = 4U;
+inline constexpr std::uint32_t kCurrentProjectSchemaVersion = 5U;
+inline constexpr std::size_t kProjectEqualizerBandCount = 8U;
 inline constexpr std::uint64_t kMaximumProjectTimelineFrame = (1ULL << 52U);
 
 struct ProjectSettings {
@@ -31,6 +34,13 @@ struct ClipRegionDefinition {
     std::uint64_t fade_out_frames{0U};
 };
 
+struct ProjectEqualizerBandSettings final {
+    bool enabled{false};
+    float frequency_hz{1000.0F};
+    float gain_db{0.0F};
+    float q{0.70710678F};
+};
+
 struct TrackDefinition {
     std::string id;
     std::string name;
@@ -39,6 +49,7 @@ struct TrackDefinition {
     bool muted{false};
     bool solo{false};
     std::vector<ClipRegionDefinition> regions;
+    std::array<ProjectEqualizerBandSettings, kProjectEqualizerBandCount> equalizer_bands{};
 };
 
 struct MediaAssetReference {

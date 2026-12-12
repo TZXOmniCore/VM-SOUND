@@ -145,6 +145,23 @@ Result<ProjectAudioGraph> ProjectAudioGraphFactory::build(
             channel.set_muted(track_definition.muted);
             channel.set_solo(track_definition.solo);
 
+            auto& equalizer = result.processor->track_equalizer(added_track.value());
+            for (std::size_t band_index = 0U;
+                 band_index < kProjectEqualizerBandCount;
+                 ++band_index) {
+                const auto& band = track_definition.equalizer_bands[band_index];
+                const auto configured = equalizer.set_band(band_index, {
+                    band.enabled, band.frequency_hz, band.gain_db, band.q
+                });
+                if (!configured) {
+                    return Result<ProjectAudioGraph>::failure(
+                        configured.error().code,
+                        "Unable to configure EQ band " + std::to_string(band_index) +
+                            " on track " + track_definition.id + ": " +
+                            configured.error().message);
+                }
+            }
+
             result.tracks.push_back({
                 track_definition.id,
                 track_definition.name,

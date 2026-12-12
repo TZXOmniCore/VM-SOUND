@@ -13,7 +13,7 @@ Last updated: 2026-12-12
 | Área | Estado | Limite conhecido |
 |---|---|---|
 | Mixer DSP | Em desenvolvimento | Núcleo integrado; precisa de validação e conexão com a GUI |
-| Equalizador paramétrico | Em desenvolvimento | DSP bell de 8 bandas integrado por faixa antes do mixer; frequência, ganho e Q via API da sessão; falta persistência no projeto, automação/suavização de parâmetros e GUI |
+| Equalizador paramétrico | Em desenvolvimento | DSP bell de 8 bandas integrado por faixa antes do mixer; parâmetros persistidos no schema 5 e restaurados ao abrir o projeto; automação/suavização de parâmetros e GUI pendentes |
 | Audio graph | Em desenvolvimento | Até 32 tracks estéreo; sem buses/sends avançados |
 | Playback/transporte | Em desenvolvimento | APIs integradas; ainda sem teste físico ponta a ponta confirmado |
 | Importação WAV | Em desenvolvimento | PCM/IEEE Float nos formatos suportados |
@@ -31,7 +31,7 @@ Last updated: 2026-12-12
 
 ## Inventário e validação
 
-- A suíte Catch2 está registrada no CMake; os seis testes do DSP paramétrico foram adicionados, mas ainda não têm aprovação de execução confirmada.
+- A suíte Catch2 está registrada no CMake; seis testes cobrem o DSP paramétrico e três novos testes cobrem persistência, migração schema 4→5 e validação. Nenhum destes novos casos tem aprovação de execução confirmada.
 - O workflow acionado após as integrações, run **#48787187883**, terminou com falha tanto no job **MSVC x64 / CMake / Catch2** quanto no job **Linux / POSIX project persistence**. As consultas de logs/etapas retornaram 404/sem conteúdo, portanto a causa técnica permanece indeterminada. Não atribuo a falha a um erro específico sem logs.
 - O commit atual inclui também a consulta do formato negociado e do diagnóstico do backend através de AudioEngine, AudioRuntimeService e AudioApplication; esse commit posterior ainda precisa de uma nova compilação integrada.
 - O tool `vmsound_wav_playback_smoke.exe` é um teste de desenvolvimento opt-in. Ele decodifica um WAV e tenta reproduzi-lo no dispositivo Windows padrão; não é a interface do produto nem substitui um teste físico executado.

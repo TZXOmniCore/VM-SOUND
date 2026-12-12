@@ -744,6 +744,27 @@ AudioApplication::snapshot_project_document() const {
             track.pan = std::clamp(binding->mixer->pan(), -1.0F, 1.0F);
             track.muted = binding->mixer->muted();
             track.solo = binding->mixer->solo();
+            if (binding->equalizer == nullptr) {
+                return core::Result<projects::ProjectDocument>::failure(
+                    core::ErrorCode::Internal,
+                    "A project track is missing its runtime equalizer binding: " + track.id);
+            }
+            for (std::size_t band_index = 0U;
+                 band_index < projects::kProjectEqualizerBandCount;
+                 ++band_index) {
+                const auto settings = binding->equalizer->band(band_index);
+                if (!settings.has_value()) {
+                    return core::Result<projects::ProjectDocument>::failure(
+                        core::ErrorCode::Internal,
+                        "Unable to obtain a consistent EQ settings snapshot for track: " + track.id);
+                }
+                track.equalizer_bands[band_index] = {
+                    settings->enabled,
+                    settings->frequency_hz,
+                    settings->gain_db,
+                    settings->q
+                };
+            }
         }
 
         return core::Result<projects::ProjectDocument>::success(std::move(document));

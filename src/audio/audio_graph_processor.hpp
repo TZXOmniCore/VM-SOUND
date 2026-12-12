@@ -60,9 +60,7 @@ public:
 
     // Publish or detach the single capture sink. The recorder is non-owning and
     // must outlive its attachment; atomic publication is safe while callbacks run.
-    void set_input_recorder(AudioInputRecorder* recorder) noexcept {
-        input_recorder_.store(recorder, std::memory_order_release);
-    }
+    void set_input_recorder(AudioInputRecorder* recorder) noexcept;
 
     // Master controls are independent of per-track controls and are applied
     // after all source tracks have been summed.
@@ -96,6 +94,7 @@ private:
     StereoMixer mixer_{};
     StereoMixer master_mixer_{};
     std::atomic<AudioInputRecorder*> input_recorder_{nullptr};
+    std::atomic<std::uint32_t> active_recording_taps_{0U};
     std::size_t track_count_{0U}; // Control-thread-only topology.
     std::size_t prepared_track_count_{0U}; // Includes a child with a failed partial prepare.
     AudioDeviceConfig prepared_config_{};

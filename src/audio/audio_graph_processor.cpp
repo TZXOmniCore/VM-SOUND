@@ -4,6 +4,7 @@
 #include <exception>
 #include <new>
 #include <string>
+#include <thread>
 #include <utility>
 
 namespace vmsound::audio {
@@ -227,6 +228,17 @@ const StereoCompressor& AudioGraphProcessor::track_compressor(std::size_t index)
     return *tracks_[index].compressor;
 }
 
+void AudioGraphProcessor::set_input_recorder(AudioInputRecorder* recorder) noexcept {
+    input_recorder_.store(recorder, std::memory_order_seq_cst);
+    if (recorder == nullptr) {
+        // Readers increment before loading the pointer. Sequential consistency
+        // ensures an in-flight reader is visible here, or it observes nullptr.
+        while (active_recording_taps_.load(std::memory_order_seq_cst) != 0U) {
+            std::this_thread::yield();
+        }
+    }
+}
+
 void AudioGraphProcessor::clear_outputs(const AudioProcessContext& context) const noexcept {
     if (context.output_channels == nullptr) {
         return;
@@ -284,9 +296,11 @@ void AudioGraphProcessor::process(const AudioProcessContext& context) noexcept {
     // Capture the physical input once per device callback, before per-track
     // processing. The recorder's producer path performs only bounded copies
     // into its preallocated queue; the worker owns all disk operations.
-    if (auto* recorder = input_recorder_.load(std::memory_order_acquire)) {
+    active_recording_taps_.fetch_add(1U, std::memory_order_seq_cst);
+    if (auto* recorder = input_recorder_.load(std::memory_order_seq_cst)) {
         recorder->capture(context);
     }
+    active_recording_taps_.fetch_sub(1U, std::memory_order_seq_cst);
 
     std::array<const float*, maximum_input_channels> block_inputs{};
     std::array<MixerChannelInput, maximum_mixer_channels> mixer_inputs{};

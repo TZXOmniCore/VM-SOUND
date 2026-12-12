@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <string>
 #include <thread>
 
@@ -47,8 +48,9 @@ public:
     // the take instead of silently publishing a file with missing audio.
     void capture(const AudioProcessContext& context) noexcept;
 
-    // Stops accepting callback data, drains the queue, finalizes the WAV header
-    // and atomically publishes the file without replacing an existing file.
+    // The graph must detach the sink and quiesce its callback capture tap before
+    // stop() releases queue storage. Direct users must provide the same guarantee.
+    // Stops accepting data, drains the queue, finalizes WAV and publishes without replacement.
     [[nodiscard]] core::Result<AudioRecordingResult> stop();
 
     [[nodiscard]] bool is_recording() const noexcept {
@@ -69,7 +71,7 @@ private:
     void writer_loop() noexcept;
     void cleanup_staging() noexcept;
 
-    std::array<CaptureBlock, queue_capacity> queue_{};
+    std::unique_ptr<CaptureBlock[]> queue_;
     alignas(64) std::atomic<std::uint64_t> write_index_{0U};
     alignas(64) std::atomic<std::uint64_t> read_index_{0U};
     std::atomic<std::uint64_t> dropped_frames_{0U};

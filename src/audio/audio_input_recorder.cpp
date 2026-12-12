@@ -154,6 +154,14 @@ core::Result<void> AudioInputRecorder::start(
                   : "Recording refuses to overwrite an existing file.");
     }
 
+    try {
+        queue_ = std::make_unique<CaptureBlock[]>(queue_capacity);
+    } catch (const std::bad_alloc&) {
+        return Result<void>::failure(
+            ErrorCode::Internal,
+            "Insufficient memory to allocate the real-time recording queue.");
+    }
+
     destination_file_ = std::move(absolute_destination);
     staging_directory_.clear();
     for (std::uint32_t attempt = 0U; attempt < 32U; ++attempt) {
@@ -241,13 +249,11 @@ core::Result<void> AudioInputRecorder::start(
 }
 
 void AudioInputRecorder::capture(const AudioProcessContext& context) noexcept {
-    if (!accepting_.load(std::memory_order_acquire) || context.frame_count == 0U) {
-        return;
-    }
+    if (context.frame_count == 0U) return;
 
-    active_capture_calls_.fetch_add(1U, std::memory_order_acq_rel);
-    if (!accepting_.load(std::memory_order_acquire)) {
-        active_capture_calls_.fetch_sub(1U, std::memory_order_release);
+    active_capture_calls_.fetch_add(1U, std::memory_order_seq_cst);
+    if (!accepting_.load(std::memory_order_seq_cst)) {
+        active_capture_calls_.fetch_sub(1U, std::memory_order_seq_cst);
         return;
     }
 
@@ -255,14 +261,14 @@ void AudioInputRecorder::capture(const AudioProcessContext& context) noexcept {
         context.input_channel_count != channel_count_ ||
         context.sample_rate != static_cast<double>(sample_rate_)) {
         dropped_frames_.fetch_add(context.frame_count, std::memory_order_relaxed);
-        active_capture_calls_.fetch_sub(1U, std::memory_order_release);
+        active_capture_calls_.fetch_sub(1U, std::memory_order_seq_cst);
         return;
     }
 
     for (std::uint32_t channel = 0U; channel < channel_count_; ++channel) {
         if (context.input_channels[channel] == nullptr) {
             dropped_frames_.fetch_add(context.frame_count, std::memory_order_relaxed);
-            active_capture_calls_.fetch_sub(1U, std::memory_order_release);
+            active_capture_calls_.fetch_sub(1U, std::memory_order_seq_cst);
             return;
         }
     }
@@ -305,7 +311,7 @@ void AudioInputRecorder::capture(const AudioProcessContext& context) noexcept {
             static_cast<std::uint64_t>(total_frames - frames_to_copy),
             std::memory_order_relaxed);
     }
-    active_capture_calls_.fetch_sub(1U, std::memory_order_release);
+    active_capture_calls_.fetch_sub(1U, std::memory_order_seq_cst);
 }
 
 core::Result<AudioRecordingResult> AudioInputRecorder::stop() {
@@ -318,8 +324,8 @@ core::Result<AudioRecordingResult> AudioInputRecorder::stop() {
             "There is no active recording session to stop.");
     }
 
-    accepting_.store(false, std::memory_order_release);
-    while (active_capture_calls_.load(std::memory_order_acquire) != 0U) {
+    accepting_.store(false, std::memory_order_seq_cst);
+    while (active_capture_calls_.load(std::memory_order_seq_cst) != 0U) {
         std::this_thread::yield();
     }
     stop_requested_.store(true, std::memory_order_release);
@@ -393,7 +399,7 @@ void AudioInputRecorder::writer_loop() noexcept {
             }
 
             if (stop_requested_.load(std::memory_order_acquire) &&
-                active_capture_calls_.load(std::memory_order_acquire) == 0U) {
+                active_capture_calls_.load(std::memory_order_seq_cst) == 0U) {
                 break;
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -446,6 +452,7 @@ void AudioInputRecorder::writer_loop() noexcept {
 
 void AudioInputRecorder::cleanup_staging() noexcept {
     if (output_stream_.is_open()) output_stream_.close();
+    queue_.reset();
 
     std::error_code ignored;
     if (!staging_directory_.empty()) {

@@ -231,3 +231,53 @@ TEST_CASE("Project audio graph factory applies persisted EQ before the track mix
         std::sqrt(output_energy / static_cast<double>(left.size() - 2048U));
     REQUIRE(std::fabs(output_rms / source_rms - 3.981) < 0.2);
 }
+
+
+TEST_CASE("Project audio graph routes track signal through the stereo compressor") {
+    const auto sample_rate = 48000U;
+    const auto frame_count = static_cast<std::size_t>(12000U);
+    auto document = make_project_document();
+    document.assets.front().duration_seconds =
+        static_cast<double>(frame_count) / static_cast<double>(sample_rate);
+    document.tracks.front().gain_db = 0.0F;
+    document.tracks.front().regions = {
+        {"region-compressor", "asset-main", 0U, 0U, frame_count}
+    };
+
+    std::vector<float> source(frame_count,0.8F);
+    auto clip = std::make_shared<const audio::DecodedAudioClip>(
+        audio::DecodedAudioClip{
+            sample_rate, 1U, frame_count, std::move(source)
+        });
+    projects::DecodedAudioAssetMap assets{{"asset-main",clip}};
+    auto built = projects::ProjectAudioGraphFactory::build(document,assets);
+    REQUIRE(built);
+    REQUIRE(built.value().tracks.front().compressor != nullptr);
+
+    audio::CompressorSettings settings;
+    settings.enabled = true;
+    settings.threshold_db = -18.0F;
+    settings.ratio = 4.0F;
+    settings.attack_ms = 0.1F;
+    settings.release_ms = 100.0F;
+    settings.knee_db = 0.0F;
+    REQUIRE(built.value().tracks.front().compressor->set_settings(settings));
+
+    REQUIRE(built.value().processor->prepare(
+        audio::AudioDeviceConfig{48000.0,256U,0U,2U}));
+    REQUIRE(built.value().tracks.front().timeline->play());
+
+    std::vector<float> left(frame_count,0.0F);
+    std::vector<float> right(frame_count,0.0F);
+    std::array<float*,2U> outputs{left.data(),right.data()};
+    built.value().processor->process({
+        nullptr,outputs.data(),0U,2U,static_cast<std::uint32_t>(frame_count),48000.0
+    });
+
+    double mean=0.0;
+    for(std::size_t frame=2048U;frame<left.size();++frame) {
+        mean+=std::fabs(static_cast<double>(left[frame]));
+    }
+    mean/=static_cast<double>(left.size()-2048U);
+    REQUIRE(std::fabs(mean-0.200F)<0.015F);
+}

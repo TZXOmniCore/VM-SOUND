@@ -30,8 +30,10 @@ core::Result<std::size_t> AudioGraphProcessor::add_track(
     const auto index = track_count_;
     try {
         auto equalizer = std::make_unique<ParametricEqualizer>();
+        auto compressor = std::make_unique<StereoCompressor>();
         tracks_[index].processor = std::move(processor);
         tracks_[index].equalizer = std::move(equalizer);
+        tracks_[index].compressor = std::move(compressor);
     } catch (const std::bad_alloc&) {
         return core::Result<std::size_t>::failure(
             core::ErrorCode::Internal,
@@ -129,6 +131,14 @@ core::Result<void> AudioGraphProcessor::prepare(const AudioDeviceConfig& config)
                 release();
                 return core::Result<void>::failure(equalizer_prepared.error().code, message);
             }
+            const auto compressor_prepared = track.compressor->prepare(config.sample_rate);
+            if (!compressor_prepared) {
+                const std::string message =
+                    "Unable to prepare track compressor " + std::to_string(index) +
+                    ": " + compressor_prepared.error().message;
+                release();
+                return core::Result<void>::failure(compressor_prepared.error().code, message);
+            }
         }
     } catch (const std::bad_alloc&) {
         release();
@@ -162,6 +172,7 @@ void AudioGraphProcessor::release() noexcept {
             track.processor->release();
         }
         if (track.equalizer != nullptr) track.equalizer->release();
+        if (track.compressor != nullptr) track.compressor->release();
         for (auto& channel_buffer : track.scratch) {
             std::vector<float>().swap(channel_buffer);
         }
@@ -200,6 +211,20 @@ const ParametricEqualizer& AudioGraphProcessor::track_equalizer(std::size_t inde
         throw std::out_of_range("Audio graph track equalizer is unavailable.");
     }
     return *tracks_[index].equalizer;
+}
+
+StereoCompressor& AudioGraphProcessor::track_compressor(std::size_t index) {
+    if (index >= track_count_ || tracks_[index].compressor == nullptr) {
+        throw std::out_of_range("Audio graph track compressor is unavailable.");
+    }
+    return *tracks_[index].compressor;
+}
+
+const StereoCompressor& AudioGraphProcessor::track_compressor(std::size_t index) const {
+    if (index >= track_count_ || tracks_[index].compressor == nullptr) {
+        throw std::out_of_range("Audio graph track compressor is unavailable.");
+    }
+    return *tracks_[index].compressor;
 }
 
 void AudioGraphProcessor::clear_outputs(const AudioProcessContext& context) const noexcept {
@@ -299,6 +324,9 @@ void AudioGraphProcessor::process(const AudioProcessContext& context) noexcept {
             };
             track.processor->process(track_context);
             track.equalizer->process(
+                track.output_channels[0], track.output_channels[1],
+                static_cast<std::uint32_t>(block_frames));
+            track.compressor->process(
                 track.output_channels[0], track.output_channels[1],
                 static_cast<std::uint32_t>(block_frames));
 

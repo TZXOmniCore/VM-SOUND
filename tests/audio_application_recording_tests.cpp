@@ -338,3 +338,38 @@ TEST_CASE("AudioApplication exposes live microphone input peak and RMS levels") 
     REQUIRE(application->stop());
     REQUIRE_FALSE(application->input_peak_level(0U).has_value());
 }
+
+
+TEST_CASE("AudioApplication controls per-track input monitoring using project track IDs") {
+    vmsound::test::TemporaryDirectory temporary("vmsound-track-input-monitor");
+    const auto project_file = create_empty_recording_project(temporary.path());
+
+    auto backend = std::make_unique<CaptureTestBackend>();
+    auto* backend_view = backend.get();
+    auto opened = vmsound::app::AudioApplication::create_for_project(
+        std::move(backend),
+        project_file,
+        vmsound::audio::AudioDeviceConfig{48000.0, 16U, 2U, 2U});
+    REQUIRE(opened);
+    auto application = std::move(opened).value();
+
+    REQUIRE_FALSE(application->track_input_monitor_enabled("input-track").value_or(false));
+    REQUIRE(application->start());
+    REQUIRE(application->set_track_input_monitor("input-track", true, 1U, 0U));
+    REQUIRE(application->track_input_monitor_enabled("input-track") == true);
+
+    const std::array<float, 3U> input_left{0.1F,0.2F,0.3F};
+    const std::array<float, 3U> input_right{-0.1F,-0.2F,-0.3F};
+    const float* inputs[]{input_left.data(), input_right.data()};
+    std::array<float, 3U> output_left{};
+    std::array<float, 3U> output_right{};
+    float* outputs[]{output_left.data(), output_right.data()};
+    backend_view->emit(inputs, outputs, 3U);
+
+    REQUIRE(std::fabs(output_left[0] - input_right[0]) < 1.0e-6F);
+    REQUIRE(std::fabs(output_right[0] - input_left[0]) < 1.0e-6F);
+
+    REQUIRE(application->set_track_input_monitor("input-track", false));
+    REQUIRE(application->track_input_monitor_enabled("input-track") == false);
+    REQUIRE(application->stop());
+}

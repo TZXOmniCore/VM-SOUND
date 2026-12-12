@@ -26,7 +26,7 @@ namespace vmsound::audio {
 // gain/pan/mute/solo controls may be changed concurrently through MixerChannel.
 class AudioGraphProcessor final : public IAudioProcessor {
 public:
-    AudioGraphProcessor() = default;
+    AudioGraphProcessor();
 
     AudioGraphProcessor(const AudioGraphProcessor&) = delete;
     AudioGraphProcessor& operator=(const AudioGraphProcessor&) = delete;
@@ -65,6 +65,16 @@ public:
         std::size_t channel) const noexcept;
     [[nodiscard]] std::optional<float> input_rms_level(
         std::size_t channel) const noexcept;
+
+    // Add selected live device input channels to one track before its EQ/compressor.
+    // This runtime-only route is cleared when the graph is released.
+    [[nodiscard]] core::Result<void> set_track_input_monitor(
+        std::size_t track_index,
+        bool enabled,
+        std::uint32_t left_input_channel = 0U,
+        std::uint32_t right_input_channel = 0U);
+    [[nodiscard]] bool track_input_monitor_enabled(
+        std::size_t track_index) const noexcept;
 
     // Publish or detach the single capture sink. The recorder is non-owning and
     // must outlive its attachment; atomic publication is safe while callbacks run.
@@ -107,6 +117,8 @@ private:
     std::array<std::atomic<std::uint32_t>, maximum_input_channels> input_peak_bits_{};
     std::array<std::atomic<std::uint32_t>, maximum_input_channels> input_rms_bits_{};
     std::atomic<std::uint32_t> active_input_channels_{0U};
+    std::array<std::atomic<std::uint64_t>, maximum_mixer_channels>
+        input_monitor_routes_{};
     std::size_t track_count_{0U}; // Control-thread-only topology.
     std::size_t prepared_track_count_{0U}; // Includes a child with a failed partial prepare.
     AudioDeviceConfig prepared_config_{};
@@ -115,5 +127,7 @@ private:
 
 static_assert(std::atomic<std::uint32_t>::is_always_lock_free,
               "Input meter publication must be lock-free.");
+static_assert(std::atomic<std::uint64_t>::is_always_lock_free,
+              "Input monitor route publication must be lock-free.");
 
 } // namespace vmsound::audio

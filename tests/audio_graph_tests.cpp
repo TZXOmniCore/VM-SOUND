@@ -502,3 +502,44 @@ TEST_CASE("Audio graph publishes per-channel input peak and RMS meters atomicall
     REQUIRE_FALSE(graph.input_peak_level(0U).has_value());
     REQUIRE_FALSE(graph.input_rms_level(1U).has_value());
 }
+
+
+TEST_CASE("Audio graph routes live input through the selected track before EQ and mixer") {
+    AudioGraphProcessor graph;
+    REQUIRE(graph.add_track(std::make_unique<ConstantProcessor>(0.1F, 0.2F)));
+    REQUIRE(graph.prepare(stereo_config(16U, 2U, 2U)));
+
+    REQUIRE(graph.set_track_input_monitor(0U, true, 1U, 0U));
+    REQUIRE(graph.track_input_monitor_enabled(0U));
+
+    const std::array<float, 4U> input_left{0.25F,0.5F,0.75F,1.0F};
+    const std::array<float, 4U> input_right{-0.25F,-0.5F,-0.75F,-1.0F};
+    const float* inputs[]{input_left.data(), input_right.data()};
+    std::array<float, 4U> output_left{};
+    std::array<float, 4U> output_right{};
+    float* outputs[]{output_left.data(), output_right.data()};
+
+    graph.process({inputs, outputs, 2U, 2U, 4U, 48000.0});
+    for (std::size_t frame = 0U; frame < 4U; ++frame) {
+        REQUIRE(std::fabs(output_left[frame] - (0.1F + input_right[frame])) < 1.0e-6F);
+        REQUIRE(std::fabs(output_right[frame] - (0.2F + input_left[frame])) < 1.0e-6F);
+    }
+
+    REQUIRE(graph.set_track_input_monitor(0U, false));
+    REQUIRE_FALSE(graph.track_input_monitor_enabled(0U));
+    graph.process({inputs, outputs, 2U, 2U, 4U, 48000.0});
+    for (std::size_t frame = 0U; frame < 4U; ++frame) {
+        REQUIRE(std::fabs(output_left[frame] - 0.1F) < 1.0e-6F);
+        REQUIRE(std::fabs(output_right[frame] - 0.2F) < 1.0e-6F);
+    }
+}
+
+TEST_CASE("Audio graph rejects track input monitor routes that are not present on the device") {
+    AudioGraphProcessor graph;
+    REQUIRE(graph.add_track(std::make_unique<ConstantProcessor>(0.0F, 0.0F)));
+    REQUIRE(graph.prepare(stereo_config(16U, 1U, 2U)));
+
+    REQUIRE_FALSE(graph.set_track_input_monitor(0U, true, 0U, 1U));
+    REQUIRE_FALSE(graph.set_track_input_monitor(1U, true, 0U, 0U));
+    REQUIRE(graph.set_track_input_monitor(0U, false));
+}

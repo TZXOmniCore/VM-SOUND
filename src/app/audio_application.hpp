@@ -165,6 +165,13 @@ public:
         std::string_view track_id, bool muted);
     [[nodiscard]] core::Result<void> set_track_solo(
         std::string_view track_id, bool solo);
+    [[nodiscard]] core::Result<void> set_track_input_monitor(
+        std::string_view track_id,
+        bool enabled,
+        std::uint32_t left_input_channel = 0U,
+        std::uint32_t right_input_channel = 0U);
+    [[nodiscard]] std::optional<bool> track_input_monitor_enabled(
+        std::string_view track_id) const noexcept;
 
     [[nodiscard]] core::Result<void> set_master_gain_db(float decibels);
     [[nodiscard]] core::Result<void> set_master_pan(float pan);

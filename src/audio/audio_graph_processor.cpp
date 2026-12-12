@@ -4,12 +4,45 @@
 #include <bit>
 #include <cmath>
 #include <exception>
+#include <limits>
 #include <new>
 #include <string>
 #include <thread>
 #include <utility>
 
 namespace vmsound::audio {
+namespace {
+
+constexpr std::uint32_t kDisabledMonitorChannel =
+    std::numeric_limits<std::uint32_t>::max();
+constexpr std::uint64_t kDisabledInputMonitorRoute =
+    static_cast<std::uint64_t>(kDisabledMonitorChannel) |
+    (static_cast<std::uint64_t>(kDisabledMonitorChannel) << 32U);
+
+[[nodiscard]] constexpr std::uint64_t pack_input_monitor_route(
+    std::uint32_t left_channel,
+    std::uint32_t right_channel) noexcept {
+    return static_cast<std::uint64_t>(left_channel) |
+        (static_cast<std::uint64_t>(right_channel) << 32U);
+}
+
+[[nodiscard]] constexpr std::uint32_t monitor_route_left(
+    std::uint64_t route) noexcept {
+    return static_cast<std::uint32_t>(route & 0xFFFFFFFFULL);
+}
+
+[[nodiscard]] constexpr std::uint32_t monitor_route_right(
+    std::uint64_t route) noexcept {
+    return static_cast<std::uint32_t>(route >> 32U);
+}
+
+} // namespace
+
+AudioGraphProcessor::AudioGraphProcessor() {
+    for (auto& route : input_monitor_routes_) {
+        route.store(kDisabledInputMonitorRoute, std::memory_order_relaxed);
+    }
+}
 
 core::Result<std::size_t> AudioGraphProcessor::add_track(
     std::unique_ptr<IAudioProcessor> processor) {
@@ -61,6 +94,9 @@ core::Result<void> AudioGraphProcessor::remove_track(std::size_t index) {
 
     for (std::size_t current = index; current + 1U < track_count_; ++current) {
         tracks_[current] = std::move(tracks_[current + 1U]);
+        input_monitor_routes_[current].store(
+            input_monitor_routes_[current + 1U].load(std::memory_order_acquire),
+            std::memory_order_release);
         tracks_[current].output_channels = {nullptr, nullptr};
 
         const auto& following_channel = mixer_.channel(current + 1U);
@@ -72,6 +108,8 @@ core::Result<void> AudioGraphProcessor::remove_track(std::size_t index) {
     }
 
     tracks_[track_count_ - 1U] = TrackNode{};
+    input_monitor_routes_[track_count_ - 1U].store(
+        kDisabledInputMonitorRoute, std::memory_order_release);
     auto& released_channel = mixer_.channel(track_count_ - 1U);
     released_channel.set_gain_db(0.0F);
     released_channel.set_pan(0.0F);
@@ -189,6 +227,9 @@ void AudioGraphProcessor::release() noexcept {
     for (auto& channel_buffer : master_scratch_) {
         std::vector<float>().swap(channel_buffer);
     }
+    for (auto& route : input_monitor_routes_) {
+        route.store(kDisabledInputMonitorRoute, std::memory_order_release);
+    }
     prepared_track_count_ = 0U;
     clear_track_meters();
 }
@@ -263,6 +304,53 @@ std::optional<float> AudioGraphProcessor::input_rms_level(
     }
     return std::bit_cast<float>(
         input_rms_bits_[channel].load(std::memory_order_acquire));
+}
+
+core::Result<void> AudioGraphProcessor::set_track_input_monitor(
+    std::size_t track_index,
+    bool enabled,
+    std::uint32_t left_input_channel,
+    std::uint32_t right_input_channel) {
+    if (track_index >= track_count_) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidArgument,
+            "The requested audio graph track index is out of range.");
+    }
+    if (!enabled) {
+        input_monitor_routes_[track_index].store(
+            kDisabledInputMonitorRoute, std::memory_order_release);
+        return core::Result<void>::success();
+    }
+    if (!prepared_) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "Prepare the audio graph before enabling track input monitoring.");
+    }
+    if (prepared_config_.input_channels == 0U) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Backend,
+            "The active audio device has no capture input channels.");
+    }
+    if (left_input_channel >= prepared_config_.input_channels ||
+        right_input_channel >= prepared_config_.input_channels) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Validation,
+            "The selected track monitor input channel is not available on the active device.");
+    }
+
+    input_monitor_routes_[track_index].store(
+        pack_input_monitor_route(left_input_channel, right_input_channel),
+        std::memory_order_release);
+    return core::Result<void>::success();
+}
+
+bool AudioGraphProcessor::track_input_monitor_enabled(
+    std::size_t track_index) const noexcept {
+    if (track_index >= track_count_) return false;
+    const auto route =
+        input_monitor_routes_[track_index].load(std::memory_order_acquire);
+    return monitor_route_left(route) != kDisabledMonitorChannel &&
+        monitor_route_right(route) != kDisabledMonitorChannel;
 }
 
 void AudioGraphProcessor::clear_outputs(const AudioProcessContext& context) const noexcept {
@@ -410,6 +498,29 @@ void AudioGraphProcessor::process(const AudioProcessContext& context) noexcept {
                 context.sample_rate
             };
             track.processor->process(track_context);
+
+            const auto monitor_route =
+                input_monitor_routes_[track_index].load(std::memory_order_acquire);
+            const auto monitor_left = monitor_route_left(monitor_route);
+            const auto monitor_right = monitor_route_right(monitor_route);
+            if (monitor_left < context.input_channel_count &&
+                monitor_right < context.input_channel_count) {
+                const auto* input_left = block_inputs[monitor_left];
+                const auto* input_right = block_inputs[monitor_right];
+                if (input_left != nullptr && input_right != nullptr) {
+                    for (std::size_t frame = 0U; frame < block_frames; ++frame) {
+                        const float left_sample = std::isfinite(input_left[frame])
+                            ? input_left[frame]
+                            : 0.0F;
+                        const float right_sample = std::isfinite(input_right[frame])
+                            ? input_right[frame]
+                            : 0.0F;
+                        track.output_channels[0][frame] += left_sample;
+                        track.output_channels[1][frame] += right_sample;
+                    }
+                }
+            }
+
             track.equalizer->process(
                 track.output_channels[0], track.output_channels[1],
                 static_cast<std::uint32_t>(block_frames));

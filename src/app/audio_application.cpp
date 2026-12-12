@@ -1685,6 +1685,48 @@ core::Result<void> AudioApplication::set_track_solo(
     return core::Result<void>::success();
 }
 
+core::Result<void> AudioApplication::set_track_input_monitor(
+    std::string_view track_id,
+    bool enabled,
+    std::uint32_t left_input_channel,
+    std::uint32_t right_input_channel) {
+    if (!project_document_ || graph_processor_ == nullptr) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "A project audio graph is required before configuring input monitoring.");
+    }
+    const auto track = std::find_if(
+        runtime_tracks_.begin(),
+        runtime_tracks_.end(),
+        [track_id](const projects::RuntimeTrackBinding& binding) {
+            return binding.id == track_id;
+        });
+    if (track == runtime_tracks_.end()) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidArgument,
+            "The requested project track ID does not exist.");
+    }
+    const auto track_index = static_cast<std::size_t>(
+        track - runtime_tracks_.begin());
+    return graph_processor_->set_track_input_monitor(
+        track_index, enabled, left_input_channel, right_input_channel);
+}
+
+std::optional<bool> AudioApplication::track_input_monitor_enabled(
+    std::string_view track_id) const noexcept {
+    if (graph_processor_ == nullptr) return std::nullopt;
+    const auto track = std::find_if(
+        runtime_tracks_.begin(),
+        runtime_tracks_.end(),
+        [track_id](const projects::RuntimeTrackBinding& binding) {
+            return binding.id == track_id;
+        });
+    if (track == runtime_tracks_.end()) return std::nullopt;
+    const auto track_index = static_cast<std::size_t>(
+        track - runtime_tracks_.begin());
+    return graph_processor_->track_input_monitor_enabled(track_index);
+}
+
 core::Result<void> AudioApplication::set_track_equalizer_band(
     std::string_view track_id,
     std::size_t band_index,

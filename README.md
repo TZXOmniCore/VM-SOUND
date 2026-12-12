@@ -24,7 +24,7 @@ These are integrated code paths, not a claim that the complete product workflow 
 
 - Desktop GUI and the supplied VM SOUND workspace layout.
 - A user-facing executable named `VM SOUND.exe`.
-- Physical recording through the default Windows backend: the recorder pipeline and project start/stop API are integrated for capture-capable backends, but the current WASAPI implementation remains output-only. The capture-capable WASAPI path and hardware validation are still pending.
+- Recording via capture-capable backends: the recorder pipeline and project API can finalize a take, import it as project media, place a timeline region and save the project. The current default WASAPI implementation remains output-only. The capture-capable WASAPI path, recording UI and hardware validation are still pending.
 - A complete GUI export/recording workflow (the offline WAV export core is integrated; Windows build/test validation and UI wiring remain pending).
 - Installer `VM-SOUND-Setup.exe`, shortcuts and uninstaller.
 - Effect rack, VST3 host, AI separation, Voice Lab, spatial audio and mastering.

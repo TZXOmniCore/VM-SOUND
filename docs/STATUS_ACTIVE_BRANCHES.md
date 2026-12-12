@@ -212,6 +212,6 @@ Implementation:
 
 Integration boundary:
 - The current \`WasapiRenderBackend\` still rejects any nonzero \`input_channels\` and supplies null input pointers to the callback. It is render-only. Thus the recorder core and project APIs are implemented, but **physical microphone/input recording is not yet available through the default Windows backend**.
-- A successful take is currently a standalone WAV file. Automatic insertion into the project media table/timeline, record-arm/monitor controls, punch/loop recording and a GUI recording workflow are not implemented.
+- `stop_audio_recording()` still supports a standalone WAV take. `stop_audio_recording_to_track()` provides the integrated API path: it validates before media copying, imports the WAV, adds a timeline region and saves the project. Record-arm/monitor controls, punch/loop recording and a GUI recording workflow are not implemented.
 - The queue is bounded and 4 GiB RIFF/WAV-limited; RF64, crash recovery and power-loss durability are not included.
-- The new Catch2 tests are registered but have not been confirmed passing. Foundation CI run #48999069596 for the app lifecycle implementation failed both jobs; job-log downloads returned 404 BlobNotFound, leaving the cause unknown. The later test-only commit `a7faecc` has no associated workflow run.
+- The new Catch2 tests are registered but have not been confirmed passing. Foundation CI run #48999069596 for the app lifecycle implementation failed both jobs; job-log downloads returned 404 BlobNotFound, leaving the cause unknown. The later recording-to-timeline commit `0e8c267` and test coverage have no associated workflow run.

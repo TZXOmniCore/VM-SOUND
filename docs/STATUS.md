@@ -25,7 +25,7 @@ Last updated: 2026-12-12
 | Waveform | Em desenvolvimento | Análise/cache/viewport/geometry; painter GUI ainda ausente |
 | Diagnóstico WASAPI | Em desenvolvimento | Classificação assíncrona e notificação de endpoint; hardware ainda não validado |
 | Exportação WAV | Em desenvolvimento | Renderizador offline integrado: PCM 16/24/32 e Float32, progresso, cancelamento e publicação atômica; falta build/teste integrado e conexão à GUI |
-| Gravação | Em desenvolvimento | Fila SPSC pré-alocada, captura do buffer de entrada no grafo, worker WAV Float32 e API start/stop por projeto integrados; backend WASAPI padrão ainda é somente saída, sem microfone/captura física, nem registro automático do take como mídia/região do projeto |
+| Gravação | Em desenvolvimento | Fila SPSC pré-alocada, captura no grafo, worker WAV Float32 e API de start/stop integrados; API de finalização importa o take em Media/Imported, cria região na faixa escolhida e salva o projeto. WASAPI padrão continua somente saída; falta captura física do microfone, GUI de gravação e validação no Windows |
 | Interface desktop | Não iniciado | Layout existente ainda não conectado |
 | Executável de produto | Não iniciado | Não existe ainda `VM SOUND.exe` para usuário final |
 | Instalador | Não iniciado | Não existe ainda `VM-SOUND-Setup.exe` |
@@ -33,8 +33,8 @@ Last updated: 2026-12-12
 ## Inventário e validação
 
 - A suíte Catch2 está registrada no CMake; além de EQ/compressor e persistência schema 6, foram registrados testes do gravador WAV (canais intercalados, integridade do cabeçalho, rejeição de perda de frames, proteção contra sobrescrita e tap no grafo) e da API da aplicação com backend de captura simulado. Nenhum desses novos casos foi confirmado como aprovado.
-- O último workflow de código com implementação da API de gravação, run **#48999069596** (commit `e750c89`), terminou com falha nos jobs **MSVC x64 / CMake / Catch2** e **Linux / POSIX project persistence**. Ambos os downloads de log retornaram `404 BlobNotFound`; não há diagnóstico técnico disponível. O commit posterior `a7faecc` adiciona cobertura para finalizar a tomada ao parar o projeto e não recebeu execução de workflow.
-- O HEAD atual integra EQ/compressor por faixa, persistência schema 6, núcleo de gravação WAV Float32, ciclo de vida da API de gravação por projeto e testes com backend simulado. Os testes estão registrados, mas não aprovados. Não há build MSVC nem execução completa de CTest confirmados para este snapshot.
+- O último workflow de código com implementação do ciclo de vida da gravação, run **#48999069596** (commit `e750c89`), terminou com falha nos jobs **MSVC x64 / CMake / Catch2** e **Linux / POSIX project persistence**. Ambos os downloads de log retornaram `404 BlobNotFound`; não há diagnóstico técnico disponível. Os commits posteriores `a7faecc` e `0e8c267` adicionam testes de finalização e inserção no projeto; não foi encontrado workflow associado a esses commits.
+- O HEAD atual integra EQ/compressor por faixa, persistência schema 6, gravação WAV Float32, API de início/finalização, importação do take como mídia, criação de região e salvamento do projeto. Os testes estão registrados, mas não aprovados. Não há build MSVC nem execução completa de CTest confirmados para este snapshot.
 - O tool `vmsound_wav_playback_smoke.exe` é um teste de desenvolvimento opt-in. Ele decodifica um WAV e tenta reproduzi-lo no dispositivo Windows padrão; não é a interface do produto nem substitui um teste físico executado.
 - Não houve validação física de áudio, build MSVC bem-sucedido do snapshot atual, execução completa de CTest, instalação limpa, exportação WAV no Windows, teste de GUI, nem teste de instalação/desinstalação.
 

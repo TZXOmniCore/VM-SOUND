@@ -1,6 +1,7 @@
 #include "app/audio_application.hpp"
 
 #include "audio/audio_file_decoder.hpp"
+#include "audio/audio_graph_processor.hpp"
 
 #include "platform/audio_backend_factory.hpp"
 #include "projects/project_codec.hpp"
@@ -207,6 +208,7 @@ core::Result<std::unique_ptr<AudioApplication>> AudioApplication::create_for_pro
         }
 
         auto graph = std::move(runtime_graph).value();
+        auto* graph_processor = graph.processor.get();
         auto composed = create(
             std::move(backend), std::move(graph.processor), config);
         if (!composed) {
@@ -215,6 +217,9 @@ core::Result<std::unique_ptr<AudioApplication>> AudioApplication::create_for_pro
 
         auto application = std::move(composed).value();
         application->master_mixer_ = graph.master_mixer;
+        application->graph_processor_ = graph_processor;
+        application->input_recorder_ =
+            std::make_unique<audio::AudioInputRecorder>();
         application->waveform_session_generation_ =
             allocate_waveform_session_generation();
         application->project_file_ = resolved_path.value();
@@ -270,7 +275,81 @@ core::Result<void> AudioApplication::start() {
 }
 
 core::Result<void> AudioApplication::stop() {
+    if (input_recorder_ && input_recorder_->has_session()) {
+        if (graph_processor_ != nullptr) {
+            graph_processor_->set_input_recorder(nullptr);
+        }
+        const auto recording = input_recorder_->stop();
+        const auto application_stop = application_.stop();
+        if (!application_stop) return application_stop;
+        if (!recording) {
+            return core::Result<void>::failure(
+                recording.error().code, recording.error().message);
+        }
+        return core::Result<void>::success();
+    }
     return application_.stop();
+}
+
+core::Result<void> AudioApplication::start_audio_recording(
+    const std::filesystem::path& destination) {
+    if (!project_document_ || graph_processor_ == nullptr || !input_recorder_) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "Recording requires an open project audio graph.");
+    }
+    if (audio_state() != audio::AudioEngineState::Running) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "Start the audio engine before starting an input recording.");
+    }
+    if (input_recorder_->has_session()) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "A recording session is already active; finalize it before starting another.");
+    }
+
+    const auto config = audio_config();
+    if (config.input_channels == 0U) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Backend,
+            "The active audio backend exposes no capture input. The current Windows "
+            "WASAPI renderer is output-only; a capture-capable backend is required.");
+    }
+    if (config.input_channels > audio::AudioInputRecorder::maximum_channels ||
+        config.sample_rate < 8000.0 || config.sample_rate > 384000.0 ||
+        static_cast<double>(static_cast<std::uint32_t>(config.sample_rate)) !=
+            config.sample_rate) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Validation,
+            "The active device format is not supported by the WAV input recorder.");
+    }
+
+    const auto started = input_recorder_->start(
+        destination,
+        static_cast<std::uint32_t>(config.sample_rate),
+        config.input_channels);
+    if (!started) return started;
+
+    graph_processor_->set_input_recorder(input_recorder_.get());
+    return core::Result<void>::success();
+}
+
+core::Result<audio::AudioRecordingResult>
+AudioApplication::stop_audio_recording() {
+    if (!input_recorder_ || !input_recorder_->has_session()) {
+        return core::Result<audio::AudioRecordingResult>::failure(
+            core::ErrorCode::InvalidState,
+            "There is no active input recording to stop.");
+    }
+    if (graph_processor_ != nullptr) {
+        graph_processor_->set_input_recorder(nullptr);
+    }
+    return input_recorder_->stop();
+}
+
+bool AudioApplication::is_recording() const noexcept {
+    return input_recorder_ != nullptr && input_recorder_->is_recording();
 }
 
 core::Result<void> AudioApplication::replace_project(
@@ -287,6 +366,11 @@ core::Result<void> AudioApplication::replace_project(
         return core::Result<void>::failure(
             core::ErrorCode::InvalidState,
             "Stop the application and audio engine before replacing the project.");
+    }
+    if (input_recorder_ && input_recorder_->has_session()) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "Finalize the active recording before replacing the project.");
     }
 
     try {
@@ -323,6 +407,7 @@ core::Result<void> AudioApplication::replace_project(
         }
 
         auto graph = std::move(runtime_graph).value();
+        auto* replacement_graph = graph.processor.get();
 
         // Stage every potentially allocating session value before the service
         // drops the old processor. The final swaps only publish prepared state.
@@ -333,6 +418,9 @@ core::Result<void> AudioApplication::replace_project(
         auto replacement_tracks = std::move(graph.tracks);
         auto* replacement_master = graph.master_mixer;
 
+        if (graph_processor_ != nullptr) {
+            graph_processor_->set_input_recorder(nullptr);
+        }
         const auto replaced = audio_service_->replace_processor(
             std::move(graph.processor));
         if (!replaced) {
@@ -350,6 +438,7 @@ core::Result<void> AudioApplication::replace_project(
         decoded_assets_.swap(replacement_assets);
         runtime_tracks_.swap(replacement_tracks);
         master_mixer_ = replacement_master;
+        graph_processor_ = replacement_graph;
         waveform_session_generation_ = allocate_waveform_session_generation();
         return core::Result<void>::success();
     } catch (const std::exception& exception) {

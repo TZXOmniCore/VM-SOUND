@@ -289,3 +289,37 @@ Arguments are input channels (1/2), sample rate, duration seconds, optional rend
 Validation boundary:
 - The target is \`EXCLUDE_FROM_ALL\` and is not part of the default build or CTest, so normal CI does not validate its compilation.
 - It has not been compiled or executed on real Windows hardware in this session. A successful smoke run is still required, including separate devices with mismatched sample rates; the backend currently rejects such pairs.
+
+
+## Polyphase sinc sample-rate conversion for WASAPI capture — main continuation (2026-12-12)
+
+Commit: \`f15282d\` — \`feat(audio): add polyphase sinc resampling for WASAPI capture\`.
+
+Added:
+- \`src/audio/polyphase_sinc_resampler.hpp/.cpp\`
+- \`tests/polyphase_sinc_resampler_tests.cpp\`
+- Registration of the new source and test in \`CMakeLists.txt\`
+- WASAPI capture integration in \`src/platform/windows/wasapi_render_backend.cpp\`
+
+DSP implementation:
+- 1024 precomputed fractional phases.
+- Blackman-windowed sinc coefficients prepared off the audio callback.
+- 64..2048 taps, scaling the tap count with the decimation ratio to maintain a narrow transition band when downsampling.
+- Per-phase coefficient normalization and exact impulse bypass for unity-rate phase zero.
+- WASAPI worker performs bounded FIR accumulation using preallocated circular FIFO storage; no trigonometric coefficient generation or allocation is performed in the audio callback.
+- The resampling ratio is based on the negotiated capture/render rates. A bounded FIFO-occupancy servo corrects small independent-clock drift (up to ±0.1% adjustment around the nominal conversion ratio).
+- FIR history is retained on the left and sufficient right-side lookahead is required. The stream waits for prefill before rendering input; if the FIFO cannot provide a complete resampled block, the backend fails rather than handing a partial block to the recorder.
+- Render events are prioritized over capture events in the worker wait set; each render deadline drains capture packets before processing, preventing continuous capture notifications from starving output.
+
+Algorithm tests registered:
+- Table dimensions/rate-ratio boundaries and tap limits.
+- All 1024 phases finite and normalized.
+- DC preservation across fractional phases.
+- Attenuation above the downsampled Nyquist limit.
+- Exact impulse coefficient for unity-rate phase zero.
+- Invalid/unsupported sample rate rejection and stale-table reset.
+
+Validation boundary:
+- CI run **#49026205430** / **#514** for commit \`f15282d\` failed both MSVC x64 and Linux jobs; both job logs returned \`404 BlobNotFound\`. No compiler or test failure details were available.
+- The new tests are registered but not confirmed passing. The helper has not been built in this environment, and no Windows hardware validation has been run.
+- The algorithm's unit checks do not establish actual endpoint synchronization, latency, stability under long-running drift, or sound quality on physical devices. The opt-in \`vmsound_wasapi_capture_smoke.exe\` remains the next hardware validation step.

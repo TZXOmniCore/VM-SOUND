@@ -25,7 +25,7 @@ These are integrated code paths, not a claim that the complete product workflow 
 
 - Desktop GUI and the supplied VM SOUND workspace layout.
 - A user-facing executable named `VM SOUND.exe`.
-- A verified end-to-end recording experience: WASAPI capture code is now integrated, and the project API can finalize a take, import it as media, place a timeline region and save the project. Hardware validation, a visual capture-device picker, monitoring/record-arm controls and the recording UI are still pending. Input/output sample rates must currently match; the backend rejects mismatched pairs rather than resampling.
+- A verified end-to-end recording experience: WASAPI capture code is now integrated, and the project API can finalize a take, import it as media, place a timeline region and save the project. Hardware validation, a visual capture-device picker, monitoring/record-arm controls and the recording UI are still pending. Capture and render may negotiate different nominal rates; the capture FIFO uses a precomputed polyphase Blackman-windowed sinc resampler (64..2048 taps) plus bounded clock-drift correction. This DSP path has algorithm tests but still requires Windows hardware/latency validation.
 - A complete GUI export/recording workflow (the offline WAV export core is integrated; Windows build/test validation and UI wiring remain pending).
 - Installer `VM-SOUND-Setup.exe`, shortcuts and uninstaller.
 - Effect rack, VST3 host, AI separation, Voice Lab, spatial audio and mastering.
@@ -60,7 +60,7 @@ Arguments are input channel count (1 or 2), requested sample rate, duration in s
 
 ## Validation record
 
-Catch2 includes registered regression coverage for the WAV recorder queue/file format, graph input tap and AudioApplication recording API with a simulated capture-capable backend. These tests have not been confirmed passing. The latest Foundation CI run for capture-endpoint factory integration, [run #49024979175](https://github.com/TZXOmniCore/VM-SOUND/actions/runs/49024979175), failed in both Windows/MSVC and Linux/POSIX jobs. Both log downloads returned 404 BlobNotFound, so the technical causes remain undiagnosed. Recorder, capture-converter, endpoint-notification and backend-failure regression tests are registered but not confirmed passing. No real microphone hardware test has been performed.
+Catch2 includes registered regression coverage for the WAV recorder queue/file format, graph input tap and AudioApplication recording API with a simulated capture-capable backend. These tests have not been confirmed passing. The latest Foundation CI run for WASAPI polyphase capture resampling, [run #49026205430](https://github.com/TZXOmniCore/VM-SOUND/actions/runs/49026205430), failed in both Windows/MSVC and Linux/POSIX jobs. Both log downloads returned 404 BlobNotFound, so the technical causes remain undiagnosed. Recorder, capture-converter, endpoint-notification, backend-failure and polyphase-resampler tests are registered but not confirmed passing. No real microphone hardware test has been performed.
 
 See [docs/STATUS.md](docs/STATUS.md) and [docs/STATUS_ACTIVE_BRANCHES.md](docs/STATUS_ACTIVE_BRANCHES.md) for the evidence-based status.
 

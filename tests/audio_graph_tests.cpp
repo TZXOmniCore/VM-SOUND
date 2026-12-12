@@ -54,6 +54,21 @@ private:
     float right_;
 };
 
+class InputMeterSilenceProcessor final : public IAudioProcessor {
+public:
+    void process(const AudioProcessContext& context) noexcept override {
+        if (context.output_channels == nullptr) return;
+        for (std::uint32_t channel = 0U;
+             channel < context.output_channel_count;
+             ++channel) {
+            if (context.output_channels[channel] != nullptr) {
+                std::fill_n(
+                    context.output_channels[channel], context.frame_count, 0.0F);
+            }
+        }
+    }
+};
+
 class FailingPrepareProcessor final : public IAudioProcessor {
 public:
     core::Result<void> prepare(const AudioDeviceConfig&) override {
@@ -463,7 +478,7 @@ TEST_CASE("Audio graph reports invalid track channel indices") {
 
 TEST_CASE("Audio graph publishes per-channel input peak and RMS meters atomically") {
     AudioGraphProcessor graph;
-    REQUIRE(graph.add_track(std::make_unique<ConstantProcessor>(0.0F, 0.0F)));
+    REQUIRE(graph.add_track(std::make_unique<InputMeterSilenceProcessor>()));
     REQUIRE(graph.prepare(AudioDeviceConfig{48000.0, 16U, 2U, 2U}));
 
     const std::array<float, 4U> left_input{0.25F, -0.5F, 0.75F, -1.0F};

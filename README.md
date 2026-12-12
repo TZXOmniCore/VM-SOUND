@@ -24,7 +24,8 @@ These are integrated code paths, not a claim that the complete product workflow 
 
 - Desktop GUI and the supplied VM SOUND workspace layout.
 - A user-facing executable named `VM SOUND.exe`.
-- Recording/capture and a complete GUI export workflow (the offline WAV export core is integrated; it still requires Windows build/test validation and UI wiring).
+- Physical recording through the default Windows backend: the recorder pipeline and project start/stop API are integrated for capture-capable backends, but the current WASAPI implementation remains output-only. The capture-capable WASAPI path and hardware validation are still pending.
+- A complete GUI export/recording workflow (the offline WAV export core is integrated; Windows build/test validation and UI wiring remain pending).
 - Installer `VM-SOUND-Setup.exe`, shortcuts and uninstaller.
 - Effect rack, VST3 host, AI separation, Voice Lab, spatial audio and mastering.
 
@@ -51,7 +52,7 @@ The smoke target is opt-in and requires a Windows machine with an active output 
 
 ## Validation record
 
-Catch2 now includes regression coverage for the offline WAV exporter and the parametric EQ, including project-schema migration and integrated EQ/compressor signal-path and application-level save/reopen coverage. The current suite has not been confirmed as a complete passing run. The latest Foundation CI run for compressor persistence, [run #48980774722](https://github.com/TZXOmniCore/VM-SOUND/actions/runs/48980774722), failed in both Windows/MSVC and Linux/POSIX jobs. Both log downloads returned 404 BlobNotFound, so the technical causes remain undiagnosed.
+Catch2 includes registered regression coverage for the WAV recorder queue/file format, graph input tap and AudioApplication recording API with a simulated capture-capable backend. These tests have not been confirmed passing. The latest Foundation CI run for project-level recording, [run #48998691263](https://github.com/TZXOmniCore/VM-SOUND/actions/runs/48998691263), failed in both Windows/MSVC and Linux/POSIX jobs. Both log downloads returned 404 BlobNotFound, so the technical causes remain undiagnosed.
 
 See [docs/STATUS.md](docs/STATUS.md) and [docs/STATUS_ACTIVE_BRANCHES.md](docs/STATUS_ACTIVE_BRANCHES.md) for the evidence-based status.
 

@@ -1,6 +1,6 @@
 # VM SOUND — branch and integration audit
 
-Last updated: 2026-12-12 — parametric EQ, compressor and project schema 6 integrated into main
+Last updated: 2026-12-12 — recording capture core and project API integrated into main
 
 This document distinguishes code committed to draft branches from code integrated into `main`. A GitHub commit or an open pull request is not evidence of a validated or released product feature.
 
@@ -193,3 +193,25 @@ This is DSP and project/session integration only. No equalizer GUI, response-cur
 - Full MSVC and CTest approval remains unavailable; run #48980774722 for compressor persistence failed both jobs and log downloads return 404 BlobNotFound.
 
 This does not yet include a compressor GUI, per-parameter automation, sidechain routing, or hardware-verified audio.
+
+
+## Capture/recording core — main continuation (2026-12-12)
+
+Committed to \`main\` in:
+- \`1378b5a\` — SPSC capture queue, asynchronous Float32 WAV writer, fail-closed overflow handling, and graph input tap.
+- \`9977ae7\` — moved the preallocated queue off the recorder object's stack footprint and added a sequentially consistent callback-tap quiescence barrier for safe sink detachment.
+- \`d96d361\` — exposed project-level recording start/stop/status APIs, guarded graph replacement while recording, refreshed the non-owning graph pointer after project graph rebuild/replacement, and added simulated capture-backend application tests.
+
+Implementation:
+- The audio callback copies planar float input into a fixed-capacity, preallocated SPSC ring and never writes files, allocates memory, or waits for the disk worker.
+- A dedicated worker writes mono/stereo interleaved IEEE Float32 WAV to a unique staging directory, finalizes RIFF sizes, and publishes without overwriting an existing destination.
+- Input-format mismatch, queue overflow, write failure or RIFF size overflow invalidates the take rather than silently publishing incomplete audio.
+- The graph captures each accepted device callback once, independently of track count and track insert processing.
+- \`AudioApplication\` exposes \`start_audio_recording()\`, \`stop_audio_recording()\` and \`is_recording()\`; stopping the application finalizes an active take, and project graph rebuild/replacement is rejected while a recording session remains open.
+- The tests include file-header/sample verification, channel ordering, graph tap integration, no-overwrite behavior, invalid input rejection, app-level fake backend capture and explicit rejection of a zero-input device.
+
+Integration boundary:
+- The current \`WasapiRenderBackend\` still rejects any nonzero \`input_channels\` and supplies null input pointers to the callback. It is render-only. Thus the recorder core and project APIs are implemented, but **physical microphone/input recording is not yet available through the default Windows backend**.
+- A successful take is currently a standalone WAV file. Automatic insertion into the project media table/timeline, record-arm/monitor controls, punch/loop recording and a GUI recording workflow are not implemented.
+- The queue is bounded and 4 GiB RIFF/WAV-limited; RF64, crash recovery and power-loss durability are not included.
+- The new Catch2 tests are registered but have not been confirmed passing. Foundation CI run #48998691263 failed both jobs; job-log downloads returned 404 BlobNotFound, leaving the cause unknown.

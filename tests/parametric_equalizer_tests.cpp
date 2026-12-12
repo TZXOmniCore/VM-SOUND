@@ -131,3 +131,37 @@ TEST_CASE("Parametric EQ exposes atomically published band settings") {
     REQUIRE(actual->q == 1.4F);
     REQUIRE_FALSE(eq.band(8U).has_value());
 }
+
+
+TEST_CASE("Parametric EQ crossfades live coefficient changes without an output step") {
+    using namespace vmsound::audio;
+    ParametricEqualizer eq;
+    REQUIRE(eq.prepare(48000.0));
+    REQUIRE(eq.set_band(0U, {true,1000.0F,12.0F,1.0F}));
+
+    constexpr std::size_t total_frames = 2048U;
+    constexpr std::size_t transition_start = 512U;
+    std::vector<float> left(total_frames);
+    std::vector<float> right(total_frames,0.0F);
+    for (std::size_t frame = 0U; frame < total_frames; ++frame) {
+        const double phase = 2.0 * 3.14159265358979323846 *
+            1000.0 * static_cast<double>(frame) / 48000.0;
+        left[frame] = static_cast<float>(0.1 * std::sin(phase));
+    }
+
+    eq.process(left.data(),right.data(),static_cast<std::uint32_t>(transition_start));
+    const auto previous_sample = left[transition_start-1U];
+    REQUIRE(eq.set_band(0U, {false,1000.0F,0.0F,1.0F}));
+    eq.process(left.data()+transition_start,right.data()+transition_start,256U);
+
+    REQUIRE(std::fabs(left[transition_start]-previous_sample) < 0.1F);
+    for (std::size_t frame = transition_start+1U;
+         frame < transition_start+128U;
+         ++frame) {
+        REQUIRE(std::fabs(left[frame]-left[frame-1U]) < 0.1F);
+    }
+    REQUIRE(std::fabs(left[transition_start+127U] -
+                      0.1F * std::sin(
+                          2.0 * 3.14159265358979323846 * 1000.0 *
+                          static_cast<double>(transition_start+127U) / 48000.0)) < 0.01F);
+}

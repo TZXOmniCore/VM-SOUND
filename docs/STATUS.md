@@ -13,7 +13,7 @@ Last updated: 2026-12-12
 | Área | Estado | Limite conhecido |
 |---|---|---|
 | Mixer DSP | Em desenvolvimento | Núcleo integrado; precisa de validação e conexão com a GUI |
-| Equalizador paramétrico | Em desenvolvimento | DSP bell de 8 bandas integrado por faixa antes do mixer; parâmetros persistidos no schema 5, restaurados ao abrir e sincronizados ao editar; automação/suavização de parâmetros e GUI pendentes |
+| Equalizador paramétrico | Em desenvolvimento | DSP bell de 8 bandas integrado por faixa antes do mixer; parâmetros persistidos no schema 5, restaurados ao abrir e sincronizados ao editar; automação de parâmetros e GUI pendentes; mudanças de coeficientes usam crossfade de 128 frames |
 | Audio graph | Em desenvolvimento | Até 32 tracks estéreo; sem buses/sends avançados |
 | Playback/transporte | Em desenvolvimento | APIs integradas; ainda sem teste físico ponta a ponta confirmado |
 | Importação WAV | Em desenvolvimento | PCM/IEEE Float nos formatos suportados |

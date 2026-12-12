@@ -158,8 +158,11 @@ core::Result<void> ParametricEqualizer::prepare(double sample_rate) {
         publication_sequence_.fetch_add(1U, std::memory_order_release) + 1U;
 
     active_coefficients_ = next_coefficients;
+    previous_coefficients_ = next_coefficients;
     applied_sequence_ = published_sequence;
     states_ = {};
+    previous_states_ = {};
+    transition_remaining_ = {};
     prepared_ = true;
     return core::Result<void>::success();
 }
@@ -169,7 +172,10 @@ void ParametricEqualizer::release() noexcept {
     prepared_ = false;
     sample_rate_ = 48000.0;
     states_ = {};
+    previous_states_ = {};
     active_coefficients_ = {};
+    previous_coefficients_ = {};
+    transition_remaining_ = {};
     applied_sequence_ = publication_sequence_.load(std::memory_order_acquire);
 }
 
@@ -255,24 +261,60 @@ void ParametricEqualizer::process(
         if (before == after) {
             for (std::size_t index = 0U; index < band_count; ++index) {
                 if (!same_coefficients(active_coefficients_[index], snapshot[index])) {
-                    states_[index] = {};
+                    previous_coefficients_[index] = active_coefficients_[index];
+                    previous_states_[index] = states_[index];
+                    if (!active_coefficients_[index].enabled &&
+                        snapshot[index].enabled) {
+                        states_[index] = {};
+                    }
+                    active_coefficients_[index] = snapshot[index];
+                    transition_remaining_[index] = coefficient_transition_frames;
                 }
             }
-            active_coefficients_ = snapshot;
             applied_sequence_ = after;
         }
     }
 
     for (std::size_t band_index = 0U; band_index < band_count; ++band_index) {
         const auto& coefficients = active_coefficients_[band_index];
-        if (!coefficients.enabled) continue;
+        const auto& previous = previous_coefficients_[band_index];
+        auto remaining = transition_remaining_[band_index];
+        if (!coefficients.enabled && remaining == 0U) continue;
 
         auto& left_state = states_[band_index][0U];
         auto& right_state = states_[band_index][1U];
+        auto& previous_left_state = previous_states_[band_index][0U];
+        auto& previous_right_state = previous_states_[band_index][1U];
+
         for (std::uint32_t frame = 0U; frame < frame_count; ++frame) {
-            left[frame] = process_sample(left[frame], coefficients, left_state);
-            right[frame] = process_sample(right[frame], coefficients, right_state);
+            const float input_left = left[frame];
+            const float input_right = right[frame];
+            const float new_left = coefficients.enabled
+                ? process_sample(input_left, coefficients, left_state)
+                : input_left;
+            const float new_right = coefficients.enabled
+                ? process_sample(input_right, coefficients, right_state)
+                : input_right;
+
+            if (remaining > 0U) {
+                const float old_left = previous.enabled
+                    ? process_sample(input_left, previous, previous_left_state)
+                    : input_left;
+                const float old_right = previous.enabled
+                    ? process_sample(input_right, previous, previous_right_state)
+                    : input_right;
+                const float progress =
+                    static_cast<float>(coefficient_transition_frames - remaining + 1U) /
+                    static_cast<float>(coefficient_transition_frames);
+                left[frame] = old_left + (new_left - old_left) * progress;
+                right[frame] = old_right + (new_right - old_right) * progress;
+                --remaining;
+            } else {
+                left[frame] = new_left;
+                right[frame] = new_right;
+            }
         }
+        transition_remaining_[band_index] = remaining;
     }
 }
 

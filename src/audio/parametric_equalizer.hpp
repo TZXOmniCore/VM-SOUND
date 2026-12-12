@@ -87,8 +87,13 @@ private:
         std::size_t index, const Coefficients& coefficients) noexcept;
 
     std::array<AtomicBand, band_count> bands_{};
+    static constexpr std::uint32_t coefficient_transition_frames = 128U;
+
     std::array<Coefficients, band_count> active_coefficients_{};
+    std::array<Coefficients, band_count> previous_coefficients_{};
     std::array<std::array<BiquadState, 2U>, band_count> states_{};
+    std::array<std::array<BiquadState, 2U>, band_count> previous_states_{};
+    std::array<std::uint32_t, band_count> transition_remaining_{};
     mutable std::mutex writer_mutex_;
     std::atomic<std::uint64_t> publication_sequence_{0U};
     std::uint64_t applied_sequence_{0U}; // Audio-thread-owned after prepare().

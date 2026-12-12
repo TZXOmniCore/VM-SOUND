@@ -641,43 +641,15 @@ core::Result<projects::MediaAssetReference> AudioApplication::import_audio_asset
 }
 
 core::Result<void> AudioApplication::save_project() {
-    if (!project_document_ || project_file_.empty()) {
-        return core::Result<void>::failure(
-            core::ErrorCode::InvalidState,
-            "No project session is loaded.");
-    }
-
     try {
-        auto updated_document = *project_document_;
-        if (master_mixer_ == nullptr) {
+        auto snapshot = snapshot_project_document();
+        if (!snapshot) {
             return core::Result<void>::failure(
-                core::ErrorCode::Internal,
-                "The active project graph is missing its master mixer binding.");
+                snapshot.error().code, snapshot.error().message);
         }
-        updated_document.master_mix.gain_db =
-            std::clamp(master_mixer_->gain_db(), -90.0F, 12.0F);
-        updated_document.master_mix.pan =
-            std::clamp(master_mixer_->pan(), -1.0F, 1.0F);
-        updated_document.master_mix.muted = master_mixer_->muted();
-
-        for (auto& track : updated_document.tracks) {
-            const auto* binding = find_runtime_binding(track.id);
-            if (binding == nullptr || binding->mixer == nullptr) {
-                return core::Result<void>::failure(
-                    core::ErrorCode::Internal,
-                    "A project track is missing its runtime mixer binding: " + track.id);
-            }
-
-            track.gain_db = std::clamp(binding->mixer->gain_db(), -90.0F, 12.0F);
-            track.pan = std::clamp(binding->mixer->pan(), -1.0F, 1.0F);
-            track.muted = binding->mixer->muted();
-            track.solo = binding->mixer->solo();
-        }
-
+        auto updated_document = std::move(snapshot).value();
         const auto saved = projects::ProjectStore::save(project_file_, updated_document);
-        if (!saved) {
-            return saved;
-        }
+        if (!saved) return saved;
 
         project_document_ = std::move(updated_document);
         return core::Result<void>::success();
@@ -1373,9 +1345,6 @@ core::Result<void> AudioApplication::set_track_equalizer_band(
             core::ErrorCode::Validation,
             "An enabled EQ band cannot exceed the project's safe Nyquist limit.");
     }
-    const auto configured = binding->equalizer->set_band(band_index, settings);
-    if (!configured) return configured;
-
     const auto model_track = std::find_if(
         project_document_->tracks.begin(),
         project_document_->tracks.end(),
@@ -1387,6 +1356,9 @@ core::Result<void> AudioApplication::set_track_equalizer_band(
             core::ErrorCode::Internal,
             "The runtime EQ track is missing from the project document.");
     }
+
+    const auto configured = binding->equalizer->set_band(band_index, settings);
+    if (!configured) return configured;
     model_track->equalizer_bands[band_index] = {
         settings.enabled, settings.frequency_hz, settings.gain_db, settings.q
     };

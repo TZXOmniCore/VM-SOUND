@@ -960,3 +960,65 @@ TEST_CASE("AudioApplication schedules waveform analysis for decoded project medi
     REQUIRE(prior_session_viewport.error().code ==
         vmsound::core::ErrorCode::Validation);
 }
+
+
+
+TEST_CASE("AudioApplication saves and restores live parametric EQ band edits") {
+    TemporaryProject temporary;
+    const auto project_file = temporary.create_project_file();
+
+    auto opened = vmsound::app::AudioApplication::create_for_project(
+        std::make_unique<TestAudioBackend>(),
+        project_file,
+        vmsound::audio::AudioDeviceConfig{48000.0, 16U, 0U, 2U});
+    REQUIRE(opened);
+    auto application = std::move(opened).value();
+
+    const vmsound::audio::ParametricEqBandSettings settings{
+        true, 3200.0F, -5.5F, 1.25F
+    };
+    REQUIRE(application->set_track_equalizer_band("track-main", 3U, settings));
+    const auto active = application->track_equalizer_band("track-main", 3U);
+    REQUIRE(active.has_value());
+    REQUIRE(active->enabled);
+    REQUIRE(active->frequency_hz == 3200.0F);
+    REQUIRE(active->gain_db == -5.5F);
+    REQUIRE(active->q == 1.25F);
+
+    const auto invalid_band = application->set_track_equalizer_band(
+        "track-main", 8U, settings);
+    REQUIRE_FALSE(invalid_band);
+    REQUIRE_FALSE(application->track_equalizer_band("track-main", 8U).has_value());
+    REQUIRE_FALSE(application->set_track_equalizer_band(
+        "missing-track", 0U, settings));
+
+    REQUIRE(application->start());
+    const vmsound::audio::ParametricEqBandSettings live_settings{
+        true, 6400.0F, 3.0F, 0.8F
+    };
+    REQUIRE(application->set_track_equalizer_band(
+        "track-main", 3U, live_settings));
+    REQUIRE(application->stop());
+
+    REQUIRE(application->save_project());
+    const auto saved = vmsound::projects::ProjectStore::load(project_file);
+    REQUIRE(saved);
+    const auto& saved_band = saved.value().tracks.front().equalizer_bands[3U];
+    REQUIRE(saved_band.enabled);
+    REQUIRE(saved_band.frequency_hz == 6400.0F);
+    REQUIRE(saved_band.gain_db == 3.0F);
+    REQUIRE(saved_band.q == 0.8F);
+
+    application.reset();
+    auto reopened = vmsound::app::AudioApplication::create_for_project(
+        std::make_unique<TestAudioBackend>(),
+        project_file,
+        vmsound::audio::AudioDeviceConfig{48000.0, 16U, 0U, 2U});
+    REQUIRE(reopened);
+    const auto restored = reopened.value()->track_equalizer_band("track-main", 3U);
+    REQUIRE(restored.has_value());
+    REQUIRE(restored->enabled);
+    REQUIRE(restored->frequency_hz == 6400.0F);
+    REQUIRE(restored->gain_db == 3.0F);
+    REQUIRE(restored->q == 0.8F);
+}

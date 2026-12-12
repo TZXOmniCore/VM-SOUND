@@ -1022,3 +1022,59 @@ TEST_CASE("AudioApplication saves and restores live parametric EQ band edits") {
     REQUIRE(restored->gain_db == 3.0F);
     REQUIRE(restored->q == 0.8F);
 }
+
+
+TEST_CASE("AudioApplication saves and restores live compressor settings") {
+    TemporaryProject temporary;
+    const auto project_file = temporary.create_project_file();
+    auto opened = vmsound::app::AudioApplication::create_for_project(
+        std::make_unique<TestAudioBackend>(),
+        project_file,
+        vmsound::audio::AudioDeviceConfig{48000.0,16U,0U,2U});
+    REQUIRE(opened);
+    auto application = std::move(opened).value();
+
+    vmsound::audio::CompressorSettings settings;
+    settings.enabled = true;
+    settings.threshold_db = -28.0F;
+    settings.ratio = 7.0F;
+    settings.attack_ms = 3.0F;
+    settings.release_ms = 220.0F;
+    settings.knee_db = 5.0F;
+    settings.makeup_gain_db = 2.5F;
+    REQUIRE(application->set_track_compressor_settings("track-main",settings));
+
+    REQUIRE(application->start());
+    settings.threshold_db = -32.0F;
+    settings.ratio = 9.0F;
+    REQUIRE(application->set_track_compressor_settings("track-main",settings));
+    REQUIRE(application->stop());
+    REQUIRE(application->save_project());
+
+    const auto saved = vmsound::projects::ProjectStore::load(project_file);
+    REQUIRE(saved);
+    const auto& stored = saved.value().tracks.front().compressor;
+    REQUIRE(stored.enabled);
+    REQUIRE(stored.threshold_db == -32.0F);
+    REQUIRE(stored.ratio == 9.0F);
+    REQUIRE(stored.attack_ms == 3.0F);
+    REQUIRE(stored.release_ms == 220.0F);
+    REQUIRE(stored.knee_db == 5.0F);
+    REQUIRE(stored.makeup_gain_db == 2.5F);
+
+    application.reset();
+    auto reopened = vmsound::app::AudioApplication::create_for_project(
+        std::make_unique<TestAudioBackend>(),
+        project_file,
+        vmsound::audio::AudioDeviceConfig{48000.0,16U,0U,2U});
+    REQUIRE(reopened);
+    const auto restored = reopened.value()->track_compressor_settings("track-main");
+    REQUIRE(restored.has_value());
+    REQUIRE(restored->enabled);
+    REQUIRE(restored->threshold_db == -32.0F);
+    REQUIRE(restored->ratio == 9.0F);
+    REQUIRE(restored->attack_ms == 3.0F);
+    REQUIRE(restored->release_ms == 220.0F);
+    REQUIRE(restored->knee_db == 5.0F);
+    REQUIRE(restored->makeup_gain_db == 2.5F);
+}

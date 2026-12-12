@@ -104,7 +104,7 @@ TEST_CASE("Project codec round-trips frame-addressed clip regions") {
     REQUIRE(region.fade_out_frames == 2400U);
 }
 
-TEST_CASE("Project codec migrates schema 1 documents to schema 5 with empty timelines") {
+TEST_CASE("Project codec migrates schema 1 documents to schema 6 with empty timelines") {
     constexpr std::string_view legacy = R"json({
       "schema_version": 1,
       "project": {"id": "legacy-project", "name": "Legacy Session"},
@@ -121,7 +121,7 @@ TEST_CASE("Project codec migrates schema 1 documents to schema 5 with empty time
 
     const auto migrated = vmsound::projects::ProjectCodec::decode(legacy);
     REQUIRE(migrated);
-    REQUIRE(migrated.value().schema_version == 5U);
+    REQUIRE(migrated.value().schema_version == 6U);
     REQUIRE(migrated.value().tracks.size() == 1U);
     REQUIRE(migrated.value().tracks.front().regions.empty());
 
@@ -130,7 +130,7 @@ TEST_CASE("Project codec migrates schema 1 documents to schema 5 with empty time
     REQUIRE(saved_again.value().find("\"regions\"") != std::string::npos);
 }
 
-TEST_CASE("Project codec migrates schema 2 timelines to schema 5 neutral clip processing") {
+TEST_CASE("Project codec migrates schema 2 timelines to schema 6 neutral clip processing") {
     constexpr std::string_view schema_two = R"json({
       "schema_version": 2,
       "project": {"id": "schema-two-project", "name": "Schema Two Session"},
@@ -153,7 +153,7 @@ TEST_CASE("Project codec migrates schema 2 timelines to schema 5 neutral clip pr
 
     const auto migrated = vmsound::projects::ProjectCodec::decode(schema_two);
     REQUIRE(migrated);
-    REQUIRE(migrated.value().schema_version == 5U);
+    REQUIRE(migrated.value().schema_version == 6U);
     REQUIRE(migrated.value().tracks.size() == 1U);
     REQUIRE(migrated.value().tracks.front().regions.size() == 1U);
     REQUIRE(migrated.value().tracks.front().regions.front().timeline_start_frame == 10U);
@@ -167,7 +167,7 @@ TEST_CASE("Project codec migrates schema 2 timelines to schema 5 neutral clip pr
     REQUIRE_FALSE(migrated.value().master_mix.muted);
 }
 
-TEST_CASE("Project codec round-trips and validates schema 5 master mix settings") {
+TEST_CASE("Project codec round-trips and validates schema 6 master mix settings") {
     using namespace vmsound::projects;
     auto document = make_project();
     document.master_mix.gain_db = -4.5F;
@@ -180,7 +180,7 @@ TEST_CASE("Project codec round-trips and validates schema 5 master mix settings"
 
     const auto decoded = ProjectCodec::decode(encoded.value());
     REQUIRE(decoded);
-    REQUIRE(decoded.value().schema_version == 5U);
+    REQUIRE(decoded.value().schema_version == 6U);
     REQUIRE(std::fabs(decoded.value().master_mix.gain_db + 4.5F) < 1.0e-6F);
     REQUIRE(std::fabs(decoded.value().master_mix.pan - 0.35F) < 1.0e-6F);
     REQUIRE(decoded.value().master_mix.muted);
@@ -218,7 +218,7 @@ TEST_CASE("Project codec migrates schema 3 master mix while defaulting new regio
 
     const auto migrated = vmsound::projects::ProjectCodec::decode(schema_three);
     REQUIRE(migrated);
-    REQUIRE(migrated.value().schema_version == 5U);
+    REQUIRE(migrated.value().schema_version == 6U);
     REQUIRE(migrated.value().master_mix.gain_db == -2.0F);
     const auto& region = migrated.value().tracks.front().regions.front();
     REQUIRE(region.gain_db == 0.0F);
@@ -295,7 +295,7 @@ TEST_CASE("Project codec persists all eight parametric EQ bands per track") {
     REQUIRE(encoded);
     const auto decoded = ProjectCodec::decode(encoded.value());
     REQUIRE(decoded);
-    REQUIRE(decoded.value().schema_version == 5U);
+    REQUIRE(decoded.value().schema_version == 6U);
 
     const auto& bands = decoded.value().tracks.front().equalizer_bands;
     REQUIRE(bands.size() == 8U);
@@ -326,7 +326,7 @@ TEST_CASE("Project codec migrates schema 4 with neutral disabled EQ bands") {
 
     const auto migrated = vmsound::projects::ProjectCodec::decode(schema_four);
     REQUIRE(migrated);
-    REQUIRE(migrated.value().schema_version == 5U);
+    REQUIRE(migrated.value().schema_version == 6U);
     const auto& bands = migrated.value().tracks.front().equalizer_bands;
     REQUIRE(bands.size() == 8U);
     for (const auto& band : bands) {
@@ -348,5 +348,87 @@ TEST_CASE("Project codec rejects EQ bands outside the project Nyquist and parame
     REQUIRE_FALSE(ProjectCodec::validate(document));
 
     document.tracks.front().equalizer_bands[0] = {true, 1000.0F, 0.0F, 18.1F};
+    REQUIRE_FALSE(ProjectCodec::validate(document));
+}
+
+
+TEST_CASE("Project codec persists all compressor settings per track in schema 6") {
+    using namespace vmsound::projects;
+    auto document = make_project();
+    document.tracks.front().compressor = {
+        true, -24.0F, 6.0F, 2.5F, 175.0F, 8.0F, 3.0F
+    };
+
+    const auto encoded = ProjectCodec::encode(document);
+    REQUIRE(encoded);
+    const auto decoded = ProjectCodec::decode(encoded.value());
+    REQUIRE(decoded);
+    REQUIRE(decoded.value().schema_version == 6U);
+    const auto& compressor = decoded.value().tracks.front().compressor;
+    REQUIRE(compressor.enabled);
+    REQUIRE(compressor.threshold_db == -24.0F);
+    REQUIRE(compressor.ratio == 6.0F);
+    REQUIRE(compressor.attack_ms == 2.5F);
+    REQUIRE(compressor.release_ms == 175.0F);
+    REQUIRE(compressor.knee_db == 8.0F);
+    REQUIRE(compressor.makeup_gain_db == 3.0F);
+}
+
+TEST_CASE("Project codec migrates schema 5 with a neutral disabled compressor") {
+    constexpr std::string_view schema_five = R"json({
+      "schema_version": 5,
+      "project": {"id": "schema-five-project", "name": "Schema Five"},
+      "settings": {"sample_rate": 48000, "tempo_bpm": 120.0},
+      "master": {"gain_db": 0.0, "pan": 0.0, "muted": false},
+      "tracks": [
+        {"id": "track-1", "name": "Audio", "gain_db": 0.0,
+         "pan": 0.0, "muted": false, "solo": false, "regions": [],
+         "eq_bands": [
+           {"enabled": false, "frequency_hz": 1000.0, "gain_db": 0.0, "q": 0.70710678},
+           {"enabled": false, "frequency_hz": 1000.0, "gain_db": 0.0, "q": 0.70710678},
+           {"enabled": false, "frequency_hz": 1000.0, "gain_db": 0.0, "q": 0.70710678},
+           {"enabled": false, "frequency_hz": 1000.0, "gain_db": 0.0, "q": 0.70710678},
+           {"enabled": false, "frequency_hz": 1000.0, "gain_db": 0.0, "q": 0.70710678},
+           {"enabled": false, "frequency_hz": 1000.0, "gain_db": 0.0, "q": 0.70710678},
+           {"enabled": false, "frequency_hz": 1000.0, "gain_db": 0.0, "q": 0.70710678},
+           {"enabled": false, "frequency_hz": 1000.0, "gain_db": 0.0, "q": 0.70710678}
+         ]}
+      ],
+      "assets": []
+    })json";
+
+    const auto migrated = vmsound::projects::ProjectCodec::decode(schema_five);
+    REQUIRE(migrated);
+    REQUIRE(migrated.value().schema_version == 6U);
+    const auto& compressor = migrated.value().tracks.front().compressor;
+    REQUIRE_FALSE(compressor.enabled);
+    REQUIRE(compressor.threshold_db == -18.0F);
+    REQUIRE(compressor.ratio == 4.0F);
+    REQUIRE(compressor.attack_ms == 10.0F);
+    REQUIRE(compressor.release_ms == 100.0F);
+    REQUIRE(compressor.knee_db == 6.0F);
+    REQUIRE(compressor.makeup_gain_db == 0.0F);
+}
+
+TEST_CASE("Project codec rejects compressor settings outside supported limits") {
+    using namespace vmsound::projects;
+    auto document = make_project();
+    document.tracks.front().compressor.threshold_db = -60.1F;
+    REQUIRE_FALSE(ProjectCodec::validate(document));
+    document.tracks.front().compressor = {};
+    document.tracks.front().compressor.ratio = 20.1F;
+    REQUIRE_FALSE(ProjectCodec::validate(document));
+    document.tracks.front().compressor = {};
+    document.tracks.front().compressor.attack_ms = 0.09F;
+    REQUIRE_FALSE(ProjectCodec::validate(document));
+    document.tracks.front().compressor = {};
+    document.tracks.front().compressor.release_ms = 1001.0F;
+    REQUIRE_FALSE(ProjectCodec::validate(document));
+    document.tracks.front().compressor = {};
+    document.tracks.front().compressor.knee_db = 24.1F;
+    REQUIRE_FALSE(ProjectCodec::validate(document));
+    document.tracks.front().compressor = {};
+    document.tracks.front().compressor.makeup_gain_db =
+        std::numeric_limits<float>::quiet_NaN();
     REQUIRE_FALSE(ProjectCodec::validate(document));
 }

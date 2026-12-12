@@ -145,6 +145,25 @@ Result<ProjectAudioGraph> ProjectAudioGraphFactory::build(
             channel.set_muted(track_definition.muted);
             channel.set_solo(track_definition.solo);
 
+            auto& compressor = result.processor->track_compressor(added_track.value());
+            const auto& compressor_settings = track_definition.compressor;
+            const auto compressor_configured = compressor.set_settings({
+                compressor_settings.enabled,
+                compressor_settings.threshold_db,
+                compressor_settings.ratio,
+                compressor_settings.attack_ms,
+                compressor_settings.release_ms,
+                compressor_settings.knee_db,
+                compressor_settings.makeup_gain_db
+            });
+            if (!compressor_configured) {
+                return Result<ProjectAudioGraph>::failure(
+                    compressor_configured.error().code,
+                    "Unable to restore compressor settings for track " +
+                        track_definition.id + ": " +
+                        compressor_configured.error().message);
+            }
+
             auto& equalizer = result.processor->track_equalizer(added_track.value());
             for (std::size_t band_index = 0U;
                  band_index < kProjectEqualizerBandCount;

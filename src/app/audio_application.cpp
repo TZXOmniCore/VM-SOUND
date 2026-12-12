@@ -1373,6 +1373,52 @@ AudioApplication::track_equalizer_band(
     return binding->equalizer->band(band_index);
 }
 
+core::Result<void> AudioApplication::set_track_compressor_settings(
+    std::string_view track_id,
+    const audio::CompressorSettings& settings) {
+    if (!project_document_) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState, "No project session is loaded.");
+    }
+    auto* binding = find_runtime_binding(track_id);
+    if (binding == nullptr || binding->compressor == nullptr) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidArgument,
+            "The requested project track ID does not exist or has no compressor.");
+    }
+    const auto model_track = std::find_if(
+        project_document_->tracks.begin(),
+        project_document_->tracks.end(),
+        [track_id](const projects::TrackDefinition& track) {
+            return track.id == track_id;
+        });
+    if (model_track == project_document_->tracks.end()) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Internal,
+            "The runtime compressor track is missing from the project document.");
+    }
+
+    const auto configured = binding->compressor->set_settings(settings);
+    if (!configured) return configured;
+    model_track->compressor = {
+        settings.enabled,
+        settings.threshold_db,
+        settings.ratio,
+        settings.attack_ms,
+        settings.release_ms,
+        settings.knee_db,
+        settings.makeup_gain_db
+    };
+    return core::Result<void>::success();
+}
+
+std::optional<audio::CompressorSettings> AudioApplication::track_compressor_settings(
+    std::string_view track_id) const noexcept {
+    const auto* binding = find_runtime_binding(track_id);
+    if (binding == nullptr || binding->compressor == nullptr) return std::nullopt;
+    return binding->compressor->settings();
+}
+
 std::optional<float> AudioApplication::track_gain_db(
     std::string_view track_id) const noexcept {
     const auto* binding = find_runtime_binding(track_id);

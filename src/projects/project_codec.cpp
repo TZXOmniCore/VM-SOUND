@@ -85,6 +85,24 @@ Result<void> ProjectCodec::validate(const ProjectDocument& document) {
                     "An enabled EQ frequency exceeds the safe Nyquist limit for this project sample rate.");
             }
         }
+
+        const auto& compressor = track.compressor;
+        if (!std::isfinite(compressor.threshold_db) ||
+            compressor.threshold_db < -60.0F || compressor.threshold_db > 0.0F ||
+            !std::isfinite(compressor.ratio) ||
+            compressor.ratio < 1.0F || compressor.ratio > 20.0F ||
+            !std::isfinite(compressor.attack_ms) ||
+            compressor.attack_ms < 0.1F || compressor.attack_ms > 100.0F ||
+            !std::isfinite(compressor.release_ms) ||
+            compressor.release_ms < 10.0F || compressor.release_ms > 1000.0F ||
+            !std::isfinite(compressor.knee_db) ||
+            compressor.knee_db < 0.0F || compressor.knee_db > 24.0F ||
+            !std::isfinite(compressor.makeup_gain_db) ||
+            compressor.makeup_gain_db < -24.0F || compressor.makeup_gain_db > 24.0F) {
+            return Result<void>::failure(
+                ErrorCode::Validation,
+                "Track compressor threshold, ratio, timing, knee or makeup gain is outside the supported range.");
+        }
     }
 
     std::unordered_set<std::string> asset_ids;
@@ -195,7 +213,16 @@ Result<std::string> ProjectCodec::encode(const ProjectDocument& document) {
                 {"id", track.id}, {"name", track.name}, {"gain_db", track.gain_db},
                 {"pan", track.pan}, {"muted", track.muted}, {"solo", track.solo},
                 {"regions", Json::array()},
-                {"eq_bands", Json::array()}
+                {"eq_bands", Json::array()},
+                {"compressor", {
+                    {"enabled", track.compressor.enabled},
+                    {"threshold_db", track.compressor.threshold_db},
+                    {"ratio", track.compressor.ratio},
+                    {"attack_ms", track.compressor.attack_ms},
+                    {"release_ms", track.compressor.release_ms},
+                    {"knee_db", track.compressor.knee_db},
+                    {"makeup_gain_db", track.compressor.makeup_gain_db}
+                }}
             };
             for (const auto& band : track.equalizer_bands) {
                 track_json["eq_bands"].push_back({
@@ -272,9 +299,9 @@ Result<ProjectDocument> ProjectCodec::decode(std::string_view json_text) {
         }
 
         // Schema 1 had no timeline regions; schema 2 added them. Schema 3
-        // added master-mix settings. Schema 4 adds per-region gain and linear
-        // fades; schema 5 adds the eight persistent parametric EQ bands.
-        // Older projects migrate with all EQ bands disabled at neutral gain.
+        // added master-mix settings. Schema 4 adds region gain/fades; schema 5
+        // adds eight persistent EQ bands; schema 6 adds per-track compressor
+        // settings. Older projects receive a disabled neutral compressor.
         document.schema_version = kCurrentProjectSchemaVersion;
 
         const auto& project = root.at("project");
@@ -318,6 +345,23 @@ Result<ProjectDocument> ProjectCodec::decode(std::string_view json_text) {
                         band_item.at("q").get<float>()
                     };
                 }
+            }
+            if (source_schema_version >= 6U) {
+                if (!item.contains("compressor") || !item.at("compressor").is_object()) {
+                    return Result<ProjectDocument>::failure(
+                        ErrorCode::Parse,
+                        "Schema 6 tracks must contain an object with compressor settings.");
+                }
+                const auto& compressor = item.at("compressor");
+                track.compressor = {
+                    compressor.at("enabled").get<bool>(),
+                    compressor.at("threshold_db").get<float>(),
+                    compressor.at("ratio").get<float>(),
+                    compressor.at("attack_ms").get<float>(),
+                    compressor.at("release_ms").get<float>(),
+                    compressor.at("knee_db").get<float>(),
+                    compressor.at("makeup_gain_db").get<float>()
+                };
             }
             if (item.contains("regions") && !item.at("regions").is_null()) {
                 for (const auto& region_item : item.at("regions")) {

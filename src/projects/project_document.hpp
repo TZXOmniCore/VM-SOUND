@@ -8,7 +8,7 @@
 
 namespace vmsound::projects {
 
-inline constexpr std::uint32_t kCurrentProjectSchemaVersion = 5U;
+inline constexpr std::uint32_t kCurrentProjectSchemaVersion = 6U;
 inline constexpr std::size_t kProjectEqualizerBandCount = 8U;
 inline constexpr std::uint64_t kMaximumProjectTimelineFrame = (1ULL << 52U);
 
@@ -41,6 +41,16 @@ struct ProjectEqualizerBandSettings final {
     float q{0.70710678F};
 };
 
+struct ProjectCompressorSettings final {
+    bool enabled{false};
+    float threshold_db{-18.0F};
+    float ratio{4.0F};
+    float attack_ms{10.0F};
+    float release_ms{100.0F};
+    float knee_db{6.0F};
+    float makeup_gain_db{0.0F};
+};
+
 struct TrackDefinition {
     std::string id;
     std::string name;
@@ -50,6 +60,7 @@ struct TrackDefinition {
     bool solo{false};
     std::vector<ClipRegionDefinition> regions;
     std::array<ProjectEqualizerBandSettings, kProjectEqualizerBandCount> equalizer_bands{};
+    ProjectCompressorSettings compressor{};
 };
 
 struct MediaAssetReference {

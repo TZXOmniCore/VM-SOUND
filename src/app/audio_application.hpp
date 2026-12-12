@@ -1,6 +1,7 @@
 #pragma once
 
 #include "audio/audio_runtime_service.hpp"
+#include "audio/stereo_compressor.hpp"
 #include "audio/waveform_analysis_service.hpp"
 #include "audio/waveform_viewport.hpp"
 #include "core/application.hpp"
@@ -138,6 +139,10 @@ public:
         const audio::ParametricEqBandSettings& settings);
     [[nodiscard]] std::optional<audio::ParametricEqBandSettings> track_equalizer_band(
         std::string_view track_id, std::size_t band_index) const noexcept;
+    [[nodiscard]] core::Result<void> set_track_compressor_settings(
+        std::string_view track_id, const audio::CompressorSettings& settings);
+    [[nodiscard]] std::optional<audio::CompressorSettings> track_compressor_settings(
+        std::string_view track_id) const noexcept;
     [[nodiscard]] core::Result<void> set_track_pan(
         std::string_view track_id, float pan);
     [[nodiscard]] core::Result<void> set_track_muted(

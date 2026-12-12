@@ -281,3 +281,24 @@ TEST_CASE("Project audio graph routes track signal through the stereo compressor
     mean/=static_cast<double>(left.size()-2048U);
     REQUIRE(std::fabs(mean-0.200F)<0.015F);
 }
+
+
+TEST_CASE("Project audio graph factory restores per-track compressor settings") {
+    auto document = make_project_document();
+    document.tracks.front().regions.clear();
+    document.tracks.front().compressor = {
+        true, -30.0F, 8.0F, 1.5F, 250.0F, 4.0F, 2.0F
+    };
+    const auto built = projects::ProjectAudioGraphFactory::build(document,{});
+    REQUIRE(built);
+    REQUIRE(built.value().tracks.front().compressor != nullptr);
+
+    const auto settings = built.value().tracks.front().compressor->settings();
+    REQUIRE(settings.enabled);
+    REQUIRE(settings.threshold_db == -30.0F);
+    REQUIRE(settings.ratio == 8.0F);
+    REQUIRE(settings.attack_ms == 1.5F);
+    REQUIRE(settings.release_ms == 250.0F);
+    REQUIRE(settings.knee_db == 4.0F);
+    REQUIRE(settings.makeup_gain_db == 2.0F);
+}

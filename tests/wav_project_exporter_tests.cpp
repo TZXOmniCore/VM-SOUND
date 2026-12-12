@@ -267,3 +267,38 @@ TEST_CASE("Offline WAV exporter atomically replaces an existing destination") {
     REQUIRE(decoded);
     REQUIRE(decoded.value().frame_count == 48U);
 }
+
+TEST_CASE("Offline WAV exporter cancellation preserves an existing destination") {
+    using namespace vmsound;
+
+    const test::TemporaryDirectory directory("vmsound-wav-preserve");
+    const auto output = directory.path() / "existing.wav";
+    {
+        std::ofstream old_file(output, std::ios::binary);
+        REQUIRE(old_file.good());
+        old_file << "preserve-this-file";
+    }
+
+    const auto fixture = make_export_fixture(64U);
+    exporting::WavExportOptions options;
+    options.block_size = 16U;
+    const auto exported = exporting::WavProjectExporter::export_project(
+        output,
+        fixture.document,
+        fixture.assets,
+        options,
+        {},
+        [](const exporting::WavExportProgress&) { return false; });
+
+    REQUIRE_FALSE(exported);
+    std::ifstream preserved(output, std::ios::binary);
+    REQUIRE(preserved.good());
+    const std::string contents(
+        (std::istreambuf_iterator<char>(preserved)),
+        std::istreambuf_iterator<char>());
+    REQUIRE(contents == "preserve-this-file");
+
+    for (const auto& entry : std::filesystem::directory_iterator(directory.path())) {
+        REQUIRE(entry.path() == output);
+    }
+}

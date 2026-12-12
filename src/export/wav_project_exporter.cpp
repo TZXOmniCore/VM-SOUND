@@ -10,6 +10,7 @@
 #include <atomic>
 #include <cerrno>
 #include <cstdio>
+#include <cstdint>
 #include <cstring>
 #include <limits>
 #include <new>
@@ -107,8 +108,11 @@ void store_u32(std::array<unsigned char, 4U>& bytes, std::uint32_t value) noexce
 }
 
 [[nodiscard]] std::FILE* create_exclusive_file(
-    const std::filesystem::path& path, bool& already_exists) noexcept {
+    const std::filesystem::path& path,
+    bool& already_exists,
+    std::error_code& failure) noexcept {
     already_exists = false;
+    failure.clear();
 #ifdef _WIN32
     const HANDLE handle = CreateFileW(
         path.c_str(),
@@ -121,20 +125,26 @@ void store_u32(std::array<unsigned char, 4U>& bytes, std::uint32_t value) noexce
     if (handle == INVALID_HANDLE_VALUE) {
         const DWORD error = GetLastError();
         already_exists = error == ERROR_FILE_EXISTS || error == ERROR_ALREADY_EXISTS;
+        failure = std::error_code(static_cast<int>(error), std::system_category());
         return nullptr;
     }
 
     const int descriptor = _open_osfhandle(
-        reinterpret_cast<intptr_t>(handle), _O_BINARY | _O_RDWR);
+        reinterpret_cast<std::intptr_t>(handle), _O_BINARY | _O_RDWR);
     if (descriptor < 0) {
+        const int saved_error = errno;
         (void)CloseHandle(handle);
         (void)DeleteFileW(path.c_str());
+        failure = std::error_code(saved_error, std::generic_category());
         return nullptr;
     }
     auto* file = _fdopen(descriptor, "w+b");
     if (file == nullptr) {
+        const int saved_error = errno;
         (void)_close(descriptor);
         (void)DeleteFileW(path.c_str());
+        failure = std::error_code(saved_error, std::generic_category());
+        return nullptr;
     }
     return file;
 #else
@@ -147,7 +157,9 @@ void store_u32(std::array<unsigned char, 4U>& bytes, std::uint32_t value) noexce
 #endif
     const int descriptor = ::open(path.c_str(), flags, S_IRUSR | S_IWUSR);
     if (descriptor < 0) {
-        already_exists = errno == EEXIST;
+        const int saved_error = errno;
+        already_exists = saved_error == EEXIST;
+        failure = std::error_code(saved_error, std::generic_category());
         return nullptr;
     }
     auto* file = ::fdopen(descriptor, "w+b");
@@ -155,7 +167,7 @@ void store_u32(std::array<unsigned char, 4U>& bytes, std::uint32_t value) noexce
         const int saved_error = errno;
         (void)::close(descriptor);
         (void)::unlink(path.c_str());
-        errno = saved_error;
+        failure = std::error_code(saved_error, std::generic_category());
     }
     return file;
 #endif
@@ -181,14 +193,26 @@ void remove_file(const std::filesystem::path& path) noexcept {
 
 [[nodiscard]] bool publish_file(
     const std::filesystem::path& temporary,
-    const std::filesystem::path& destination) noexcept {
+    const std::filesystem::path& destination,
+    std::error_code& failure) noexcept {
 #ifdef _WIN32
-    return MoveFileExW(
-        temporary.c_str(),
-        destination.c_str(),
-        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+    if (MoveFileExW(
+            temporary.c_str(),
+            destination.c_str(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0) {
+        failure.clear();
+        return true;
+    }
+    failure = std::error_code(
+        static_cast<int>(GetLastError()), std::system_category());
+    return false;
 #else
-    return ::rename(temporary.c_str(), destination.c_str()) == 0;
+    if (::rename(temporary.c_str(), destination.c_str()) == 0) {
+        failure.clear();
+        return true;
+    }
+    failure = std::error_code(errno, std::generic_category());
+    return false;
 #endif
 }
 
@@ -259,16 +283,20 @@ public:
                 "-" + std::to_string(sequence);
 #endif
             bool collision = false;
-            result.file_ = create_exclusive_file(result.temporary_, collision);
+            std::error_code creation_error;
+            result.file_ = create_exclusive_file(
+                result.temporary_, collision, creation_error);
             if (result.file_ != nullptr) {
                 result.owns_temporary_ = true;
                 break;
             }
             if (!collision) {
+                const auto detail = creation_error
+                    ? creation_error.message()
+                    : std::string("unknown operating-system error");
                 return Result<TemporaryWavFile>::failure(
                     ErrorCode::Io,
-                    "Unable to create a same-directory temporary WAV file: " +
-                        std::error_code(errno, std::generic_category()).message());
+                    "Unable to create a same-directory temporary WAV file: " + detail);
             }
         }
 
@@ -368,9 +396,11 @@ public:
                 ErrorCode::Io, "Unable to close the completed temporary WAV file.");
         }
 
-        if (!publish_file(temporary_, destination_)) {
-            const auto message =
-                std::error_code(errno, std::generic_category()).message();
+        std::error_code publish_error;
+        if (!publish_file(temporary_, destination_, publish_error)) {
+            const auto message = publish_error
+                ? publish_error.message()
+                : std::string("unknown operating-system error");
             discard();
             return Result<void>::failure(
                 ErrorCode::Io, "Unable to publish the completed WAV file: " + message);

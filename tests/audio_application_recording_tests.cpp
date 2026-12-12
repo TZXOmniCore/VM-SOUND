@@ -129,3 +129,34 @@ TEST_CASE("AudioApplication rejects recording when the device exposes no capture
     REQUIRE_FALSE(application->is_recording());
     REQUIRE(application->stop());
 }
+
+
+TEST_CASE("AudioApplication finalizes an active take when the project stops") {
+    vmsound::test::TemporaryDirectory temporary("vmsound-recording-stop");
+    const auto project_file = create_empty_recording_project(temporary.path());
+    const auto destination = temporary.path() / "StoppedTake.wav";
+
+    auto backend = std::make_unique<CaptureTestBackend>();
+    auto* backend_view = backend.get();
+    auto opened = vmsound::app::AudioApplication::create_for_project(
+        std::move(backend),
+        project_file,
+        vmsound::audio::AudioDeviceConfig{48000.0, 16U, 2U, 2U});
+    REQUIRE(opened);
+    auto application = std::move(opened).value();
+
+    REQUIRE(application->start());
+    REQUIRE(application->start_audio_recording(destination));
+
+    const std::array<float, 3U> left{0.25F, 0.5F, 0.75F};
+    const std::array<float, 3U> right{-0.25F, -0.5F, -0.75F};
+    const float* inputs[]{left.data(), right.data()};
+    std::array<float, 3U> output_left{};
+    std::array<float, 3U> output_right{};
+    float* outputs[]{output_left.data(), output_right.data()};
+    backend_view->emit(inputs, outputs, 3U);
+
+    REQUIRE(application->stop());
+    REQUIRE_FALSE(application->is_recording());
+    REQUIRE(std::filesystem::is_regular_file(destination));
+}

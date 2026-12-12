@@ -44,6 +44,7 @@ add_library(vmsound_core
     src/audio/clip_playback_processor.cpp
     src/audio/stereo_mixer.cpp
     src/audio/parametric_equalizer.cpp
+    src/audio/stereo_compressor.cpp
     src/audio/audio_graph_processor.cpp
     src/audio/audio_timeline_track_processor.cpp
     src/export/wav_project_exporter.cpp
@@ -112,6 +113,7 @@ if(VMSOUND_BUILD_TESTS)
         tests/project_security_regression_tests.cpp
         tests/stereo_mixer_tests.cpp
         tests/parametric_equalizer_tests.cpp
+        tests/stereo_compressor_tests.cpp
         tests/audio_graph_tests.cpp
         tests/clip_playback_tests.cpp
         tests/audio_timeline_tests.cpp

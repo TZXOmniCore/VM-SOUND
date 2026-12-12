@@ -65,6 +65,13 @@ public:
     [[nodiscard]] core::Result<void> start_audio_recording(
         const std::filesystem::path& destination);
     [[nodiscard]] core::Result<audio::AudioRecordingResult> stop_audio_recording();
+    // Finalizes a take, imports it into the current project, creates a timeline
+    // region on the selected track and saves the resulting project.
+    [[nodiscard]] core::Result<projects::MediaAssetReference>
+    stop_audio_recording_to_track(
+        std::string_view track_id,
+        std::string region_id,
+        std::uint64_t timeline_start_frame);
     [[nodiscard]] bool is_recording() const noexcept;
     [[nodiscard]] core::Result<void> save_project();
     // Renders an immutable snapshot of the active project to WAV without

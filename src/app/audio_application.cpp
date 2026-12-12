@@ -348,6 +348,202 @@ AudioApplication::stop_audio_recording() {
     return input_recorder_->stop();
 }
 
+core::Result<projects::MediaAssetReference>
+AudioApplication::stop_audio_recording_to_track(
+    std::string_view track_id,
+    std::string region_id,
+    std::uint64_t timeline_start_frame) {
+    using Result = core::Result<projects::MediaAssetReference>;
+
+    if (!project_document_ || !input_recorder_ ||
+        !input_recorder_->has_session() || graph_processor_ == nullptr) {
+        return Result::failure(
+            core::ErrorCode::InvalidState,
+            "An active project recording is required before creating a timeline take.");
+    }
+    if (track_id.empty() || region_id.empty()) {
+        return Result::failure(
+            core::ErrorCode::InvalidArgument,
+            "A target track ID and a unique region ID are required.");
+    }
+
+    const auto target_track = std::find_if(
+        project_document_->tracks.begin(),
+        project_document_->tracks.end(),
+        [track_id](const projects::TrackDefinition& track) {
+            return track.id == track_id;
+        });
+    if (target_track == project_document_->tracks.end()) {
+        return Result::failure(
+            core::ErrorCode::InvalidArgument,
+            "The target recording track does not exist in the active project.");
+    }
+    const bool region_id_in_use = std::any_of(
+        project_document_->tracks.begin(),
+        project_document_->tracks.end(),
+        [&region_id](const projects::TrackDefinition& track) {
+            return std::any_of(
+                track.regions.begin(), track.regions.end(),
+                [&region_id](const projects::ClipRegionDefinition& region) {
+                    return region.id == region_id;
+                });
+        });
+    if (region_id_in_use) {
+        return Result::failure(
+            core::ErrorCode::InvalidArgument,
+            "The requested recording region ID is already in use.");
+    }
+
+    graph_processor_->set_input_recorder(nullptr);
+    const auto recording = input_recorder_->stop();
+    const auto stopped = application_.stop();
+    if (!stopped) {
+        return Result::failure(stopped.error().code, stopped.error().message);
+    }
+    if (!recording) {
+        return Result::failure(recording.error().code, recording.error().message);
+    }
+    if (recording.value().frame_count == 0U) {
+        return Result::failure(
+            core::ErrorCode::Validation,
+            "An empty recording cannot be inserted as a timeline region.");
+    }
+
+    const auto project_rate =
+        static_cast<std::uint64_t>(project_document_->settings.sample_rate);
+    const auto source_rate =
+        static_cast<std::uint64_t>(recording.value().sample_rate);
+    if (project_rate == 0U || source_rate == 0U) {
+        return Result::failure(
+            core::ErrorCode::Validation,
+            "Project or recording sample rate is invalid.");
+    }
+
+    const auto whole_seconds = recording.value().frame_count / source_rate;
+    const auto remaining_frames = recording.value().frame_count % source_rate;
+    if (whole_seconds >
+        std::numeric_limits<std::uint64_t>::max() / project_rate) {
+        return Result::failure(
+            core::ErrorCode::Validation,
+            "The recorded take is too long to map onto the project timeline.");
+    }
+
+    const auto whole_project_frames = whole_seconds * project_rate;
+    if (remaining_frames >
+        std::numeric_limits<std::uint64_t>::max() / project_rate) {
+        return Result::failure(
+            core::ErrorCode::Validation,
+            "The recorded take's fractional duration overflows timeline conversion.");
+    }
+    const auto fractional_project_frames =
+        (remaining_frames * project_rate) / source_rate;
+    if (whole_project_frames >
+        std::numeric_limits<std::uint64_t>::max() - fractional_project_frames) {
+        return Result::failure(
+            core::ErrorCode::Validation,
+            "The recorded take length overflows the project timeline frame range.");
+    }
+
+    // Timeline duration is quantized to project frames. Floor conversion
+    // ensures the clip's mapped source interval never extends beyond the
+    // exact recorded frame count; the discarded remainder is below one
+    // project frame and cannot be represented by this timeline model.
+    const auto timeline_length =
+        whole_project_frames + fractional_project_frames;
+    if (timeline_length == 0U ||
+        timeline_start_frame >
+            std::numeric_limits<std::uint64_t>::max() - timeline_length) {
+        return Result::failure(
+            core::ErrorCode::Validation,
+            "The requested recording position and duration exceed the timeline frame range.");
+    }
+
+    // Validate the full candidate mutation before importing/copying media.
+    // This catches duplicate IDs, frame bounds and region/source consistency
+    // without leaving an orphaned project asset on a rejected take.
+    auto candidate_document = *project_document_;
+    std::string validation_asset_id;
+    for (std::uint32_t attempt = 0U; attempt < 32U; ++attempt) {
+        validation_asset_id = "recording-preflight-" + std::to_string(attempt);
+        const bool in_use = std::any_of(
+            candidate_document.assets.begin(),
+            candidate_document.assets.end(),
+            [&validation_asset_id](const projects::MediaAssetReference& asset) {
+                return asset.id == validation_asset_id;
+            });
+        if (!in_use) break;
+        validation_asset_id.clear();
+    }
+    if (validation_asset_id.empty()) {
+        return Result::failure(
+            core::ErrorCode::Internal,
+            "Unable to allocate a unique recording preflight asset ID.");
+    }
+
+    projects::MediaAssetReference candidate_asset{
+        validation_asset_id,
+        (std::filesystem::path("Media") / "Imported" /
+            (validation_asset_id + ".wav")).generic_string(),
+        recording.value().sample_rate,
+        recording.value().channel_count,
+        static_cast<double>(recording.value().frame_count) /
+            static_cast<double>(recording.value().sample_rate)
+    };
+    candidate_document.assets.push_back(candidate_asset);
+
+    const auto candidate_track = std::find_if(
+        candidate_document.tracks.begin(),
+        candidate_document.tracks.end(),
+        [track_id](const projects::TrackDefinition& track) {
+            return track.id == track_id;
+        });
+    if (candidate_track == candidate_document.tracks.end()) {
+        return Result::failure(
+            core::ErrorCode::InvalidState,
+            "The target recording track is no longer available.");
+    }
+
+    projects::ClipRegionDefinition candidate_region;
+    candidate_region.id = region_id;
+    candidate_region.asset_id = validation_asset_id;
+    candidate_region.timeline_start_frame = timeline_start_frame;
+    candidate_region.source_start_frame = 0U;
+    candidate_region.length_frames = timeline_length;
+    candidate_track->regions.push_back(std::move(candidate_region));
+
+    const auto candidate_validation =
+        projects::ProjectCodec::validate(candidate_document);
+    if (!candidate_validation) {
+        return Result::failure(
+            candidate_validation.error().code,
+            "Recorded take cannot be placed on the requested project timeline: " +
+                candidate_validation.error().message);
+    }
+
+    const auto imported = import_audio_asset(recording.value().output_file);
+    if (!imported) {
+        return Result::failure(imported.error().code, imported.error().message);
+    }
+
+    projects::ClipRegionDefinition region;
+    region.id = std::move(region_id);
+    region.asset_id = imported.value().id;
+    region.timeline_start_frame = timeline_start_frame;
+    region.source_start_frame = 0U;
+    region.length_frames = timeline_length;
+
+    const auto inserted = add_timeline_region(track_id, std::move(region));
+    if (!inserted) {
+        return Result::failure(inserted.error().code, inserted.error().message);
+    }
+    const auto saved = save_project();
+    if (!saved) {
+        return Result::failure(saved.error().code, saved.error().message);
+    }
+
+    return Result::success(imported.value());
+}
+
 bool AudioApplication::is_recording() const noexcept {
     return input_recorder_ != nullptr && input_recorder_->is_recording();
 }

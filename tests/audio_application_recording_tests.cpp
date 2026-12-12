@@ -55,11 +55,12 @@ private:
 };
 
 [[nodiscard]] std::filesystem::path create_empty_recording_project(
-    const std::filesystem::path& root) {
+    const std::filesystem::path& root,
+    std::uint32_t sample_rate = 48000U) {
     vmsound::projects::ProjectDocument document;
     document.id = "recording-project";
     document.name = "Recording Project";
-    document.settings.sample_rate = 48000U;
+    document.settings.sample_rate = sample_rate;
     document.tracks.push_back({
         "input-track", "Input", 0.0F, 0.0F, false, false, {}
     });
@@ -159,4 +160,47 @@ TEST_CASE("AudioApplication finalizes an active take when the project stops") {
     REQUIRE(application->stop());
     REQUIRE_FALSE(application->is_recording());
     REQUIRE(std::filesystem::is_regular_file(destination));
+}
+
+
+TEST_CASE("AudioApplication maps a recorded take to a lower-rate project timeline") {
+    vmsound::test::TemporaryDirectory temporary("vmsound-recording-rate-map");
+    const auto project_file = create_empty_recording_project(temporary.path(), 44100U);
+    const auto destination = temporary.path() / "RateMappedTake.wav";
+
+    auto backend = std::make_unique<CaptureTestBackend>();
+    auto* backend_view = backend.get();
+    auto opened = vmsound::app::AudioApplication::create_for_project(
+        std::move(backend),
+        project_file,
+        vmsound::audio::AudioDeviceConfig{48000.0, 16U, 2U, 2U});
+    REQUIRE(opened);
+    auto application = std::move(opened).value();
+
+    REQUIRE(application->start());
+    REQUIRE(application->start_audio_recording(destination));
+    const std::array<float, 10U> left{
+        0.1F,0.2F,0.3F,0.4F,0.5F,0.6F,0.7F,0.8F,0.9F,1.0F
+    };
+    const std::array<float, 10U> right{
+        -0.1F,-0.2F,-0.3F,-0.4F,-0.5F,-0.6F,-0.7F,-0.8F,-0.9F,-1.0F
+    };
+    const float* inputs[]{left.data(), right.data()};
+    std::array<float, 10U> output_left{};
+    std::array<float, 10U> output_right{};
+    float* outputs[]{output_left.data(), output_right.data()};
+    backend_view->emit(inputs, outputs, 10U);
+
+    const auto asset = application->stop_audio_recording_to_track(
+        "input-track", "rate-mapped-region", 1000U);
+    REQUIRE(asset);
+    const auto region = application->track_region("input-track", "rate-mapped-region");
+    REQUIRE(region.has_value());
+    REQUIRE(region->length_frames == 9U);
+    REQUIRE(region->timeline_start_frame == 1000U);
+
+    const auto persisted = vmsound::projects::ProjectStore::load(project_file);
+    REQUIRE(persisted);
+    REQUIRE(persisted.value().assets.size() == 1U);
+    REQUIRE(persisted.value().tracks.front().regions.size() == 1U);
 }

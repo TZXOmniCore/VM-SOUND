@@ -264,3 +264,28 @@ Integrated changes:
 Validation:
 - CI run **#49024979175** / **#510** for the factory API change failed both jobs; both logs returned \`404 BlobNotFound\`. The signature correction \`a0f8375\` has the same CI run because it followed the initial API commit; the subsequent take-integrity commit \`978d500\` has no associated workflow run.
 - These tests are registered but no passing build or test execution is established. Windows endpoint enumeration, hardware capture, long-running clock stability and actual device-loss recovery remain unverified.
+
+
+## Windows capture hardware smoke utility — main continuation (2026-12-12)
+
+Commit: \`b88fa47\` — \`test(windows): add duplex microphone capture smoke utility\`.
+
+- Added \`tools/wasapi_capture_smoke.cpp\` and the opt-in CMake target \`vmsound_wasapi_capture_smoke\` (\`EXCLUDE_FROM_ALL\`).
+- The utility lists active render/capture endpoints, selects the default endpoints or optional endpoint IDs, opens a duplex stream using the configured input channel count and sample rate, and keeps the stream active for a configurable number of seconds.
+- A preallocated callback processor accumulates input frame count, finite-sample count, peak and RMS without logging, allocating or performing I/O in the callback. Output is explicitly silent to avoid feedback during microphone validation.
+- The command fails when the backend errors, callback input format is inconsistent, non-finite samples appear, or no usable signal exceeds the configured floor. This makes the result more meaningful than merely confirming that the output stream started.
+- The tool is a developer-only diagnostic and does not write audio files or alter project contents.
+
+Build/run from a Windows Visual Studio Developer PowerShell:
+
+\`\`\`powershell
+cmake -S . -B build -A x64 -DVMSOUND_BUILD_TESTS=ON
+cmake --build build --config Release --target vmsound_wasapi_capture_smoke --parallel
+.\\build\\Release\\vmsound_wasapi_capture_smoke.exe 2 48000 5
+\`\`\`
+
+Arguments are input channels (1/2), sample rate, duration seconds, optional render endpoint ID and optional capture endpoint ID; \`-\` selects the Windows default for an ID position.
+
+Validation boundary:
+- The target is \`EXCLUDE_FROM_ALL\` and is not part of the default build or CTest, so normal CI does not validate its compilation.
+- It has not been compiled or executed on real Windows hardware in this session. A successful smoke run is still required, including separate devices with mismatched sample rates; the backend currently rejects such pairs.

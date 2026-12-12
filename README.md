@@ -47,9 +47,16 @@ cmake -S . -B build -A x64 -DVMSOUND_BUILD_TESTS=ON
 cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure
 cmake --build build --config Release --target vmsound_wav_playback_smoke --parallel
+cmake --build build --config Release --target vmsound_wasapi_capture_smoke --parallel
 ```
 
-The smoke target is opt-in and requires a Windows machine with an active output device plus a WAV file to play. It is a developer diagnostic, not the DAW application.
+The smoke targets are opt-in developer diagnostics, not the DAW application. The WAV playback smoke target requires an active output device and a WAV file. The WASAPI capture smoke target requires active render and capture endpoints plus a usable microphone signal. Run it from a Developer PowerShell, for example:
+
+```powershell
+.\build\Release\vmsound_wasapi_capture_smoke.exe 2 48000 5
+```
+
+Arguments are input channel count (1 or 2), requested sample rate, duration in seconds, optional render endpoint ID and optional capture endpoint ID. Use `-` for the default endpoint in either ID position. Speak into the selected microphone during the capture interval; the tool reports captured frames, peak and RMS and fails if no usable signal is detected.
 
 ## Validation record
 

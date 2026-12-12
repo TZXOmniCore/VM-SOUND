@@ -25,7 +25,7 @@ Last updated: 2026-12-12
 | Waveform | Em desenvolvimento | Análise/cache/viewport/geometry; painter GUI ainda ausente |
 | Diagnóstico WASAPI | Em desenvolvimento | Classificação assíncrona e notificação de endpoint; hardware ainda não validado |
 | Exportação WAV | Em desenvolvimento | Renderizador offline integrado: PCM 16/24/32 e Float32, progresso, cancelamento e publicação atômica; falta build/teste integrado e conexão à GUI |
-| Gravação | Em desenvolvimento | Captura WASAPI opcional em duplex; enumeração separada de endpoints de entrada/saída e passagem de IDs pela fábrica; conversão PCM e FIFO adaptativa. Falha de backend durante a tomada impede importação para a timeline e preserva WAV recuperável. Falta validar em microfone físico, UI de endpoint, monitoramento/arm/punch e GUI |
+| Gravação | Em desenvolvimento | Captura WASAPI opcional em duplex; enumeração separada de endpoints de entrada/saída, passagem de IDs pela fábrica e smoke tool de microfone com métricas de frames/pico/RMS. Falha de backend impede importação de take incompleto e preserva WAV recuperável. Falta executar em microfone físico, UI de endpoint, monitoramento/arm/punch e GUI |
 | Interface desktop | Não iniciado | Layout existente ainda não conectado |
 | Executável de produto | Não iniciado | Não existe ainda `VM SOUND.exe` para usuário final |
 | Instalador | Não iniciado | Não existe ainda `VM-SOUND-Setup.exe` |
@@ -34,15 +34,16 @@ Last updated: 2026-12-12
 
 - A suíte Catch2 contém cobertura registrada para: gravador WAV e fila, ciclo de vida da gravação por projeto, inserção na timeline, conversão de taxa, rejeição de posição inválida, notificações de endpoint de captura e conversão de captura Float32/PCM16/PCM24 para canais planares. Os novos casos não foram confirmados como aprovados.
 - O workflow mais recente com tentativa de validação da seleção de endpoints, run **#49024979175** / **#510** (commit `a0f8375`), terminou com falha nos jobs **MSVC x64 / CMake / Catch2** e **Linux / POSIX project persistence**. Os dois downloads de log retornaram `404 BlobNotFound`; a causa técnica não pôde ser identificada. O commit posterior `978d500` adiciona proteção contra importação de takes após falha do backend e não tem workflow associado.
-- O HEAD atual integra captura WASAPI opcional no worker duplex, enumeração e passagem de endpoint IDs, conversão interleaved PCM para float planar, fila adaptativa, gravação WAV, API de inserção na timeline e proteção contra publicação de takes após falha de áudio. Nenhum build MSVC ou CTest completo foi confirmado para esse snapshot. Não houve teste de microfone físico.
-- O tool `vmsound_wav_playback_smoke.exe` é um teste de desenvolvimento opt-in. Ele decodifica um WAV e tenta reproduzi-lo no dispositivo Windows padrão; não é a interface do produto nem substitui um teste físico executado.
+- O HEAD atual integra captura WASAPI opcional no worker duplex, enumeração e passagem de endpoint IDs, conversão interleaved PCM para float planar, fila adaptativa, gravação WAV, API de inserção na timeline, proteção contra publicação de takes após falha e smoke tool Windows opt-in. Nenhum build MSVC ou CTest completo foi confirmado para esse snapshot. O smoke tool ainda não foi executado em microfone físico.
+- O tool `vmsound_wav_playback_smoke.exe` é um teste de desenvolvimento opt-in. Ele decodifica um WAV e tenta reproduzi-lo no dispositivo Windows padrão.
+- O tool `vmsound_wasapi_capture_smoke.exe` é um teste opt-in que enumera endpoints, abre render+capture e mede frames/pico/RMS; requer sinal de microfone. Ambos são diagnósticos de desenvolvimento, não a interface do produto, e ainda não foram executados como validação de hardware.
 - Não houve validação física de áudio/captura, build MSVC bem-sucedido do snapshot atual, execução completa de CTest, teste de sincronização duplex em sessões longas, instalação limpa, exportação WAV no Windows, teste de GUI, nem teste de instalação/desinstalação.
 
 ## Próximas prioridades
 
 1. Obter uma execução de build/teste reproduzível e diagnosticar separadamente as falhas do Windows e Linux.
 2. Recuperar logs de CI ou reproduzir build MSVC localmente; resolver os erros concretos antes de declarar o backend estável.
-3. Validar em Windows real a captura WASAPI duplex, verificar níveis, latência, drift de relógio, endpoint removido, buffer overflow e takes longos; implementar resampling entre taxas quando entrada/saída não coincidirem.
+3. Executar `vmsound_wasapi_capture_smoke.exe` em Windows real com microfones e interfaces diferentes; verificar níveis, latência, drift de relógio, endpoint removido, buffer overflow e takes longos; implementar resampling de alta qualidade quando taxas de entrada/saída não coincidirem.
 4. Implementar seleção visual de entrada/saída, record-arm, monitoring, medidores de entrada e controles de gravação na GUI; depois ligar os fluxos de projeto, mixer, EQ, compressor, waveform e exportação.
 5. Só então empacotar o executável e instalador e validar instalação, gravação, exportação e desinstalação.
 

@@ -48,8 +48,7 @@ public:
         audio::AudioDeviceConfig config,
         audio::AudioDecodeOptions decode_options = {},
         std::size_t max_total_decoded_bytes =
-            projects::ProjectMediaAssetLoader::default_max_total_decoded_bytes,
-        std::wstring capture_endpoint_id = {});
+            projects::ProjectMediaAssetLoader::default_max_total_decoded_bytes);
 
     [[nodiscard]] static core::Result<std::unique_ptr<AudioApplication>> create_default_for_project(
         const std::filesystem::path& project_file,
@@ -57,7 +56,8 @@ public:
         std::wstring endpoint_id = {},
         audio::AudioDecodeOptions decode_options = {},
         std::size_t max_total_decoded_bytes =
-            projects::ProjectMediaAssetLoader::default_max_total_decoded_bytes);
+            projects::ProjectMediaAssetLoader::default_max_total_decoded_bytes,
+        std::wstring capture_endpoint_id = {});
 
     ~AudioApplication();
 

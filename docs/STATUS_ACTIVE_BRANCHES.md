@@ -373,3 +373,26 @@ Meter semantics:
 Validation:
 - Foundation CI run **#49027225356** / **#517** for commit \`7278dee\` failed both MSVC and Linux jobs; both job logs returned \`404 BlobNotFound\`. The failure cause is unknown.
 - No full repository build or CTest pass is confirmed for this meter addition; no physical microphone hardware test has been performed.
+
+
+## Per-track live input monitoring — main continuation (2026-12-12)
+
+Commit: 12196c5 — feat(audio): add per-track live input monitoring.
+
+Implementation:
+- AudioGraphProcessor::set_track_input_monitor(track_index, enabled, left_input_channel, right_input_channel) configures one live stereo monitor route for a track.
+- AudioApplication::set_track_input_monitor(track_id, ...) exposes the same behavior using the project's stable track ID; track_input_monitor_enabled(track_id) reports the current session state.
+- One 64-bit atomic stores the left/right source-channel pair as a single publication unit. A disabled sentinel means no live input reaches the track; compile-time lock-free assertion protects the audio-thread contract.
+- The graph adds live input after the timeline processor and before per-track EQ, compressor and mixer. Therefore track gain/pan/mute/solo and inserts apply to monitored input as they do to playback audio.
+- Monitoring is opt-in, runtime-only and disabled by default. Routes are cleared when the graph is released. Track removal shifts monitor routing with its track node.
+- Input samples are sanitized for non-finite values before summing. Route selection is validated against the active capture-channel count; an unknown track ID or unavailable device channel returns a Result error.
+- Catch2 coverage registered for channel cross-routing, enabling/disabling monitor, rejection of non-existent channel/track indexes, app-level project track ID control and observed output samples using a fake capture-capable backend.
+
+Semantics and limits:
+- This is direct input monitoring through the software graph. It is not ASIO direct monitoring and it can add round-trip latency through WASAPI, buffering, DSP and output-device buffers. Hardware latency/feedback safety has not been measured.
+- There is no input-monitor gain independent of track gain, record-arm state, punch-in/out, monitoring latency compensation, GUI meter/route controls or persistent input routing yet. Monitoring state is not saved in the project and resets when the graph is released.
+- Monitoring routes both a left and right source channel; mono monitoring is achieved by selecting the same input channel for both sides.
+
+Validation:
+- Foundation CI run #49027602288 / #518 failed both MSVC x64 and Linux jobs. Both job-log downloads returned 404 BlobNotFound, so no technical diagnosis is available.
+- The new tests are registered but not confirmed passing. No full build, CTest run or hardware latency/feedback test has succeeded for this snapshot.

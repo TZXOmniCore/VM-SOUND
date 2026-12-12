@@ -32,8 +32,8 @@ Last updated: 2026-12-12
 ## Inventário e validação
 
 - A suíte Catch2 está registrada no CMake; há cobertura para DSP, persistência/migração schema 4→5, integração do EQ no caminho de sinal e salvamento/reabertura pela API da aplicação. Os novos casos ainda não têm aprovação de execução confirmada.
-- O workflow mais recente desta sequência, run **#48978734411** (commit `0642125`), terminou com falha nos jobs **MSVC x64 / CMake / Catch2** e **Linux / POSIX project persistence**. Ambos os downloads de log retornaram `404 BlobNotFound`; a causa técnica continua indeterminada e não há build aprovado confirmado.
-- O HEAD `06421251a82264090d91fcef4cf59d46129b96ac` integra o EQ paramétrico por faixa, persistência schema 5, migração schema 4→5 e teste do caminho de sinal. A integração de código não substitui build MSVC nem CTest aprovados.
+- O workflow mais recente desta sequência, run **#48979132646** (commit `a5964e8`), terminou com falha nos jobs **MSVC x64 / CMake / Catch2** e **Linux / POSIX project persistence**. Ambos os downloads de log retornaram `404 BlobNotFound`; a causa técnica continua indeterminada e não há build aprovado confirmado.
+- O HEAD atual integra o EQ paramétrico por faixa com crossfade de 128 frames, persistência schema 5, migração schema 4→5 e cobertura de codec, sinal e salvamento/reabertura pela aplicação. A integração de código não substitui build MSVC nem CTest aprovados.
 - O tool `vmsound_wav_playback_smoke.exe` é um teste de desenvolvimento opt-in. Ele decodifica um WAV e tenta reproduzi-lo no dispositivo Windows padrão; não é a interface do produto nem substitui um teste físico executado.
 - Não houve validação física de áudio, build MSVC bem-sucedido do snapshot atual, execução completa de CTest, instalação limpa, exportação WAV no Windows, teste de GUI, nem teste de instalação/desinstalação.
 

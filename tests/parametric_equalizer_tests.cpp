@@ -165,3 +165,14 @@ TEST_CASE("Parametric EQ crossfades live coefficient changes without an output s
                           2.0 * 3.14159265358979323846 * 1000.0 *
                           static_cast<double>(transition_start+127U) / 48000.0)) < 0.01F);
 }
+
+
+TEST_CASE("Parametric EQ retains the last prepared Nyquist limit after release") {
+    using namespace vmsound::audio;
+    ParametricEqualizer eq;
+    REQUIRE(eq.prepare(8000.0));
+    eq.release();
+
+    REQUIRE_FALSE(eq.set_band(0U, {true,4000.0F,0.0F,1.0F}));
+    REQUIRE(eq.set_band(0U, {true,3600.0F,0.0F,1.0F}));
+}

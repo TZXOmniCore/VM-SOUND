@@ -97,7 +97,7 @@ private:
     mutable std::mutex writer_mutex_;
     std::atomic<std::uint64_t> publication_sequence_{0U};
     std::uint64_t applied_sequence_{0U}; // Audio-thread-owned after prepare().
-    double sample_rate_{48000.0}; // Control-thread-only; immutable during callbacks.
+    double sample_rate_{48000.0}; // Last prepared rate; retained after release for stopped-state validation.
     bool prepared_{false}; // Changed only while callback delivery is quiescent.
 };
 

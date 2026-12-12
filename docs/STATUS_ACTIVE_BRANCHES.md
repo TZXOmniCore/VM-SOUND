@@ -177,7 +177,7 @@ Integrated directly into `main` after the PR #6/#7 merge audit:
 - The signal chain is timeline processor → per-track EQ → stereo track mixer → master stage.
 - `AudioApplication` exposes per-track band set/get operations. Validated writes update both the live DSP state and the in-memory project model so later stopped-state rebuilds do not discard edits.
 - Project schema 5 persists eight settings per track. Schemas 1–4 migrate with all bands disabled at unity gain; codec validation rejects non-finite/out-of-range parameters and enabled frequencies above the project's conservative Nyquist limit.
-- Added seven DSP tests (including coefficient-transition continuity), three codec/migration/validation tests, one graph-level sine-response test and one application-level save/reopen test. They are registered in CMake but have not been confirmed as passing.
+- Added eight DSP tests (including coefficient-transition continuity and stopped-state Nyquist retention), three codec/migration/validation tests, one graph-level sine-response test and one application-level save/reopen test. They are registered in CMake but have not been confirmed as passing.
 - The latest CI run **#48978734411** failed both the MSVC x64 and Linux/POSIX jobs. Both log downloads returned `404 BlobNotFound`; no specific compiler diagnostic is available.
 
 This is DSP and project/session integration only. No equalizer GUI, response-curve painter, parameter automation, smoothing/crossfade, or verified hardware playback is claimed.

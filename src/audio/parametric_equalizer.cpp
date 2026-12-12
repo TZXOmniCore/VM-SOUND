@@ -170,7 +170,6 @@ core::Result<void> ParametricEqualizer::prepare(double sample_rate) {
 void ParametricEqualizer::release() noexcept {
     std::lock_guard<std::mutex> lock(writer_mutex_);
     prepared_ = false;
-    sample_rate_ = 48000.0;
     states_ = {};
     previous_states_ = {};
     active_coefficients_ = {};

@@ -294,6 +294,8 @@ TEST_CASE("AudioApplication opens a project and routes timeline transport to the
     std::array<float, 2U> right{};
     std::array<float*, 2U> outputs{left.data(), right.data()};
     backend_view->render({nullptr, outputs.data(), 0U, 2U, 2U});
+    INFO("Rendered timeline samples: left=" << left[0] << "," << left[1]
+         << " right=" << right[0] << "," << right[1]);
 
     // Mono is distributed with the mixer's equal-power centre pan law.
     REQUIRE(std::fabs(left[0] + 0.25F) < 1.0e-5F);

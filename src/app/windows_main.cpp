@@ -13,6 +13,7 @@
 #include "projects/project_store.hpp"
 
 #include <Windows.h>
+#include <commdlg.h>
 #include <ShlObj.h>
 #include <WebView2.h>
 #include <wrl.h>
@@ -297,12 +298,19 @@ public:
                                     controller_->put_Bounds(bounds);
                                     controller_->put_IsVisible(TRUE);
 
-                                    const HRESULT mapping = webview_->SetVirtualHostNameToFolderMapping(
+                                    ComPtr<ICoreWebView2_3> webview3;
+                                    const HRESULT query_webview3 = webview_.As(&webview3);
+                                    if (FAILED(query_webview3) || !webview3) {
+                                        show_error("A versão do WebView2 Runtime não oferece o mapeamento de arquivos locais necessário. Atualize o Microsoft Edge WebView2 Runtime.");
+                                        return S_OK;
+                                    }
+                                    const HRESULT mapping = webview3->SetVirtualHostNameToFolderMapping(
                                         kVirtualHost,
                                         ui_directory.c_str(),
                                         COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_DENY_CORS);
                                     if (FAILED(mapping)) {
-                                        show_error("Não foi possível conectar a pasta ui ao WebView2.");
+                                        show_error("Não foi possível conectar a pasta ui ao WebView2. HRESULT: " +
+                                            std::to_string(static_cast<unsigned long>(mapping)));
                                         return S_OK;
                                     }
 
@@ -470,7 +478,7 @@ private:
             {"capture_available", capture_available_},
             {"recording", application_->is_recording()},
             {"sample_rate", document.settings.sample_rate},
-            {"position_frames", tracks.empty() ? 0U : tracks.front()["position_frames"]},
+            {"position_frames", tracks.empty() ? Json(std::uint64_t{0U}) : tracks.front()["position_frames"]},
             {"duration_frames", duration},
             {"master_peak", application_->master_peak_level().value_or(0.0F)},
             {"master_rms", application_->master_rms_level().value_or(0.0F)},

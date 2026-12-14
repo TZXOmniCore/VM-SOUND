@@ -1,0 +1,46 @@
+# VM SOUND Beta 0.1.0 — guia de teste
+
+## Requisitos
+
+- Windows 10/11 x64.
+- Microsoft Edge WebView2 Evergreen Runtime.
+- Dispositivo de saída de áudio compatível com WASAPI compartilhado.
+- Microfone/entrada de áudio compatível com WASAPI para validar gravação.
+
+O instalador verifica o WebView2 Runtime. Se não estiver presente, abre a página oficial da Microsoft e interrompe a instalação; instale o Runtime e execute o Setup novamente.
+
+## Primeiro uso
+
+1. Instale `VM-SOUND-Beta-0.1.0-Windows-x64-Setup.exe`.
+2. Abra o atalho **VM SOUND Beta**.
+3. O aplicativo cria um projeto inicial em `%LOCALAPPDATA%\VM SOUND\Projects`.
+4. Use **Importar WAV** para trazer WAV ou AIFF para o projeto; os arquivos são copiados para a pasta de mídia do projeto.
+5. Use **Play**, **Pause** e **Stop** para testar reprodução pelo motor C++/WASAPI.
+6. Ajuste ganho, pan, mute/solo no Mixer e EQ/compressor na tela Efeitos.
+7. Use o botão vermelho de gravação no transporte para gravar a entrada WASAPI. A gravação finalizada é adicionada à faixa selecionada no cursor global.
+8. Use **Exportar WAV** para renderizar o projeto pelo exportador C++ (PCM16, PCM24, PCM32 ou Float32).
+9. Salve o projeto e feche/reabra o aplicativo para confirmar persistência.
+
+## O que avaliar
+
+- Inicialização da janela WebView2 e carregamento do projeto.
+- Reprodução sem estalos, travamento ou perda de sincronismo.
+- Alterações de gain/pan/mute/solo com o áudio em reprodução.
+- Resposta audível do EQ e do compressor.
+- Importação de WAV/AIFF, persistência de caminhos e reabertura do projeto.
+- Gravação WASAPI, finalização do take e inserção no cursor global.
+- Exportação WAV, integridade do arquivo e duração final.
+- Comportamento com o dispositivo de áudio desconectado ou alterado.
+
+## Limitações conhecidas desta beta
+
+- A visualização de waveform nativa ainda não foi conectada à timeline; as regiões de mídia são identificadas visualmente sem desenhar amostras reais.
+- O motor usa o endpoint WASAPI padrão de saída e o endpoint padrão de captura; a UI ainda não oferece seletor de dispositivos.
+- A configuração inicial usa saída estéreo, 48 kHz e buffer solicitado de 512 quadros; WASAPI pode negociar a configuração efetiva.
+- O fluxo de gravação beta captura uma entrada mono padrão. Interfaces com múltiplas entradas ainda precisam de validação específica.
+- Separação musical por IA, Voice Lab, transformação avançada de voz, áudio espacial/8D/surround e masterização avançada não fazem parte da beta 0.1.0.
+- O CI verifica compilação, testes automatizados e construção do instalador, mas não substitui teste físico de latência, driver, microfone e saída de áudio em computadores reais.
+
+## Onde ficam os dados
+
+O aplicativo e a interface ficam na pasta de instalação. Projetos, perfil WebView2 e gravações ficam em `%LOCALAPPDATA%\VM SOUND`. O desinstalador remove o aplicativo e os atalhos, mas preserva esses dados de usuário.

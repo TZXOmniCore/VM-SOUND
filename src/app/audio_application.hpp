@@ -148,6 +148,11 @@ public:
     [[nodiscard]] core::Result<void> seek_track_to_frame(
         std::string_view track_id, std::uint64_t frame);
 
+    // Tempo is project metadata consumed by the timeline/grid UI, not the
+    // real-time audio callback. Updates are validated and persisted with the
+    // next project save without rebuilding the audio graph.
+    [[nodiscard]] core::Result<void> set_project_tempo(double beats_per_minute);
+
     [[nodiscard]] core::Result<void> set_track_gain_db(
         std::string_view track_id, float decibels);
     [[nodiscard]] core::Result<void> set_track_equalizer_band(

@@ -32,11 +32,26 @@ Os branches de feature foram comparados com `main`. A maior parte das linhas ant
 - Cache/análise de waveform e exportação WAV offline.
 - Persistência versionada de projetos (schema 6).
 
-## Lacunas para a beta utilizável
+## Estado da integração nativa da beta 0.1.0
 
-- A pasta `ui/` é uma prévia HTML/CSS/JS e ainda usa Web Audio para playback e export; não fala com o motor C++.
-- A solução precisa de um host Windows nativo e uma ponte de comandos com o motor C++.
-- O CI da base compilava em Windows/Linux, mas os testes Catch2 ainda apresentavam falhas. A beta não deve ser anunciada como validada até a nova execução passar.
+A branch `beta/0.1.0` já contém um host Win32 com WebView2 e uma ponte de mensagens para o `AudioApplication` em C++. A UI não usa Web Audio como motor de produção quando executada dentro do `vmsound.exe`.
+
+Comandos já ligados ao host nativo:
+- Criar, abrir e salvar projetos usando o formato versionado do motor.
+- Importar áudio pelo seletor nativo do Windows e inserir a região na faixa selecionada, na posição do cursor.
+- Play, pause, stop e seek no transporte C++/WASAPI.
+- Gravação WASAPI com inserção do take no projeto.
+- Exportação WAV pelo `WavProjectExporter` em PCM16, PCM24, PCM32 ou Float32.
+- Sincronização do modelo de faixas, regiões, fades, BPM, mixer, EQ paramétrico e compressor por faixa.
+
+Limitações atuais que não podem ser apresentadas como concluídas:
+- A forma de onda calculada pelo serviço nativo ainda não é desenhada na timeline do WebView2; a beta informa explicitamente essa indisponibilidade.
+- Não há ainda medição de progresso/cancelamento da exportação no painel, nem suporte a arrastar arquivos do Explorer para importar.
+- Voice Lab, transformação avançada de voz, separação por IA, áudio espacial/surround e masterização avançada permanecem fora desta beta.
+- A beta requer o Microsoft Edge WebView2 Evergreen Runtime instalado no Windows.
+- Não houve validação em dispositivos físicos WASAPI/ASIO nem aprovação final do pacote até a conclusão integral do CI.
+
+A execução de CI precisa passar no MSVC x64, nos testes Catch2, nos smoke tools WASAPI/WAV e na geração do artefato Windows antes de a beta ser anunciada como validada.
 
 ## Decisão
 

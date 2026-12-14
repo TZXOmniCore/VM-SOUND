@@ -259,6 +259,15 @@ core::Result<void> AudioTimelineTrackProcessor::prepare(
     return core::Result<void>::success();
 }
 
+bool AudioTimelineTrackProcessor::is_mono_output() const noexcept {
+    if (region_count_ == 0U) return false;
+    for (std::size_t index = 0U; index < region_count_; ++index) {
+        const auto& asset = regions_[index].asset;
+        if (asset == nullptr || asset->channel_count != 1U) return false;
+    }
+    return true;
+}
+
 void AudioTimelineTrackProcessor::release() noexcept {
     prepared_ = false;
     state_.store(TimelinePlaybackState::Stopped, std::memory_order_release);

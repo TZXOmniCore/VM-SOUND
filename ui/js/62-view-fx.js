@@ -97,10 +97,10 @@ function renderFx() {
     if (e) { er.textContent = `${e} Ajuste a frequência da banda ${+btn.dataset.i + 1} antes de ligar.`; return; }
     er.textContent = ''; btn.setAttribute('aria-pressed', String(b.enabled)); btn.closest('tr').classList.toggle('on', b.enabled); btn.setAttribute('aria-label', `Banda ${+btn.dataset.i + 1}, ${b.enabled ? 'ligada' : 'desligada'}`); done();
   });
-  $('#cpOn').onclick = () => { t.compressor.enabled = !t.compressor.enabled; $('#cpOn').setAttribute('aria-pressed', String(t.compressor.enabled)); $('#cpOn').textContent = t.compressor.enabled ? 'Ligado' : 'Desligado'; drawComp(t); renderInspector(); };
+  $('#cpOn').onclick = () => { t.compressor.enabled = !t.compressor.enabled; $('#cpOn').setAttribute('aria-pressed', String(t.compressor.enabled)); $('#cpOn').textContent = t.compressor.enabled ? 'Ligado' : 'Desligado'; applyAudio(); drawComp(t); renderInspector(); };
   CP.forEach(([k, lb, u, [a, b], nf]) => { const inp = $('#cp_' + k); inp.onchange = () => {
     const val = numIn(inp.value), er = $('#cpErr'); if (!inR(val, a, b)) { inp.setAttribute('aria-invalid', 'true'); er.textContent = `${lb}: use um valor de ${nf0.format(a).replace('-', '−')} a ${nf0.format(b)} ${u}.`; return; }
-    inp.removeAttribute('aria-invalid'); er.textContent = ''; t.compressor[k] = val; inp.value = nf.format(val); drawComp(t);
+    inp.removeAttribute('aria-invalid'); er.textContent = ''; t.compressor[k] = val; inp.value = nf.format(val); applyAudio(); drawComp(t);
   }; });
   requestAnimationFrame(() => { drawEq(t); drawComp(t); });
 }

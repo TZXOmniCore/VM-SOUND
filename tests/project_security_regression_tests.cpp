@@ -193,7 +193,7 @@ TEST_CASE("Project security regression — Windows project path parser rejects d
     REQUIRE_FALSE(parse_windows_absolute_path(LR"(\\.\PhysicalDrive0)"));
     REQUIRE_FALSE(parse_windows_absolute_path(LR"(\\?\GLOBALROOT\Device\HarddiskVolume1\x.vmsproj)"));
     REQUIRE_FALSE(parse_windows_absolute_path(LR"(C:\Projects\CON.vmsproj)"));
-    REQUIRE_FALSE(parse_windows_absolute_path(L"C:\\Projects\\COM\\u00B9.vmsproj"));
+    REQUIRE_FALSE(parse_windows_absolute_path(L"C:\\Projects\\COM\u00B9.vmsproj"));
     REQUIRE_FALSE(parse_windows_absolute_path(LR"(\\server\share)"));
     REQUIRE_FALSE(parse_windows_absolute_path(LR"(\\server\share\)"));
     REQUIRE_FALSE(parse_windows_absolute_path(LR"(C:\Projects\)"));
@@ -207,7 +207,7 @@ TEST_CASE("Project security regression — Project codec round-trips a versioned
     REQUIRE(encoded);
     const auto decoded = vmsound::projects::ProjectCodec::decode(encoded.value());
     REQUIRE(decoded);
-    REQUIRE(decoded.value().schema_version == 1);
+    REQUIRE(decoded.value().schema_version == vmsound::projects::kCurrentProjectSchemaVersion);
     REQUIRE(decoded.value().id == original.id);
     REQUIRE(decoded.value().name == original.name);
     REQUIRE(decoded.value().settings.sample_rate == 96000);

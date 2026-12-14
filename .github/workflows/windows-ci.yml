@@ -26,6 +26,13 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Validate UI JavaScript syntax
+        shell: pwsh
+        run: |
+          Get-ChildItem "ui/js/*.js" | ForEach-Object {
+            node --check $_.FullName
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
       - name: Configure
         run: cmake -S . -B build -A x64 -DVMSOUND_BUILD_TESTS=ON
       - name: Build foundation

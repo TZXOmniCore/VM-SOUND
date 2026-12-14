@@ -70,7 +70,8 @@ if(WIN32)
     FetchContent_Declare(
         vmsound_webview2
         URL "https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/${VMSOUND_WEBVIEW2_VERSION}"
-        URL_HASH SHA512=adf91bda1a71d860c098cd0e426b5a238e187ea73c694832f8fde36809a9165fda8844fc9c2b9fc8a870b0da53cd9eb97ec140d9a2f104a228301ffae841db8c
+        DOWNLOAD_NAME "Microsoft.Web.WebView2-${VMSOUND_WEBVIEW2_VERSION}.zip"
+        URL_HASH SHA512=eb2faf9a00433ffd5879266242df494528f7c397df7622ffbaefd2c08437852832bea727446ba784ebf01861b958eac3a75e741ba30ff098d11bc02d5b9159e7
         DOWNLOAD_EXTRACT_TIMESTAMP TRUE
     )
     FetchContent_GetProperties(vmsound_webview2)

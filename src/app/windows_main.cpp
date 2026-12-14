@@ -473,12 +473,57 @@ private:
         };
     }
 
+    [[nodiscard]] Json meters_state() const {
+        const auto document_result = application_->project_snapshot();
+        require_success(document_result);
+        const auto& document = document_result.value();
+        Json tracks = Json::array();
+        std::uint64_t position = 0U;
+        std::uint64_t duration = 0U;
+        bool playing = false;
+        for (const auto& track : document.tracks) {
+            const auto state = application_->track_playback_state(track.id);
+            const auto track_position = application_->track_position_frames(track.id).value_or(0U);
+            const auto track_duration = application_->track_duration_frames(track.id).value_or(0U);
+            if (!playing && state == vmsound::audio::TimelinePlaybackState::Playing) {
+                position = track_position;
+                playing = true;
+            }
+            duration = std::max(duration, track_duration);
+            tracks.push_back({
+                {"id", track.id},
+                {"position_frames", track_position},
+                {"duration_frames", track_duration},
+                {"playing", state == vmsound::audio::TimelinePlaybackState::Playing},
+                {"peak", application_->track_peak_level(track.id).value_or(0.0F)},
+                {"rms", application_->track_rms_level(track.id).value_or(0.0F)}
+            });
+        }
+        if (!playing && !tracks.empty()) {
+            position = tracks.front()["position_frames"].get<std::uint64_t>();
+        }
+        return {
+            {"audio_state", static_cast<int>(application_->audio_state())},
+            {"capture_available", capture_available_},
+            {"recording", application_->is_recording()},
+            {"sample_rate", document.settings.sample_rate},
+            {"position_frames", position},
+            {"duration_frames", duration},
+            {"playing", playing},
+            {"master_peak", application_->master_peak_level().value_or(0.0F)},
+            {"master_rms", application_->master_rms_level().value_or(0.0F)},
+            {"input_peak", application_->input_peak_level(0U).value_or(0.0F)},
+            {"input_rms", application_->input_rms_level(0U).value_or(0.0F)},
+            {"tracks", std::move(tracks)}
+        };
+    }
+
     [[nodiscard]] Json dispatch(
         const std::string& command, const Json& args) {
         if (!application_) throw std::runtime_error("O motor do VM SOUND não foi inicializado.");
 
         if (command == "getProject") return project_state();
-        if (command == "getMeters") return project_state();
+        if (command == "getMeters") return meters_state();
         if (command == "saveProject") {
             require_success(application_->save_project());
             return {{"saved", true}, {"path", wide_to_utf8(project_path_.native())}};
@@ -518,7 +563,8 @@ private:
                 }
             }
             (void)current_frame;
-            if (!started && !snapshot.value().tracks.empty()) {
+            if (!started) {
+                (void)application_->stop();
                 throw std::runtime_error("Nenhuma faixa possui regiões prontas para reprodução.");
             }
             return project_state();

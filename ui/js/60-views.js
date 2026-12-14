@@ -292,11 +292,14 @@ function markSel() {
 function renderMedia() {
   const p = S.project; const rows = p.assets.map(a => {
     const m = S.media[a.id], users = p.tracks.filter(t => t.regions.some(r => r.asset_id === a.id)), hue = users[0] && S.hue[users[0].id];
-    const st = m ? `<span class="tag ok">${m.kind === 'demo' ? 'Demonstração' : 'Carregado'}</span>` : `<span class="tag wait">Falta vincular</span> <button class="btn ghost lnk" data-aid="${esc(a.id)}">Vincular arquivo</button>`;
+    const st = window.__VM_NATIVE
+      ? `<span class="tag ok">Carregado pelo motor</span>`
+      : m ? `<span class="tag ok">${m.kind === 'demo' ? 'Demonstração' : 'Carregado'}</span>`
+      : `<span class="tag wait">Falta vincular</span> <button class="btn ghost lnk" data-aid="${esc(a.id)}">Vincular arquivo</button>`;
     return `<tr style="--c:${hue || 'var(--bg4)'}"><td><span class="chip"></span>${esc(a.relative_path)}</td><td>${users.length ? esc(users.map(t => t.name).join(', ')) : 'Nenhuma faixa'}</td><td>${fmtDur(a.duration_seconds)}</td><td>${a.channels === 1 ? 'Mono' : a.channels === 2 ? 'Estéreo' : a.channels + ' canais'}</td><td>${nf0.format(a.source_sample_rate)} Hz</td><td>${st}</td></tr>`;
   });
   $('#v-media').innerHTML = `<div class="vh"><h1>Mídia</h1><p>Arquivos de áudio do projeto. O motor lê WAV (PCM de 8, 16, 24 e 32 bits, ou Float32) e AIFF sem compressão, mono ou estéreo.</p></div>
-  <div class="dropzone" id="dz">${svg(ICON.wav)}<div><b>Arraste um WAV para cá</b><br><span>Ele vira uma nova faixa com uma região. Esta prévia ainda não abre AIFF.</span></div><span style="flex:1"></span><button class="btn pri" id="mImp">Importar WAV</button></div>
+  <div class="dropzone" id="dz">${svg(ICON.wav)}<div><b>Importe um arquivo de áudio</b><br><span>WAV e AIFF serão copiados para a pasta de mídia e decodificados pelo motor nativo.</span></div><span style="flex:1"></span><button class="btn pri" id="mImp">Importar WAV</button></div>
   <div class="scroll pad">${rows.length ? `<table class="tbl"><thead><tr><th>Arquivo</th><th>Usado em</th><th>Duração</th><th>Canais</th><th>Taxa</th><th>Situação</th></tr></thead><tbody>${rows.join('')}</tbody></table>` : '<p class="note" style="padding-top:22px">Nenhuma mídia no projeto ainda.</p>'}</div>`;
   $('#mImp').onclick = () => openWavPicker(null);
   $$('#v-media .lnk').forEach(b => b.onclick = () => { S.linkAsset = b.dataset.aid; S.importTarget = null; $('#fileWav').click(); });

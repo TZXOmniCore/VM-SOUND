@@ -29,6 +29,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -422,7 +423,7 @@ private:
                 if (decision != IDYES) return;
 
                 const std::string region_id =
-                    "recording-" + std::to_string(++recording_sequence_);
+                    allocate_unique_region_id("recording-", recording_sequence_);
                 const auto finalized = application_->stop_audio_recording_to_track(
                     recording_track_, region_id, recording_start_frame_);
                 if (!finalized) {
@@ -773,6 +774,30 @@ private:
         }
     }
 
+    [[nodiscard]] std::string allocate_unique_region_id(
+        std::string_view prefix, std::uint64_t& sequence) {
+        const auto snapshot = application_->project_snapshot();
+        require_success(snapshot);
+        for (std::uint32_t attempt = 0U; attempt < 100000U; ++attempt) {
+            if (sequence == std::numeric_limits<std::uint64_t>::max()) {
+                throw std::runtime_error("O contador de IDs de região atingiu o limite.");
+            }
+            const std::string candidate =
+                std::string(prefix) + std::to_string(++sequence);
+            const bool already_used = std::any_of(
+                snapshot.value().tracks.begin(), snapshot.value().tracks.end(),
+                [&candidate](const auto& track) {
+                    return std::any_of(
+                        track.regions.begin(), track.regions.end(),
+                        [&candidate](const auto& region) {
+                            return region.id == candidate;
+                        });
+                });
+            if (!already_used) return candidate;
+        }
+        throw std::runtime_error("Não foi possível reservar um ID exclusivo para a região.");
+    }
+
     [[nodiscard]] std::uint64_t current_playhead_frame() const {
         if (application_->audio_state() != vmsound::audio::AudioEngineState::Running) {
             return playhead_frame_;
@@ -831,9 +856,9 @@ private:
             [this](const auto& track) { return track.id == recording_track_; });
         if (!exists) recording_track_ = snapshot.value().tracks.front().id;
         playhead_frame_ = current_playhead_frame();
-        const auto selected_duration =
-            application_->track_duration_frames(recording_track_).value_or(playhead_frame_);
-        recording_start_frame_ = std::min(playhead_frame_, selected_duration);
+        // A timeline can record into empty space after the selected track's
+        // last region; recording position is the global project playhead.
+        recording_start_frame_ = playhead_frame_;
 
         start_engine();
         const auto monitor = application_->set_track_input_monitor(
@@ -867,7 +892,8 @@ private:
             throw std::runtime_error("Não existe uma gravação ativa.");
         }
         const std::string target = track_id.empty() ? recording_track_ : track_id;
-        const std::string region_id = "recording-" + std::to_string(++recording_sequence_);
+        const std::string region_id =
+            allocate_unique_region_id("recording-", recording_sequence_);
         const auto stopped = application_->stop_audio_recording_to_track(
             target, region_id, timeline_frame);
         (void)application_->set_track_input_monitor(target, false);
@@ -944,7 +970,7 @@ private:
             throw std::runtime_error("A faixa selecionada não existe mais no projeto.");
         }
         vmsound::projects::ClipRegionDefinition region;
-        region.id = "region-import-" + std::to_string(++region_sequence_);
+        region.id = allocate_unique_region_id("region-import-", region_sequence_);
         region.asset_id = imported.value().id;
         region.timeline_start_frame = timeline_start_frame;
         region.source_start_frame = 0U;

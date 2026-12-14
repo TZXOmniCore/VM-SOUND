@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <vector>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -17,6 +18,193 @@ using Json = nlohmann::json;
 using core::ErrorCode;
 using core::Result;
 
+class ProjectJsonPreflightSax final : public Json::json_sax_t {
+public:
+    using string_t = Json::string_t;
+    using binary_t = Json::binary_t;
+    using exception_t = Json::exception;
+    using number_integer_t = Json::number_integer_t;
+    using number_unsigned_t = Json::number_unsigned_t;
+    using number_float_t = Json::number_float_t;
+
+    [[nodiscard]] bool too_many_tracks() const noexcept { return too_many_tracks_; }
+    [[nodiscard]] bool too_many_assets() const noexcept { return too_many_assets_; }
+    [[nodiscard]] bool invalid_root_container_type() const noexcept {
+        return invalid_root_container_type_;
+    }
+
+    bool null() override { return accept_scalar_value(); }
+    bool boolean(bool) override { return accept_scalar_value(); }
+    bool number_integer(number_integer_t) override { return accept_scalar_value(); }
+    bool number_unsigned(number_unsigned_t) override { return accept_scalar_value(); }
+    bool number_float(number_float_t, const string_t&) override { return accept_scalar_value(); }
+    bool string(string_t&) override { return accept_scalar_value(); }
+    bool binary(binary_t&) override { return accept_scalar_value(); }
+
+    bool start_object(std::size_t) override {
+        if (is_root_array_property()) {
+            invalid_root_container_type_ = true;
+            return false;
+        }
+        if (!accept_value()) return false;
+        frames_.push_back({ContainerKind::Object, frames_.empty(), false, 0U, 0U});
+        return true;
+    }
+
+    bool key(string_t& value) override {
+        if (frames_.size() == 1U && frames_.front().is_root_object) {
+            if (value == "project") {
+                root_property_ = RootProperty::Project;
+            } else if (value == "settings") {
+                root_property_ = RootProperty::Settings;
+            } else if (value == "tracks") {
+                root_property_ = RootProperty::Tracks;
+            } else if (value == "assets") {
+                root_property_ = RootProperty::Assets;
+            } else {
+                root_property_ = RootProperty::None;
+            }
+        }
+        return true;
+    }
+
+    bool end_object() override {
+        if (frames_.empty() || frames_.back().kind != ContainerKind::Object) return false;
+        frames_.pop_back();
+        return true;
+    }
+
+    bool start_array(std::size_t) override {
+        if (is_root_object_property()) {
+            invalid_root_container_type_ = true;
+            return false;
+        }
+        if (!accept_value()) return false;
+        const bool is_tracks = is_root_tracks();
+        const bool is_assets = is_root_assets();
+        const bool is_limited_collection = is_tracks || is_assets;
+        const std::size_t limit = is_tracks
+            ? ProjectCodec::kMaximumTracks
+            : (is_assets ? ProjectCodec::kMaximumAssets : 0U);
+        frames_.push_back({
+            ContainerKind::Array, false, is_limited_collection, limit, 0U});
+        return true;
+    }
+
+    bool end_array() override {
+        if (frames_.empty() || frames_.back().kind != ContainerKind::Array) return false;
+        frames_.pop_back();
+        return true;
+    }
+
+    bool parse_error(
+        std::size_t, const std::string&, const exception_t&) override {
+        return false;
+    }
+
+private:
+    enum class ContainerKind { Object, Array };
+    enum class RootProperty { None, Project, Settings, Tracks, Assets };
+
+    struct ContainerFrame final {
+        ContainerKind kind;
+        bool is_root_object;
+        bool is_limited_collection;
+        std::size_t limit;
+        std::size_t item_count;
+    };
+
+    [[nodiscard]] bool is_root_tracks() const noexcept {
+        return frames_.size() == 1U &&
+            frames_.front().kind == ContainerKind::Object &&
+            frames_.front().is_root_object &&
+            root_property_ == RootProperty::Tracks;
+    }
+
+    [[nodiscard]] bool is_root_assets() const noexcept {
+        return frames_.size() == 1U &&
+            frames_.front().kind == ContainerKind::Object &&
+            frames_.front().is_root_object &&
+            root_property_ == RootProperty::Assets;
+    }
+
+    [[nodiscard]] bool is_root_object_property() const noexcept {
+        return frames_.size() == 1U &&
+            frames_.front().kind == ContainerKind::Object &&
+            frames_.front().is_root_object &&
+            (root_property_ == RootProperty::Project ||
+             root_property_ == RootProperty::Settings);
+    }
+
+    [[nodiscard]] bool is_root_array_property() const noexcept {
+        return frames_.size() == 1U &&
+            frames_.front().kind == ContainerKind::Object &&
+            frames_.front().is_root_object &&
+            (root_property_ == RootProperty::Tracks ||
+             root_property_ == RootProperty::Assets);
+    }
+
+    [[nodiscard]] bool accept_scalar_value() noexcept {
+        if (frames_.size() == 1U && frames_.front().is_root_object &&
+            root_property_ != RootProperty::None) {
+            invalid_root_container_type_ = true;
+            return false;
+        }
+        return accept_value();
+    }
+
+    [[nodiscard]] bool accept_value() noexcept {
+        if (frames_.empty() || !frames_.back().is_limited_collection) return true;
+        auto& collection = frames_.back();
+        ++collection.item_count;
+        if (collection.item_count <= collection.limit) return true;
+
+        if (collection.limit == ProjectCodec::kMaximumTracks) {
+            too_many_tracks_ = true;
+        } else {
+            too_many_assets_ = true;
+        }
+        return false;
+    }
+
+    std::vector<ContainerFrame> frames_;
+    RootProperty root_property_{RootProperty::None};
+    bool too_many_tracks_{false};
+    bool too_many_assets_{false};
+    bool invalid_root_container_type_{false};
+};
+
+[[nodiscard]] bool has_excessive_json_nesting(std::string_view json_text) noexcept {
+    std::size_t depth = 0U;
+    bool inside_string = false;
+    bool escaped = false;
+
+    for (const char character : json_text) {
+        if (inside_string) {
+            if (escaped) {
+                escaped = false;
+            } else if (character == '\\') {
+                escaped = true;
+            } else if (character == '"') {
+                inside_string = false;
+            }
+            continue;
+        }
+
+        if (character == '"') {
+            inside_string = true;
+        } else if (character == '{' || character == '[') {
+            ++depth;
+            if (depth > ProjectCodec::kMaximumJsonNestingDepth) {
+                return true;
+            }
+        } else if ((character == '}' || character == ']') && depth > 0U) {
+            --depth;
+        }
+    }
+    return false;
+}
+
 
 [[nodiscard]] Result<void> validate_text(const std::string& value, std::size_t maximum_length, const char* field) {
     if (value.empty() || value.size() > maximum_length)
@@ -24,11 +212,104 @@ using core::Result;
             std::string(field) + " must be non-empty and within its length limit.");
     return Result<void>::success();
 }
+[[nodiscard]] bool is_windows_reserved_component(const std::string& component) {
+    // Windows reserves device names even when an extension is present (for
+    // example, NUL.wav). Compare the stem case-insensitively and in ASCII.
+    const auto extension = component.find('.');
+    auto stem = component.substr(0U, extension);
+    while (!stem.empty() && (stem.back() == '.' || stem.back() == ' ')) {
+        stem.pop_back();
+    }
+    std::string uppercase;
+    uppercase.reserve(stem.size());
+    for (const unsigned char character : stem) {
+        if (character >= static_cast<unsigned char>('a') &&
+            character <= static_cast<unsigned char>('z')) {
+            uppercase.push_back(static_cast<char>(character - ('a' - 'A')));
+        } else {
+            uppercase.push_back(static_cast<char>(character));
+        }
+    }
+
+    if (uppercase == "CON" || uppercase == "PRN" || uppercase == "AUX" ||
+        uppercase == "NUL" || uppercase == "CONIN$" || uppercase == "CONOUT$") {
+        return true;
+    }
+    if (uppercase == "COM\xC2\xB9" || uppercase == "COM\xC2\xB2" ||
+        uppercase == "COM\xC2\xB3" || uppercase == "LPT\xC2\xB9" ||
+        uppercase == "LPT\xC2\xB2" || uppercase == "LPT\xC2\xB3") {
+        return true;
+    }
+    if (uppercase.size() == 4U &&
+        (uppercase.compare(0U, 3U, "COM") == 0 ||
+         uppercase.compare(0U, 3U, "LPT") == 0) &&
+        uppercase[3] >= '1' && uppercase[3] <= '9') {
+        return true;
+    }
+    return false;
+}
+
+[[nodiscard]] bool has_excessive_json_nesting(std::string_view json_text) noexcept {
+    std::size_t depth = 0U;
+    bool inside_string = false;
+    bool escaped = false;
+
+    for (const char character : json_text) {
+        if (inside_string) {
+            if (escaped) {
+                escaped = false;
+            } else if (character == '\\') {
+                escaped = true;
+            } else if (character == '"') {
+                inside_string = false;
+            }
+            continue;
+        }
+
+        if (character == '"') {
+            inside_string = true;
+        } else if (character == '{' || character == '[') {
+            ++depth;
+            if (depth > ProjectCodec::kMaximumJsonNestingDepth) {
+                return true;
+            }
+        } else if ((character == '}' || character == ']') && depth > 0U) {
+            --depth;
+        }
+    }
+    return false;
+}
+
 [[nodiscard]] bool is_safe_relative_path(const std::string& value) {
-    if (value.empty()) return false;
-    const std::filesystem::path path(value);
-    if (path.is_absolute() || path.has_root_name() || path.has_root_directory()) return false;
-    for (const auto& component : path) if (component == "..") return false;
+    // Project paths are portable: validate both separator styles regardless
+    // of host OS, including Windows filename rules, before resolving them.
+    if (value.empty() || value.front() == '/' || value.front() == '\\') return false;
+    if (value.find(':') != std::string::npos) return false; // drive roots and NTFS alternate streams
+
+    std::size_t component_start = 0U;
+    for (std::size_t index = 0U; index <= value.size(); ++index) {
+        if (index < value.size()) {
+            const auto character = static_cast<unsigned char>(value[index]);
+            if (character == 0U || character < 0x20U) return false;
+            if (value[index] != '/' && value[index] != '\\') {
+                // These characters are not legal in ordinary Win32 file names.
+                if (value[index] == '<' || value[index] == '>' || value[index] == '"' ||
+                    value[index] == '|' || value[index] == '?' || value[index] == '*') {
+                    return false;
+                }
+                continue;
+            }
+        }
+
+        const auto component = value.substr(component_start, index - component_start);
+        if (component.empty() || component == "." || component == ".." ||
+            component.front() == ' ' ||
+            component.back() == '.' || component.back() == ' ' ||
+            is_windows_reserved_component(component)) {
+            return false;
+        }
+        component_start = index + 1U;
+    }
     return true;
 }
 } // namespace

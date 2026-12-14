@@ -192,6 +192,23 @@ core::Result<void> AudioClipPlaybackProcessor::prepare(const AudioDeviceConfig& 
     }
 }
 
+// AudioEngine invokes release() on the control thread only after the
+// device callback has been stopped and joined. Keep this idempotent so it is
+// also safe when prepare() fails partway through a graph preparation.
+void AudioClipPlaybackProcessor::release() noexcept {
+    state_.store(ClipPlaybackState::Stopped, std::memory_order_release);
+    position_frames_.store(0U, std::memory_order_release);
+    requested_seek_frame_.store(0U, std::memory_order_relaxed);
+    seek_sequence_.store(0U, std::memory_order_relaxed);
+    applied_seek_sequence_ = 0U;
+    cursor_frames_ = 0.0;
+
+    std::vector<float>().swap(resampler_coefficients_);
+    resampler_tap_count_ = 0U;
+    resampler_left_taps_ = 0U;
+    prepared_output_sample_rate_ = 0.0;
+}
+
 core::Result<void> AudioClipPlaybackProcessor::play() {
     if (resampler_tap_count_ == 0U ||
         resampler_coefficients_.empty() ||

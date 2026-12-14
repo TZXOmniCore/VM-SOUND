@@ -249,37 +249,6 @@ private:
     return false;
 }
 
-[[nodiscard]] bool has_excessive_json_nesting(std::string_view json_text) noexcept {
-    std::size_t depth = 0U;
-    bool inside_string = false;
-    bool escaped = false;
-
-    for (const char character : json_text) {
-        if (inside_string) {
-            if (escaped) {
-                escaped = false;
-            } else if (character == '\\') {
-                escaped = true;
-            } else if (character == '"') {
-                inside_string = false;
-            }
-            continue;
-        }
-
-        if (character == '"') {
-            inside_string = true;
-        } else if (character == '{' || character == '[') {
-            ++depth;
-            if (depth > ProjectCodec::kMaximumJsonNestingDepth) {
-                return true;
-            }
-        } else if ((character == '}' || character == ']') && depth > 0U) {
-            --depth;
-        }
-    }
-    return false;
-}
-
 [[nodiscard]] bool is_safe_relative_path(const std::string& value) {
     // Project paths are portable: validate both separator styles regardless
     // of host OS, including Windows filename rules, before resolving them.

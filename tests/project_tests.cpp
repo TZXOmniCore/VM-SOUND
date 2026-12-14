@@ -2,6 +2,7 @@
 #include "projects/project_store.hpp"
 #include "support/temporary_directory.hpp"
 #include <catch2/catch_test_macros.hpp>
+#include <cmath>
 #include <filesystem>
 #include <string>
 #include <string_view>

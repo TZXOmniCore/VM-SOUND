@@ -90,9 +90,9 @@ void write_sample(float input, PcmSampleFormat format, std::byte* output) noexce
     std::int64_t signed_value = 0;
 
     if (format.encoding == PcmEncoding::Signed16) {
-        const auto bits =
-            static_cast<std::uint16_t>(std::to_integer<unsigned char>(source[0])) |
-            (static_cast<std::uint16_t>(std::to_integer<unsigned char>(source[1])) << 8U);
+        const std::uint16_t bits = static_cast<std::uint16_t>(
+            static_cast<std::uint32_t>(std::to_integer<unsigned char>(source[0])) |
+            (static_cast<std::uint32_t>(std::to_integer<unsigned char>(source[1])) << 8U));
         signed_value = std::bit_cast<std::int16_t>(bits);
     } else if (format.encoding == PcmEncoding::Signed24) {
         std::int32_t value =

@@ -813,10 +813,10 @@ struct PosixProjectDestination final {
     auto* rename_information =
         reinterpret_cast<FILE_RENAME_INFO*>(rename_buffer.data());
 
-    // The temporary file is created in the already validated destination
-    // directory. Keep the rename handle-relative; using RootDirectory=nullptr
-    // with a leaf-only name would resolve against the process working directory.
-    rename_information->RootDirectory = parent.directory.get();
+    // The temporary file is created in the destination's existing parent.
+    // A simple FileName renames within that same directory, for which the
+    // Win32 contract requires RootDirectory == nullptr.
+    rename_information->RootDirectory = nullptr;
     rename_information->FileNameLength = static_cast<DWORD>(filename_bytes);
     std::memcpy(rename_information->FileName, parent.filename.data(), filename_bytes);
 
@@ -825,24 +825,26 @@ struct PosixProjectDestination final {
     // The Flags field is the leading DWORD union in FILE_RENAME_INFO.
     constexpr DWORD kRenameReplaceIfExists = 0x00000001U;
     constexpr DWORD kRenamePosixSemantics = 0x00000002U;
-    const DWORD rename_flags = kRenameReplaceIfExists | kRenamePosixSemantics;
-    std::memcpy(rename_buffer.data(), &rename_flags, sizeof(rename_flags));
+    rename_information->DUMMYUNIONNAME.Flags =
+        kRenameReplaceIfExists | kRenamePosixSemantics;
 
     BOOL renamed = SetFileInformationByHandle(
         temporary.get(),
         FileRenameInfoEx,
         rename_information,
         static_cast<DWORD>(rename_buffer.size()));
-    DWORD rename_error = renamed != FALSE ? ERROR_SUCCESS : GetLastError();
+    const DWORD extended_rename_error =
+        renamed != FALSE ? ERROR_SUCCESS : GetLastError();
+    DWORD rename_error = extended_rename_error;
 
     if (renamed == FALSE &&
-        (rename_error == ERROR_INVALID_PARAMETER ||
-         rename_error == ERROR_NOT_SUPPORTED ||
-         rename_error == ERROR_INVALID_FUNCTION)) {
+        (extended_rename_error == ERROR_INVALID_PARAMETER ||
+         extended_rename_error == ERROR_NOT_SUPPORTED ||
+         extended_rename_error == ERROR_INVALID_FUNCTION)) {
         // Compatibility fallback for older Windows/filesystem implementations.
-        // FileRenameInfo consumes the first BOOLEAN of the leading union.
-        rename_buffer[0U] = static_cast<std::byte>(TRUE);
-        rename_information->ReplaceIfExists = TRUE;
+        // FileRenameInfo consumes the BOOLEAN in the leading union. The
+        // separate legacy ReplaceIfExists member is not the union flag.
+        rename_information->DUMMYUNIONNAME.ReplaceIfExists = TRUE;
         renamed = SetFileInformationByHandle(
             temporary.get(),
             FileRenameInfo,
@@ -853,9 +855,13 @@ struct PosixProjectDestination final {
 
     if (renamed == FALSE) {
         (void)temporary.close();
+        const std::string diagnostic =
+            extended_rename_error == rename_error
+                ? "Win32 error: " + std::to_string(rename_error)
+                : "FileRenameInfoEx error: " + std::to_string(extended_rename_error) +
+                    "; FileRenameInfo fallback error: " + std::to_string(rename_error);
         return Result<void>::failure(
-            ErrorCode::Io, "Unable to atomically replace project file. Win32 error: " +
-                std::to_string(rename_error));
+            ErrorCode::Io, "Unable to atomically replace project file. " + diagnostic);
     }
 
     // The handle was opened with FILE_WRITE_THROUGH. On NTFS this requests

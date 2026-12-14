@@ -21,7 +21,7 @@ function safeName(s) { return (String(s).normalize('NFC').replace(/[^\p{L}\p{N} 
 function renderExport() {
   const v = $('#v-export'), p = S.project, pl = exportPlan(), f = XF.find(x => x[0] === X.fmt);
   if (!X.name) X.name = safeName(p.name);
-  const bytes = 44 + pl.frames * 2 * f[2], tooLong = pl.dur > EXPORT_MAX_S;
+  const bytes = 44 + pl.frames * 2 * f[2], tooLong = !window.__VM_NATIVE && pl.dur > EXPORT_MAX_S;
   const can = pl.loaded > 0 && pl.frames > 0 && !tooLong && !X.busy;
   v.innerHTML = `<div class="vh"><h1>Exportar áudio</h1><p>Mixa o projeto em um arquivo WAV estéreo, com o ganho das regiões, fades, EQ, faixas e saída principal.</p></div>
   <div class="scroll"><div class="xp-grid">
@@ -32,7 +32,7 @@ function renderExport() {
       <div class="pr"><span>Taxa de amostragem</span><span class="v">${nf0.format(pl.sr)} Hz (a do projeto)</span></div>
       <div class="pr"><span>Duração</span><span class="v">${pl.frames ? fmtDur(pl.dur) : '—'}</span></div>
       <div class="pr"><span>Tamanho estimado</span><span class="v">${pl.frames ? (bytes / 1048576 >= 1 ? nf1.format(bytes / 1048576) + ' MB' : nf1.format(bytes / 1024) + ' KB') : '—'}</span></div>
-      <div class="xact"><button class="btn pri" id="xGo" ${can ? '' : 'disabled'}>${svg(ICON.export)}Exportar WAV</button><button class="btn" id="xCancel" ${X.busy ? '' : 'disabled'}>Cancelar</button></div>
+      <div class="xact"><button class="btn pri" id="xGo" ${can ? '' : 'disabled'}>${svg(ICON.export)}Exportar WAV</button><button class="btn" id="xCancel" ${X.busy || window.__VM_NATIVE ? 'disabled' : ''}>Cancelar</button></div>
       <div class="err" id="xErr" role="alert">${esc(X.err || (!p.tracks.length ? '' : pl.loaded ? '' : 'Nenhuma região tem áudio carregado. Abra a demonstração, importe um WAV ou vincule as mídias na tela Mídia.') || (tooLong ? `Esta prévia exporta até ${EXPORT_MAX_S / 60} minutos por arquivo. O projeto tem ${fmtDur(pl.dur)}.` : ''))}</div>
       ${pl.missing && pl.loaded ? `<p class="note warnt">${pl.missing} região(ões) sem áudio carregado ficam em silêncio no arquivo.</p>` : ''}
     </section>

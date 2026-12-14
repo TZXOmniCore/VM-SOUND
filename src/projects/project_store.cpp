@@ -755,7 +755,7 @@ struct PosixProjectDestination final {
         temporary_name,
         GENERIC_WRITE | DELETE | SYNCHRONIZE,
         FILE_ATTRIBUTE_TEMPORARY,
-        FILE_SHARE_READ,
+        FILE_SHARE_READ | FILE_SHARE_DELETE,
         kFileCreate,
         kNonDirectoryFile | kSynchronousIoNonAlert | kFileWriteThrough);
     if (!temporary_result) {
@@ -794,35 +794,75 @@ struct PosixProjectDestination final {
                 std::to_string(error));
     }
 
-    const auto filename_bytes = parent.filename.size() * sizeof(wchar_t);
+    // Derive an absolute destination from the already validated parent
+    // directory handle. The original caller path is deliberately not reused:
+    // every ancestor was opened component-by-component without following
+    // reparse points before reaching this handle.
+    const DWORD required_parent_path = GetFinalPathNameByHandleW(
+        parent.directory.get(), nullptr, 0U,
+        FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+    if (required_parent_path == 0U) {
+        const DWORD error = GetLastError();
+        (void)temporary.close();
+        return Result<void>::failure(
+            ErrorCode::Io,
+            "Unable to resolve the validated project directory handle. Win32 error: " +
+                std::to_string(error));
+    }
+
+    std::vector<wchar_t> parent_path_buffer(
+        static_cast<std::size_t>(required_parent_path) + 1U, L'\0');
+    const DWORD parent_path_length = GetFinalPathNameByHandleW(
+        parent.directory.get(),
+        parent_path_buffer.data(),
+        static_cast<DWORD>(parent_path_buffer.size()),
+        FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+    if (parent_path_length == 0U ||
+        parent_path_length >= parent_path_buffer.size()) {
+        const DWORD error = parent_path_length == 0U
+            ? GetLastError()
+            : ERROR_INSUFFICIENT_BUFFER;
+        (void)temporary.close();
+        return Result<void>::failure(
+            ErrorCode::Io,
+            "Unable to obtain the absolute project directory path. Win32 error: " +
+                std::to_string(error));
+    }
+
+    std::wstring absolute_parent(
+        parent_path_buffer.data(), static_cast<std::size_t>(parent_path_length));
+    while (absolute_parent.size() > 4U &&
+           (absolute_parent.back() == L'\\' || absolute_parent.back() == L'/')) {
+        absolute_parent.pop_back();
+    }
+
+    std::wstring absolute_target = absolute_parent;
+    if (absolute_target.empty() ||
+        (absolute_target.back() != L'\\' && absolute_target.back() != L'/')) {
+        absolute_target.push_back(L'\\');
+    }
+    absolute_target.append(parent.filename);
+
+    const auto filename_bytes = absolute_target.size() * sizeof(wchar_t);
     if (filename_bytes > std::numeric_limits<DWORD>::max() ||
-        sizeof(FILE_RENAME_INFO) >
-            std::numeric_limits<std::size_t>::max() - filename_bytes -
-                sizeof(wchar_t)) {
+        offsetof(FILE_RENAME_INFO, FileName) >
+            std::numeric_limits<std::size_t>::max() - filename_bytes - sizeof(wchar_t)) {
         (void)temporary.close();
         return Result<void>::failure(
             ErrorCode::Validation,
-            "Windows project destination name exceeds the supported rename buffer size.");
+            "Windows absolute project destination exceeds the supported rename buffer size.");
     }
 
-    // Allocate the complete trailing-name structure plus a defensive UTF-16
-    // terminator. The API uses FileNameLength in bytes (excluding that NUL).
+    // FileNameLength is measured in bytes and excludes the terminating NUL.
     const auto rename_buffer_size =
-        sizeof(FILE_RENAME_INFO) + filename_bytes + sizeof(wchar_t);
+        offsetof(FILE_RENAME_INFO, FileName) + filename_bytes + sizeof(wchar_t);
     std::vector<std::byte> rename_buffer(rename_buffer_size, std::byte{0});
     auto* rename_information =
         reinterpret_cast<FILE_RENAME_INFO*>(rename_buffer.data());
-
-    // The temporary file is created in the destination's existing parent.
-    // A simple FileName renames within that same directory, for which the
-    // Win32 contract requires RootDirectory == nullptr.
     rename_information->RootDirectory = nullptr;
     rename_information->FileNameLength = static_cast<DWORD>(filename_bytes);
-    std::memcpy(rename_information->FileName, parent.filename.data(), filename_bytes);
+    std::memcpy(rename_information->FileName, absolute_target.data(), filename_bytes);
 
-    // Prefer FileRenameInfoEx: POSIX replacement keeps existing reader handles
-    // valid while atomically publishing the new project under the same name.
-    // The Flags field is the leading DWORD union in FILE_RENAME_INFO.
     constexpr DWORD kRenameReplaceIfExists = 0x00000001U;
     constexpr DWORD kRenamePosixSemantics = 0x00000002U;
     rename_information->DUMMYUNIONNAME.Flags =
@@ -841,9 +881,8 @@ struct PosixProjectDestination final {
         (extended_rename_error == ERROR_INVALID_PARAMETER ||
          extended_rename_error == ERROR_NOT_SUPPORTED ||
          extended_rename_error == ERROR_INVALID_FUNCTION)) {
-        // Compatibility fallback for older Windows/filesystem implementations.
-        // FileRenameInfo consumes the BOOLEAN in the leading union. The
-        // separate legacy ReplaceIfExists member is not the union flag.
+        // Older Windows/filesystem implementations use the first BOOLEAN of
+        // the same union for FileRenameInfo (the Flags member is ignored).
         rename_information->DUMMYUNIONNAME.ReplaceIfExists = TRUE;
         renamed = SetFileInformationByHandle(
             temporary.get(),
@@ -854,12 +893,25 @@ struct PosixProjectDestination final {
     }
 
     if (renamed == FALSE) {
+        const auto temporary_target = absolute_parent + L"\\" + temporary_name;
+        if (MoveFileExW(
+                temporary_target.c_str(),
+                absolute_target.c_str(),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != FALSE) {
+            renamed = TRUE;
+            rename_error = ERROR_SUCCESS;
+        } else {
+            rename_error = GetLastError();
+        }
+    }
+
+    if (renamed == FALSE) {
         (void)temporary.close();
         const std::string diagnostic =
             extended_rename_error == rename_error
                 ? "Win32 error: " + std::to_string(rename_error)
                 : "FileRenameInfoEx error: " + std::to_string(extended_rename_error) +
-                    "; FileRenameInfo fallback error: " + std::to_string(rename_error);
+                    "; rename fallback error: " + std::to_string(rename_error);
         return Result<void>::failure(
             ErrorCode::Io, "Unable to atomically replace project file. " + diagnostic);
     }

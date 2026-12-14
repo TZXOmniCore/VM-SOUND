@@ -1607,6 +1607,23 @@ core::Result<void> AudioApplication::seek_track_to_frame(
     return timeline->seek_to_frame(frame);
 }
 
+core::Result<void> AudioApplication::set_project_tempo(
+    double beats_per_minute) {
+    if (!project_document_) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "No project session is loaded.");
+    }
+    if (!std::isfinite(beats_per_minute) ||
+        beats_per_minute < 20.0 || beats_per_minute > 400.0) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Validation,
+            "Project tempo must be finite and between 20 and 400 BPM.");
+    }
+    project_document_->settings.tempo_bpm = beats_per_minute;
+    return core::Result<void>::success();
+}
+
 core::Result<void> AudioApplication::set_track_gain_db(
     std::string_view track_id, float decibels) {
     if (!project_document_) {

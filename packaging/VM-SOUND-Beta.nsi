@@ -24,17 +24,17 @@ ShowUninstDetails show
 !define WEBVIEW2_CLIENT "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 !define WEBVIEW2_DOWNLOAD "https://developer.microsoft.com/microsoft-edge/webview2/"
 
-Name "\${PRODUCT_NAME} \${PRODUCT_VERSION}"
-OutFile "\${OUTPUT_FILE}"
+Name "${PRODUCT_NAME} ${PRODUCT_VERSION}"
+OutFile "${OUTPUT_FILE}"
 InstallDir "$PROGRAMFILES64\TZX OmniCore\VM SOUND Beta"
-InstallDirRegKey HKLM "\${PRODUCT_KEY}" "InstallLocation"
-BrandingText "TZX OmniCore • \${PRODUCT_NAME} \${PRODUCT_VERSION}"
+InstallDirRegKey HKLM "${PRODUCT_KEY}" "InstallLocation"
+BrandingText "TZX OmniCore • ${PRODUCT_NAME} ${PRODUCT_VERSION}"
 
 VIProductVersion "0.1.0.0"
-VIAddVersionKey "ProductName" "\${PRODUCT_NAME}"
-VIAddVersionKey "ProductVersion" "\${PRODUCT_VERSION}"
-VIAddVersionKey "CompanyName" "\${PRODUCT_PUBLISHER}"
-VIAddVersionKey "FileDescription" "\${PRODUCT_NAME} Installer"
+VIAddVersionKey "ProductName" "${PRODUCT_NAME}"
+VIAddVersionKey "ProductVersion" "${PRODUCT_VERSION}"
+VIAddVersionKey "CompanyName" "${PRODUCT_PUBLISHER}"
+VIAddVersionKey "FileDescription" "${PRODUCT_NAME} Installer"
 VIAddVersionKey "FileVersion" "0.1.0.0"
 VIAddVersionKey "LegalCopyright" "Copyright 2026 TZX OmniCore"
 
@@ -60,30 +60,30 @@ Function .onInit
   SetShellVarContext all
   SetRegView 64
   StrCpy $WebView2Version ""
-  ReadRegStr $WebView2Version HKLM "SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\${WEBVIEW2_CLIENT}" "pv"
-  \${If} $WebView2Version == ""
-    ReadRegStr $WebView2Version HKLM "SOFTWARE\Microsoft\EdgeUpdate\Clients\${WEBVIEW2_CLIENT}" "pv"
-  \${EndIf}
-  \${If} $WebView2Version == ""
-    ReadRegStr $WebView2Version HKCU "Software\Microsoft\EdgeUpdate\Clients\${WEBVIEW2_CLIENT}" "pv"
-  \${EndIf}
-  \${If} $WebView2Version == ""
+  ReadRegStr $WebView2Version HKLM "SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients${WEBVIEW2_CLIENT}" "pv"
+  ${If} $WebView2Version == ""
+    ReadRegStr $WebView2Version HKLM "SOFTWARE\Microsoft\EdgeUpdate\Clients${WEBVIEW2_CLIENT}" "pv"
+  ${EndIf}
+  ${If} $WebView2Version == ""
+    ReadRegStr $WebView2Version HKCU "Software\Microsoft\EdgeUpdate\Clients${WEBVIEW2_CLIENT}" "pv"
+  ${EndIf}
+  ${If} $WebView2Version == ""
     MessageBox MB_ICONEXCLAMATION|MB_YESNO "O Microsoft Edge WebView2 Runtime não foi encontrado.$\r$\n$\r$\nO VM SOUND Beta precisa desse componente. Deseja abrir a página oficial da Microsoft para instalá-lo?" IDYES open_runtime_page IDNO cancel_install
     open_runtime_page:
-      ExecShell "open" "\${WEBVIEW2_DOWNLOAD}"
+      ExecShell "open" "${WEBVIEW2_DOWNLOAD}"
       MessageBox MB_ICONINFORMATION|MB_OK "Instale o WebView2 Evergreen Runtime e execute este instalador novamente."
     cancel_install:
       Abort
-  \${EndIf}
+  ${EndIf}
 FunctionEnd
 
 Section "VM SOUND Beta" SEC_APP
   SectionIn RO
   SetOutPath "$INSTDIR"
-  File "\${STAGE_DIR}\vmsound.exe"
-  File "\${STAGE_DIR}\README-BETA.txt"
+  File "${STAGE_DIR}\vmsound.exe"
+  File "${STAGE_DIR}\README-BETA.txt"
   SetOutPath "$INSTDIR\ui"
-  File /r "\${STAGE_DIR}\ui\*.*"
+  File /r "${STAGE_DIR}\ui\*.*"
   SetOutPath "$INSTDIR"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
@@ -92,23 +92,24 @@ Section "VM SOUND Beta" SEC_APP
   CreateShortcut "$SMPROGRAMS\TZX OmniCore\VM SOUND Beta\Desinstalar.lnk" "$INSTDIR\Uninstall.exe"
   CreateShortcut "$DESKTOP\VM SOUND Beta.lnk" "$INSTDIR\vmsound.exe"
 
-  WriteRegStr HKLM "\${PRODUCT_KEY}" "DisplayName" "\${PRODUCT_NAME} \${PRODUCT_VERSION}"
-  WriteRegStr HKLM "\${PRODUCT_KEY}" "Publisher" "\${PRODUCT_PUBLISHER}"
-  WriteRegStr HKLM "\${PRODUCT_KEY}" "DisplayVersion" "\${PRODUCT_VERSION}"
-  WriteRegStr HKLM "\${PRODUCT_KEY}" "InstallLocation" "$INSTDIR"
-  WriteRegStr HKLM "\${PRODUCT_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
-  WriteRegDWORD HKLM "\${PRODUCT_KEY}" "NoModify" 1
-  WriteRegDWORD HKLM "\${PRODUCT_KEY}" "NoRepair" 1
+  WriteRegStr HKLM "${PRODUCT_KEY}" "DisplayName" "${PRODUCT_NAME} ${PRODUCT_VERSION}"
+  WriteRegStr HKLM "${PRODUCT_KEY}" "Publisher" "${PRODUCT_PUBLISHER}"
+  WriteRegStr HKLM "${PRODUCT_KEY}" "DisplayVersion" "${PRODUCT_VERSION}"
+  WriteRegStr HKLM "${PRODUCT_KEY}" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKLM "${PRODUCT_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
+  WriteRegDWORD HKLM "${PRODUCT_KEY}" "NoModify" 1
+  WriteRegDWORD HKLM "${PRODUCT_KEY}" "NoRepair" 1
 SectionEnd
 
 Section "Uninstall"
   SetShellVarContext all
+  SetRegView 64
   Delete "$DESKTOP\VM SOUND Beta.lnk"
   Delete "$SMPROGRAMS\TZX OmniCore\VM SOUND Beta\VM SOUND Beta.lnk"
   Delete "$SMPROGRAMS\TZX OmniCore\VM SOUND Beta\Desinstalar.lnk"
   RMDir "$SMPROGRAMS\TZX OmniCore\VM SOUND Beta"
   RMDir "$SMPROGRAMS\TZX OmniCore"
-  DeleteRegKey HKLM "\${PRODUCT_KEY}"
+  DeleteRegKey HKLM "${PRODUCT_KEY}"
   RMDir /r "$INSTDIR"
   ; User projects, media and recordings in LocalAppData are deliberately preserved.
 SectionEnd

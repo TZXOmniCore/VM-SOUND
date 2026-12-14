@@ -141,10 +141,15 @@ float StereoCompressor::amplitude_to_db(float amplitude) noexcept {
         static_cast<float>(mantissa_bits) * (1.0F / 8388608.0F);
     const float y = (mantissa - 1.0F) / (mantissa + 1.0F);
     const float y2 = y * y;
-    const float logarithm = two_over_ln2 * y *
-        (1.0F + y2 * (1.0F / 3.0F + y2 * (1.0F / 5.0F +
-         y2 * (1.0F / 7.0F + y2 * (1.0F / 9.0F +
-         y2 * (1.0F / 11.0F)))));
+    // atanh(y) = y * (1 + y^2/3 + y^4/5 + ...).
+    // Horner form keeps the fixed-cost approximation readable and auditable.
+    float series = 1.0F / 11.0F;
+    series = (1.0F / 9.0F) + y2 * series;
+    series = (1.0F / 7.0F) + y2 * series;
+    series = (1.0F / 5.0F) + y2 * series;
+    series = (1.0F / 3.0F) + y2 * series;
+    series = 1.0F + y2 * series;
+    const float logarithm = two_over_ln2 * y * series;
     return std::clamp(
         (static_cast<float>(exponent) + logarithm) * decibels_per_octave,
         -120.0F,

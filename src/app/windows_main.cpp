@@ -822,27 +822,42 @@ private:
             throw std::runtime_error("Use Importar Áudio para adicionar ou remover mídias no motor nativo.");
         }
 
+        // The AudioApplication rebuilds project topology and clip processing
+        // only while the callback is quiescent. Detect every edit that reaches
+        // those control-thread-only APIs; fader, pan, mute, solo, EQ and
+        // compressor changes remain live and do not require a transport stop.
         bool structural_change = desired.tracks.size() != initial.tracks.size();
         if (!structural_change) {
             for (const auto& track : initial.tracks) {
                 const auto next = std::find_if(
                     desired.tracks.begin(), desired.tracks.end(),
                     [&track](const auto& candidate) { return candidate.id == track.id; });
-                if (next == desired.tracks.end() || next->regions.size() != track.regions.size()) {
+                if (next == desired.tracks.end() ||
+                    next->name != track.name ||
+                    next->regions.size() != track.regions.size()) {
                     structural_change = true;
                     break;
                 }
                 for (const auto& region : track.regions) {
-                    if (std::none_of(next->regions.begin(), next->regions.end(),
-                        [&region](const auto& candidate) { return candidate.id == region.id; })) {
+                    const auto candidate = std::find_if(
+                        next->regions.begin(), next->regions.end(),
+                        [&region](const auto& item) { return item.id == region.id; });
+                    if (candidate == next->regions.end() ||
+                        candidate->timeline_start_frame != region.timeline_start_frame ||
+                        candidate->source_start_frame != region.source_start_frame ||
+                        candidate->length_frames != region.length_frames ||
+                        candidate->gain_db != region.gain_db ||
+                        candidate->fade_in_frames != region.fade_in_frames ||
+                        candidate->fade_out_frames != region.fade_out_frames) {
                         structural_change = true;
                         break;
                     }
                 }
+                if (structural_change) break;
             }
         }
 
-        require_not_recording();
+        if (structural_change) require_not_recording();
         const bool was_running = application_->audio_state() == vmsound::audio::AudioEngineState::Running;
         if (structural_change && was_running) require_success(application_->stop());
 
@@ -907,9 +922,14 @@ private:
                         track.id, wanted_region.id, wanted_region.timeline_start_frame,
                         wanted_region.source_start_frame, wanted_region.length_frames));
                 }
-                require_success(application_->set_timeline_region_processing(
-                    track.id, wanted_region.id, wanted_region.gain_db,
-                    wanted_region.fade_in_frames, wanted_region.fade_out_frames));
+                if (existing_region == now_track->regions.end() ||
+                    existing_region->gain_db != wanted_region.gain_db ||
+                    existing_region->fade_in_frames != wanted_region.fade_in_frames ||
+                    existing_region->fade_out_frames != wanted_region.fade_out_frames) {
+                    require_success(application_->set_timeline_region_processing(
+                        track.id, wanted_region.id, wanted_region.gain_db,
+                        wanted_region.fade_in_frames, wanted_region.fade_out_frames));
+                }
             }
             current = application_->project_snapshot();
             require_success(current);

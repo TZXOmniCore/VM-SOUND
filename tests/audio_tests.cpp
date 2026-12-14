@@ -27,6 +27,8 @@
 #include <system_error>
 #include <vector>
 
+namespace core = vmsound::core;
+
 
 namespace {
 

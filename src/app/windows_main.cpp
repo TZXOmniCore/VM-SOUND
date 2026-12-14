@@ -446,7 +446,7 @@ private:
         return Json::parse(encoded.value());
     }
 
-    [[nodiscard]] Json project_state() const {
+    [[nodiscard]] Json project_state() {
         const auto document_result = application_->project_snapshot();
         require_success(document_result);
         const auto& document = document_result.value();
@@ -473,6 +473,10 @@ private:
             });
         }
 
+        if (application_->audio_state() == vmsound::audio::AudioEngineState::Running) {
+            playhead_frame_ = live_position;
+        }
+
         return {
             {"project", Json::parse(encoded.value())},
             {"project_file", wide_to_utf8(project_path_.native())},
@@ -481,9 +485,7 @@ private:
             {"recording", application_->is_recording()},
             {"sample_rate", document.settings.sample_rate},
             {"position_frames",
-                application_->audio_state() == vmsound::audio::AudioEngineState::Running
-                    ? live_position
-                    : playhead_frame_},
+                playhead_frame_},
             {"duration_frames", duration},
             {"master_peak", application_->master_peak_level().value_or(0.0F)},
             {"master_rms", application_->master_rms_level().value_or(0.0F)},
@@ -493,7 +495,7 @@ private:
         };
     }
 
-    [[nodiscard]] Json meters_state() const {
+    [[nodiscard]] Json meters_state() {
         const auto document_result = application_->project_snapshot();
         require_success(document_result);
         const auto& document = document_result.value();
@@ -517,7 +519,9 @@ private:
                 {"rms", application_->track_rms_level(track.id).value_or(0.0F)}
             });
         }
-        if (application_->audio_state() != vmsound::audio::AudioEngineState::Running) {
+        if (application_->audio_state() == vmsound::audio::AudioEngineState::Running) {
+            playhead_frame_ = position;
+        } else {
             position = playhead_frame_;
         }
         return {
@@ -567,6 +571,9 @@ private:
             return project_state();
         }
         if (command == "play") {
+            if (application_->audio_state() == vmsound::audio::AudioEngineState::Running) {
+                playhead_frame_ = current_playhead_frame();
+            }
             start_engine();
             auto snapshot = application_->project_snapshot();
             require_success(snapshot);

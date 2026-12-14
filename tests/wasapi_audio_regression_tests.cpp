@@ -1601,7 +1601,7 @@ TEST_CASE("WASAPI regression — WASAPI HRESULT failure classification preserves
         AudioBackendFailureKind::ResourcesInvalidated);
     REQUIRE(classify_wasapi_failure(AUDCLNT_E_SERVICE_NOT_RUNNING) ==
         AudioBackendFailureKind::ServiceNotRunning);
-    REQUIRE(classify_wasapi_failure(E_NOTFOUND) == AudioBackendFailureKind::DeviceUnavailable);
+    REQUIRE(classify_wasapi_failure(HRESULT_FROM_WIN32(ERROR_NOT_FOUND)) == AudioBackendFailureKind::DeviceUnavailable);
     REQUIRE(classify_wasapi_failure(E_FAIL) == AudioBackendFailureKind::Other);
 }
 #endif

@@ -19,6 +19,10 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
+#include <cmath>
+#include <ctime>
+#include <cwchar>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -27,6 +31,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <stdexcept>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -221,7 +226,7 @@ public:
             WNDCLASSEXW window_class{};
             window_class.cbSize = sizeof(window_class);
             window_class.style = CS_HREDRAW | CS_VREDRAW;
-            window_class.lpfnWndProc = &VMStandAloneApp::window_proc;
+            window_class.lpfnWndProc = &VMStandaloneApp::window_proc;
             window_class.hInstance = instance_;
             window_class.hCursor = LoadCursorW(nullptr, IDC_ARROW);
             window_class.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
@@ -350,11 +355,11 @@ private:
 
     static LRESULT CALLBACK window_proc(
         HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
-        VMStandAloneApp* self = reinterpret_cast<VMStandAloneApp*>(
+        VMStandaloneApp* self = reinterpret_cast<VMStandaloneApp*>(
             GetWindowLongPtrW(window, GWLP_USERDATA));
         if (message == WM_NCCREATE) {
             const auto* create = reinterpret_cast<const CREATESTRUCTW*>(lparam);
-            self = static_cast<VMStandAloneApp*>(create->lpCreateParams);
+            self = static_cast<VMStandaloneApp*>(create->lpCreateParams);
             SetWindowLongPtrW(window, GWLP_USERDATA,
                 reinterpret_cast<LONG_PTR>(self));
             self->window_ = window;
@@ -918,7 +923,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         return 1;
     }
 
-    VMStandAloneApp application(instance);
+    VMStandaloneApp application(instance);
     if (!application.initialize()) {
         if (SUCCEEDED(apartment)) CoUninitialize();
         return 1;

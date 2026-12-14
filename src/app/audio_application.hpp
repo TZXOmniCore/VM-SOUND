@@ -208,6 +208,10 @@ public:
     [[nodiscard]] std::optional<audio::TimelinePlaybackState> track_playback_state(
         std::string_view track_id) const noexcept;
 
+    [[nodiscard]] core::Result<projects::ProjectDocument> project_snapshot() const {
+        return snapshot_project_document();
+    }
+
     [[nodiscard]] bool has_project() const noexcept { return project_document_.has_value(); }
     [[nodiscard]] const std::filesystem::path& project_file() const noexcept {
         return project_file_;

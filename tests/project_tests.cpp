@@ -177,7 +177,7 @@ TEST_CASE("Project codec round-trips and validates schema 6 master mix settings"
 
     const auto encoded = ProjectCodec::encode(document);
     REQUIRE(encoded);
-    REQUIRE(encoded.value().find("\\"master\\"") != std::string::npos);
+    REQUIRE(encoded.value().find("\"master\"") != std::string::npos);
 
     const auto decoded = ProjectCodec::decode(encoded.value());
     REQUIRE(decoded);

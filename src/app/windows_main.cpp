@@ -455,10 +455,12 @@ private:
 
         Json tracks = Json::array();
         std::uint64_t duration = 0U;
+        std::uint64_t live_position = 0U;
         for (const auto& track : document.tracks) {
             const auto position = application_->track_position_frames(track.id);
             const auto track_duration = application_->track_duration_frames(track.id);
             if (track_duration) duration = std::max(duration, *track_duration);
+            if (position) live_position = std::max(live_position, *position);
             tracks.push_back({
                 {"id", track.id},
                 {"position_frames", position.value_or(0U)},
@@ -478,7 +480,10 @@ private:
             {"capture_available", capture_available_},
             {"recording", application_->is_recording()},
             {"sample_rate", document.settings.sample_rate},
-            {"position_frames", tracks.empty() ? Json(std::uint64_t{0U}) : tracks.front()["position_frames"]},
+            {"position_frames",
+                application_->audio_state() == vmsound::audio::AudioEngineState::Running
+                    ? live_position
+                    : playhead_frame_},
             {"duration_frames", duration},
             {"master_peak", application_->master_peak_level().value_or(0.0F)},
             {"master_rms", application_->master_rms_level().value_or(0.0F)},
@@ -500,10 +505,8 @@ private:
             const auto state = application_->track_playback_state(track.id);
             const auto track_position = application_->track_position_frames(track.id).value_or(0U);
             const auto track_duration = application_->track_duration_frames(track.id).value_or(0U);
-            if (!playing && state == vmsound::audio::TimelinePlaybackState::Playing) {
-                position = track_position;
-                playing = true;
-            }
+            position = std::max(position, track_position);
+            playing = playing || state == vmsound::audio::TimelinePlaybackState::Playing;
             duration = std::max(duration, track_duration);
             tracks.push_back({
                 {"id", track.id},
@@ -514,8 +517,8 @@ private:
                 {"rms", application_->track_rms_level(track.id).value_or(0.0F)}
             });
         }
-        if (!playing && !tracks.empty()) {
-            position = tracks.front()["position_frames"].get<std::uint64_t>();
+        if (application_->audio_state() != vmsound::audio::AudioEngineState::Running) {
+            position = playhead_frame_;
         }
         return {
             {"audio_state", static_cast<int>(application_->audio_state())},
@@ -554,33 +557,46 @@ private:
         if (command == "removeTrack") {
             const bool was_running = application_->audio_state() == vmsound::audio::AudioEngineState::Running;
             require_not_recording();
-            if (was_running) require_success(application_->stop());
+            if (was_running) {
+                playhead_frame_ = current_playhead_frame();
+                require_success(application_->stop());
+            }
             require_success(application_->remove_track(args.value("track_id", std::string{})));
             require_success(application_->save_project());
-            if (was_running) require_success(application_->start());
+            if (was_running) start_engine();
             return project_state();
         }
         if (command == "play") {
             start_engine();
-            std::uint64_t current_frame = 0U;
-            const auto snapshot = application_->project_snapshot();
+            auto snapshot = application_->project_snapshot();
             require_success(snapshot);
-            if (!snapshot.value().tracks.empty()) {
-                current_frame = application_->track_position_frames(
-                    snapshot.value().tracks.front().id).value_or(0U);
+            std::uint64_t project_duration = 0U;
+            for (const auto& track : snapshot.value().tracks) {
+                project_duration = std::max(
+                    project_duration,
+                    application_->track_duration_frames(track.id).value_or(0U));
             }
+            if (project_duration == 0U) {
+                throw std::runtime_error("O projeto não contém regiões de áudio para reproduzir.");
+            }
+            if (playhead_frame_ >= project_duration) playhead_frame_ = 0U;
+            apply_playhead_to_tracks();
+
             bool started = false;
             for (const auto& track : snapshot.value().tracks) {
+                const auto track_duration =
+                    application_->track_duration_frames(track.id).value_or(0U);
+                // A faixa que termina antes do cursor global deve permanecer
+                // silenciosa; chamá-la em play() reiniciaria indevidamente do zero.
+                if (track_duration == 0U || playhead_frame_ >= track_duration) continue;
                 auto result = application_->play_track(track.id);
                 if (result) started = true;
                 else if (result.error().code != vmsound::core::ErrorCode::InvalidState) {
                     throw std::runtime_error(result.error().message);
                 }
             }
-            (void)current_frame;
             if (!started) {
-                (void)application_->stop();
-                throw std::runtime_error("Nenhuma faixa possui regiões prontas para reprodução.");
+                throw std::runtime_error("Nenhuma faixa possui áudio após a posição atual.");
             }
             return project_state();
         }
@@ -601,6 +617,7 @@ private:
             for (const auto& track : snapshot.value().tracks) {
                 require_success(application_->stop_track(track.id));
             }
+            playhead_frame_ = 0U;
             return project_state();
         }
         if (command == "seek") {
@@ -610,22 +627,37 @@ private:
             }
             const auto snapshot = application_->project_snapshot();
             require_success(snapshot);
-            const auto frame = static_cast<std::uint64_t>(
-                seconds * static_cast<double>(snapshot.value().settings.sample_rate));
+            const double requested_frame =
+                seconds * static_cast<double>(snapshot.value().settings.sample_rate);
+            if (!std::isfinite(requested_frame) ||
+                requested_frame > static_cast<double>(
+                    vmsound::audio::AudioTimelineTrackProcessor::maximum_timeline_frame)) {
+                throw std::runtime_error("A posição solicitada excede o limite da timeline.");
+            }
+            std::uint64_t project_duration = 0U;
             for (const auto& track : snapshot.value().tracks) {
-                require_success(application_->seek_track_to_frame(track.id, frame));
+                project_duration = std::max(
+                    project_duration,
+                    application_->track_duration_frames(track.id).value_or(0U));
+            }
+            playhead_frame_ = std::min(
+                static_cast<std::uint64_t>(requested_frame), project_duration);
+            if (application_->audio_state() == vmsound::audio::AudioEngineState::Running) {
+                apply_playhead_to_tracks();
             }
             return project_state();
         }
         if (command == "newProject") {
             const auto selected = choose_project_file(true);
             if (selected.empty()) return {{"cancelled", true}};
+            playhead_frame_ = 0U;
             new_project(selected);
             return project_state();
         }
         if (command == "openProject") {
             const auto selected = choose_project_file(false);
             if (selected.empty()) return {{"cancelled", true}};
+            playhead_frame_ = 0U;
             open_project(selected);
             return project_state();
         }
@@ -683,10 +715,44 @@ private:
         }
     }
 
+    [[nodiscard]] std::uint64_t current_playhead_frame() const {
+        if (application_->audio_state() != vmsound::audio::AudioEngineState::Running) {
+            return playhead_frame_;
+        }
+        const auto snapshot = application_->project_snapshot();
+        require_success(snapshot);
+        std::uint64_t position = 0U;
+        for (const auto& track : snapshot.value().tracks) {
+            position = std::max(
+                position,
+                application_->track_position_frames(track.id).value_or(0U));
+        }
+        return position;
+    }
+
+    void apply_playhead_to_tracks() {
+        if (application_->audio_state() != vmsound::audio::AudioEngineState::Running) return;
+        const auto snapshot = application_->project_snapshot();
+        require_success(snapshot);
+        for (const auto& track : snapshot.value().tracks) {
+            const auto track_duration =
+                application_->track_duration_frames(track.id).value_or(0U);
+            if (track_duration == 0U) continue;
+            require_success(application_->seek_track_to_frame(
+                track.id, std::min(playhead_frame_, track_duration)));
+        }
+    }
+
     void start_engine() {
         if (application_->audio_state() == vmsound::audio::AudioEngineState::Running) return;
         const auto started = application_->start();
         require_success(started);
+        try {
+            apply_playhead_to_tracks();
+        } catch (...) {
+            (void)application_->stop();
+            throw;
+        }
     }
 
     void start_recording(const std::string& requested_track) {
@@ -706,8 +772,10 @@ private:
             snapshot.value().tracks.begin(), snapshot.value().tracks.end(),
             [this](const auto& track) { return track.id == recording_track_; });
         if (!exists) recording_track_ = snapshot.value().tracks.front().id;
-        recording_start_frame_ = application_->track_position_frames(
-            recording_track_).value_or(0U);
+        playhead_frame_ = current_playhead_frame();
+        const auto selected_duration =
+            application_->track_duration_frames(recording_track_).value_or(playhead_frame_);
+        recording_start_frame_ = std::min(playhead_frame_, selected_duration);
 
         start_engine();
         const auto monitor = application_->set_track_input_monitor(
@@ -741,13 +809,27 @@ private:
             throw std::runtime_error("Não existe uma gravação ativa.");
         }
         const std::string target = track_id.empty() ? recording_track_ : track_id;
+        const std::string region_id = "recording-" + std::to_string(++recording_sequence_);
         const auto stopped = application_->stop_audio_recording_to_track(
-            target,
-            "recording-" + std::to_string(++recording_sequence_),
-            timeline_frame);
+            target, region_id, timeline_frame);
         (void)application_->set_track_input_monitor(target, false);
         require_success(stopped);
-        require_success(application_->start());
+
+        const auto snapshot = application_->project_snapshot();
+        require_success(snapshot);
+        const auto selected_track = std::find_if(
+            snapshot.value().tracks.begin(), snapshot.value().tracks.end(),
+            [&target](const auto& track) { return track.id == target; });
+        if (selected_track != snapshot.value().tracks.end()) {
+            const auto inserted_region = std::find_if(
+                selected_track->regions.begin(), selected_track->regions.end(),
+                [&region_id](const auto& region) { return region.id == region_id; });
+            if (inserted_region != selected_track->regions.end()) {
+                playhead_frame_ = inserted_region->timeline_start_frame +
+                    inserted_region->length_frames;
+            }
+        }
+        start_engine();
         recording_path_.clear();
         recording_track_.clear();
     }
@@ -755,7 +837,10 @@ private:
     void add_track(const std::string& name) {
         require_not_recording();
         const bool was_running = application_->audio_state() == vmsound::audio::AudioEngineState::Running;
-        if (was_running) require_success(application_->stop());
+        if (was_running) {
+            playhead_frame_ = current_playhead_frame();
+            require_success(application_->stop());
+        }
         auto snapshot = application_->project_snapshot();
         require_success(snapshot);
         vmsound::projects::TrackDefinition track;
@@ -763,7 +848,7 @@ private:
         track.name = name.empty() ? "Faixa " + std::to_string(track_sequence_) : name;
         require_success(application_->add_track(std::move(track)));
         require_success(application_->save_project());
-        if (was_running) require_success(application_->start());
+        if (was_running) start_engine();
     }
 
     void import_audio(
@@ -772,7 +857,10 @@ private:
         std::uint64_t timeline_start_frame) {
         require_not_recording();
         const bool was_running = application_->audio_state() == vmsound::audio::AudioEngineState::Running;
-        if (was_running) require_success(application_->stop());
+        if (was_running) {
+            playhead_frame_ = current_playhead_frame();
+            require_success(application_->stop());
+        }
         auto imported = application_->import_audio_asset(source);
         require_success(imported);
 
@@ -808,7 +896,7 @@ private:
                 std::floor(imported.value().duration_seconds * project_rate + 1.0e-9)));
         require_success(application_->add_timeline_region(target->id, std::move(region)));
         require_success(application_->save_project());
-        if (was_running) require_success(application_->start());
+        if (was_running) start_engine();
     }
 
     void new_project(const std::wstring& path) {
@@ -825,7 +913,7 @@ private:
             throw std::runtime_error(replaced.error().message);
         }
         project_path_ = path;
-        if (was_running) require_success(application_->start());
+        if (was_running) start_engine();
     }
 
     void open_project(const std::wstring& path) {
@@ -838,7 +926,7 @@ private:
             throw std::runtime_error(replaced.error().message);
         }
         project_path_ = path;
-        if (was_running) require_success(application_->start());
+        if (was_running) start_engine();
     }
 
     void sync_project(const Json& args) {
@@ -896,7 +984,10 @@ private:
 
         if (structural_change) require_not_recording();
         const bool was_running = application_->audio_state() == vmsound::audio::AudioEngineState::Running;
-        if (structural_change && was_running) require_success(application_->stop());
+        if (structural_change && was_running) {
+            playhead_frame_ = current_playhead_frame();
+            require_success(application_->stop());
+        }
 
         const auto refreshed = application_->project_snapshot();
         require_success(refreshed);
@@ -997,7 +1088,7 @@ private:
         require_success(application_->set_master_pan(desired.master_mix.pan));
         require_success(application_->set_master_muted(desired.master_mix.muted));
         require_success(application_->save_project());
-        if (structural_change && was_running) require_success(application_->start());
+        if (structural_change && was_running) start_engine();
     }
 
     HINSTANCE instance_{nullptr};
@@ -1017,6 +1108,7 @@ private:
     std::uint64_t track_sequence_{1U};
     std::uint64_t region_sequence_{0U};
     std::uint64_t recording_sequence_{0U};
+    std::uint64_t playhead_frame_{0U};
 };
 
 } // namespace

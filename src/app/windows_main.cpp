@@ -768,7 +768,7 @@ private:
         const double project_rate = static_cast<double>(snapshot.value().settings.sample_rate);
         region.length_frames = std::max<std::uint64_t>(
             1U, static_cast<std::uint64_t>(
-                std::llround(imported.value().duration_seconds * project_rate)));
+                std::floor(imported.value().duration_seconds * project_rate + 1.0e-9)));
         require_success(application_->add_timeline_region(target.id, std::move(region)));
         require_success(application_->save_project());
         if (was_running) require_success(application_->start());

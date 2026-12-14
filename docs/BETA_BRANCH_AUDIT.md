@@ -16,9 +16,9 @@ Os branches de feature foram comparados com `main`. A maior parte das linhas ant
 | `feature/mixer-core-main` | Ancestralidade anterior; sem mudanças líquidas a transportar que justifiquem merge sobre a main. |
 | `feature/audio-graph-core` | Trabalho de graph integrado e evoluído pela PR #7. O branch está atrás da main. |
 | `feature/clip-playback` | PR #3 foi encerrada sem merge porque a implementação foi substituída. Reprodução por clipe, timeline, conversão e testes existem na main em versões posteriores. Não importar a implementação antiga. |
-| `feature/clip-playback-quality` | Linha divergente. A contagem de commits à frente não é prova de código ausente. Não mesclar em bloco; comparar arquivos específicos contra os equivalentes atuais. |
-| `feature/clip-playback-refactor` | Linha divergente. Não mesclar em bloco; preservar as implementações atuais e transportar apenas correções comprovadamente ausentes. |
-| `feature/wasapi-failure-classification` | Classificação de falhas WASAPI já existe na main e foi corrigida na sequência de commits da main. O branch antigo não deve substituir o backend atual. |
+| `feature/clip-playback-quality` | Conteúdo comparado: seu playback tem 301 linhas e 206 linhas de testes; main tem 619 linhas e 735 linhas de testes. Main acrescenta FIR sinc polifásico (1024 fases, 64–2048 taps), validação de amostras finitas, limites de trim/region, saturação Float32 e testes adicionais. Branch é anterior; não há patch exclusivo útil a transportar. |
+| `feature/clip-playback-refactor` | Conteúdo comparado: reproduz a implementação antiga do playback (~301 linhas), enquanto main tem 619 linhas e testes mais completos. A main contém garantias ausentes no branch; não transportar código antigo. |
+| `feature/wasapi-failure-classification` | O branch tem backend WASAPI de 743 linhas; main tem 2.108 linhas, com classificação em `detail/wasapi_failure_classification.hpp`, monitoramento de mudança de dispositivo, publicação única de falhas e tratamento de render/capture. Branch é ancestral; não substitui o backend atual. |
 | `feature/wav-decoder` | Ancestralidade anterior; decodificadores WAV/AIFF e conversão PCM já estão na main. |
 | `ci/foundation-validation` | Diferença líquida identificada: documentação de validação. Não contém uma implementação de produto que justifique merge. |
 
@@ -41,3 +41,13 @@ Os branches de feature foram comparados com `main`. A maior parte das linhas ant
 ## Decisão
 
 A beta nasce numa branch separada, `beta/0.1.0`, baseada na main corrigida. Integrações de UI e empacotamento são feitas ali; não se faz merge cego das branches históricas e não se altera a main até a beta demonstrar build/teste e operação de hardware.
+
+
+## Verificação de conteúdo dos branches (14/12/2026)
+
+- `feature/clip-playback-quality` e `feature/clip-playback-refactor` carregam uma versão antiga do playback; a main tem implementação mais completa e uma suíte de regressão muito maior. Não há patch exclusivo identificado que justifique substituir a main.
+- `feature/wasapi-failure-classification` contém um backend WASAPI anterior, sem o conjunto atual de monitoramento de mudança de dispositivo e publicação de falhas. A main já contém a versão evoluída.
+- `feature/mixer-core` inclui uma suíte de mixer menor (97 linhas, 5 casos); a main tem a suíte evoluída (227 linhas, 13 casos) e o mixer integrado ao grafo.
+- `ci/foundation-validation` adiciona documentação, mas a main tem `docs/BUILD_VALIDATION.md` mais atual e completa; essa versão atual foi copiada para a branch beta.
+
+Decisão final: os branches nomeados foram auditados por conteúdo. Nenhuma alteração funcional exclusiva, comprovada e ainda ausente que deva substituir a main foi identificada. Não houve merge integral de linhas históricas divergentes para evitar regressões.

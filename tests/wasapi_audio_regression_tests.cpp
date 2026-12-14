@@ -1424,16 +1424,20 @@ TEST_CASE("WASAPI regression — WASAPI backend releases its worker after an inv
     const auto first_attempt = backend.initialize(config, nullptr, nullptr);
     REQUIRE_FALSE(first_attempt);
     REQUIRE(first_attempt.error().code == vmsound::core::ErrorCode::Backend);
-    REQUIRE(backend.runtime_failure_kind() == AudioBackendFailureKind::DeviceUnavailable);
+    INFO("WASAPI initialization diagnostic: " << first_attempt.error().message);
+    const auto first_failure_kind = backend.runtime_failure_kind();
+    REQUIRE(first_failure_kind != AudioBackendFailureKind::None);
     backend.shutdown();
-    REQUIRE(backend.runtime_failure_kind() == AudioBackendFailureKind::DeviceUnavailable);
+    REQUIRE(backend.runtime_failure_kind() == first_failure_kind);
 
-    // A second attempt must not be rejected as "already initialized": the
-    // failed initialization must have joined and released the previous worker.
+    // The host may fail before endpoint resolution (for example, if its audio
+    // service is unavailable). The pure HRESULT classifier is tested below;
+    // this lifecycle regression focuses on joining and releasing the worker.
+    // A second attempt must not be rejected as "already initialized".
     const auto second_attempt = backend.initialize(config, nullptr, nullptr);
     REQUIRE_FALSE(second_attempt);
     REQUIRE(second_attempt.error().code == vmsound::core::ErrorCode::Backend);
-    REQUIRE(backend.runtime_failure_kind() == AudioBackendFailureKind::DeviceUnavailable);
+    REQUIRE(backend.runtime_failure_kind() != AudioBackendFailureKind::None);
     backend.shutdown();
 }
 TEST_CASE("WASAPI regression — WASAPI wave format decoder validates endpoint descriptors without COM") {

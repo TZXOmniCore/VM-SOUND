@@ -3,7 +3,7 @@ RequestExecutionLevel admin
 SetCompressor /SOLID zlib
 SetDatablockOptimize on
 SetDateSave on
-SetOverwrite ifnewer
+SetOverwrite on
 ShowInstDetails show
 ShowUninstDetails show
 
@@ -21,7 +21,9 @@ ShowUninstDetails show
 !define PRODUCT_VERSION "0.1.0"
 !define PRODUCT_PUBLISHER "TZX OmniCore"
 !define PRODUCT_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\VM-SOUND-Beta-0.1.0"
-!define WEBVIEW2_CLIENT "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+!define WEBVIEW2_HKLM_32 "SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+!define WEBVIEW2_HKLM_64 "SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+!define WEBVIEW2_HKCU "Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 !define WEBVIEW2_DOWNLOAD "https://developer.microsoft.com/microsoft-edge/webview2/"
 
 Name "${PRODUCT_NAME} ${PRODUCT_VERSION}"
@@ -60,12 +62,12 @@ Function .onInit
   SetShellVarContext all
   SetRegView 64
   StrCpy $WebView2Version ""
-  ReadRegStr $WebView2Version HKLM "SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients${WEBVIEW2_CLIENT}" "pv"
+  ReadRegStr $WebView2Version HKLM "${WEBVIEW2_HKLM_32}" "pv"
   ${If} $WebView2Version == ""
-    ReadRegStr $WebView2Version HKLM "SOFTWARE\Microsoft\EdgeUpdate\Clients${WEBVIEW2_CLIENT}" "pv"
+    ReadRegStr $WebView2Version HKLM "${WEBVIEW2_HKLM_64}" "pv"
   ${EndIf}
   ${If} $WebView2Version == ""
-    ReadRegStr $WebView2Version HKCU "Software\Microsoft\EdgeUpdate\Clients${WEBVIEW2_CLIENT}" "pv"
+    ReadRegStr $WebView2Version HKCU "${WEBVIEW2_HKCU}" "pv"
   ${EndIf}
   ${If} $WebView2Version == ""
     MessageBox MB_ICONEXCLAMATION|MB_YESNO "O Microsoft Edge WebView2 Runtime não foi encontrado.$\r$\n$\r$\nO VM SOUND Beta precisa desse componente. Deseja abrir a página oficial da Microsoft para instalá-lo?" IDYES open_runtime_page IDNO cancel_install

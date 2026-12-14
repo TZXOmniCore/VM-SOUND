@@ -2,7 +2,7 @@ name: Foundation CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, beta/0.1.0]
     paths-ignore:
       - '**/*.md'
   pull_request:
@@ -30,12 +30,37 @@ jobs:
         run: cmake -S . -B build -A x64 -DVMSOUND_BUILD_TESTS=ON
       - name: Build foundation
         run: cmake --build build --config Release --parallel
+      - name: Build VM SOUND desktop beta
+        run: cmake --build build --config Release --target vmsound --parallel
+      - name: Build WASAPI capture smoke tool
+        run: cmake --build build --config Release --target vmsound_wasapi_capture_smoke --parallel
       - name: Build WASAPI smoke tool
         run: cmake --build build --config Release --target vmsound_wasapi_smoke --parallel
       - name: Build WAV playback smoke tool
         run: cmake --build build --config Release --target vmsound_wav_playback_smoke --parallel
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure
+      - name: Package beta test artifacts
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP "VM-SOUND-Beta-0.1.0"
+          New-Item -ItemType Directory -Path $stage -Force | Out-Null
+          Copy-Item "build/Release/vmsound.exe" $stage
+          Copy-Item "build/Release/ui" $stage -Recurse
+          @(
+            "VM SOUND Beta 0.1.0",
+            "",
+            "Requires Windows 10/11 x64 and Microsoft Edge WebView2 Evergreen Runtime.",
+            "Run vmsound.exe. UI files must remain in the adjacent ui folder.",
+            "Project files are saved under LocalAppData unless opened from another location."
+          ) | Set-Content -Path (Join-Path $stage "README-BETA.txt") -Encoding UTF8
+          Compress-Archive -Path (Join-Path $stage "*") -DestinationPath "VM-SOUND-Beta-0.1.0-Windows-x64.zip" -Force
+      - name: Upload Windows beta artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VM-SOUND-Beta-0.1.0-Windows-x64
+          path: VM-SOUND-Beta-0.1.0-Windows-x64.zip
+          if-no-files-found: error
 
   posix-project-security:
     name: Linux / POSIX project persistence

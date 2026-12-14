@@ -795,7 +795,7 @@ struct PosixProjectDestination final {
     }
 
     const auto filename_bytes = parent.filename.size() * sizeof(wchar_t);
-    const auto rename_buffer_size = sizeof(FILE_RENAME_INFO) + filename_bytes;
+    const auto rename_buffer_size = offsetof(FILE_RENAME_INFO, FileName) + filename_bytes;
     std::vector<std::byte> rename_buffer(rename_buffer_size);
     auto* rename_information =
         reinterpret_cast<FILE_RENAME_INFO*>(rename_buffer.data());

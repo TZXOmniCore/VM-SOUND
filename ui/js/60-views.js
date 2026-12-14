@@ -120,13 +120,13 @@ function tryRegion(r, patch) {
 function fitFades(n) { n.fade_in_frames = Math.min(n.fade_in_frames, n.length_frames); n.fade_out_frames = Math.min(n.fade_out_frames, n.length_frames - n.fade_in_frames); return n; }
 function fillRegion(c, t, r) {
   const a = asset(r.asset_id), m = S.media[r.asset_id], w = Math.max(2, Math.round(regLen(r) * S.pps));
-  c.className = 'region' + (m ? '' : ' missing') + (S.selRegion === r.id ? ' sel' : '') + (c.classList.contains('ignite') ? ' ignite' : '') + (c.classList.contains('drag') ? ' drag' : '');
+  c.className = 'region' + (m ? '' : window.__VM_NATIVE ? ' native' : ' missing') + (S.selRegion === r.id ? ' sel' : '') + (c.classList.contains('ignite') ? ' ignite' : '') + (c.classList.contains('drag') ? ' drag' : '');
   c.style.left = Math.round(regStart(r) * S.pps) + 'px'; c.style.width = w + 'px';
   const nm = a ? a.relative_path.split('/').pop() : r.asset_id;
-  c.title = (m ? `${nm}, de ${fmtTime(regStart(r))} a ${fmtTime(regEnd(r))}` : `${nm}: o arquivo de áudio não está carregado nesta prévia. Use Vincular arquivo na aba Mídia.`) + '. Arraste para mover; arraste as bordas para cortar.';
+  c.title = (m ? `${nm}, de ${fmtTime(regStart(r))} a ${fmtTime(regEnd(r))}` : window.__VM_NATIVE ? `${nm}: áudio carregado pelo motor nativo; forma de onda não exibida nesta beta.` : `${nm}: o arquivo de áudio não está carregado nesta prévia. Use Vincular arquivo na aba Mídia.`) + '. Arraste para mover; arraste as bordas para cortar.';
   c.setAttribute('aria-label', `Região ${nm} na faixa ${t.name}, início ${fmtTime(regStart(r))}, duração ${fmtSec(regLen(r))}. Setas movem a região.`);
   c.innerHTML = `<span class="cn">${esc(nm)}${m && m.kind === 'demo' ? ' (demonstração)' : ''}${r.gain_db ? `<i class="rg">${dbLbl(r.gain_db)}</i>` : ''}</span>` +
-    (m ? '<canvas></canvas>' : '<span class="miss">Mídia não carregada</span>') +
+    (m ? '<canvas></canvas>' : window.__VM_NATIVE ? '<span class="miss">Áudio no motor • forma de onda indisponível nesta beta</span>' : '<span class="miss">Mídia não carregada</span>') +
     (r.fade_in_frames ? `<span class="fade in" style="width:${r.fade_in_frames / projSr() * S.pps}px"></span>` : '') + (r.fade_out_frames ? `<span class="fade out" style="width:${r.fade_out_frames / projSr() * S.pps}px"></span>` : '') +
     '<span class="rh l" aria-hidden="true"></span><span class="rh r" aria-hidden="true"></span>';
   if (m) { const B = m.peaks.B, i0 = Math.min(m.peaks.n - 1, Math.floor(regSrcStart(r) * m.sr / B)), n = Math.max(1, Math.min(m.peaks.n - i0, Math.ceil(regLen(r) * m.sr / B))); const cv = $('canvas', c), cw = Math.max(2, w - 2); drawWave(cv, { n, pk: m.peaks.pk.subarray(i0, i0 + n), rms: m.peaks.rms.subarray(i0, i0 + n) }, Math.min(cw, 8000), (c.clientHeight || 84) - 2, S.hue[t.id]); cv.style.width = cw + 'px'; }

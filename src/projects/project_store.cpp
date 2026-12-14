@@ -845,7 +845,7 @@ struct PosixProjectDestination final {
 
     const auto filename_bytes = absolute_target.size() * sizeof(wchar_t);
     if (filename_bytes > std::numeric_limits<DWORD>::max() ||
-        offsetof(FILE_RENAME_INFO, FileName) >
+        sizeof(FILE_RENAME_INFO) >
             std::numeric_limits<std::size_t>::max() - filename_bytes - sizeof(wchar_t)) {
         (void)temporary.close();
         return Result<void>::failure(
@@ -854,8 +854,11 @@ struct PosixProjectDestination final {
     }
 
     // FileNameLength is measured in bytes and excludes the terminating NUL.
+    // Windows requires at least sizeof(FILE_RENAME_INFO) plus the
+    // byte length of FileName. Keep one extra UTF-16 terminator for APIs and
+    // debuggers that inspect the trailing variable-length member.
     const auto rename_buffer_size =
-        offsetof(FILE_RENAME_INFO, FileName) + filename_bytes + sizeof(wchar_t);
+        sizeof(FILE_RENAME_INFO) + filename_bytes + sizeof(wchar_t);
     std::vector<std::byte> rename_buffer(rename_buffer_size, std::byte{0});
     auto* rename_information =
         reinterpret_cast<FILE_RENAME_INFO*>(rename_buffer.data());
@@ -878,7 +881,8 @@ struct PosixProjectDestination final {
         static_cast<DWORD>(rename_buffer.size()));
     const DWORD extended_rename_error =
         renamed != FALSE ? ERROR_SUCCESS : GetLastError();
-    DWORD rename_error = extended_rename_error;
+    DWORD legacy_rename_error = ERROR_SUCCESS;
+    DWORD move_file_error = ERROR_SUCCESS;
 
     if (renamed == FALSE &&
         (extended_rename_error == ERROR_INVALID_PARAMETER ||
@@ -894,7 +898,7 @@ struct PosixProjectDestination final {
             FileRenameInfo,
             rename_information,
             static_cast<DWORD>(rename_buffer.size()));
-        rename_error = renamed != FALSE ? ERROR_SUCCESS : GetLastError();
+        legacy_rename_error = renamed != FALSE ? ERROR_SUCCESS : GetLastError();
     }
 
     if (renamed == FALSE) {
@@ -906,17 +910,16 @@ struct PosixProjectDestination final {
             renamed = TRUE;
             rename_error = ERROR_SUCCESS;
         } else {
-            rename_error = GetLastError();
+            move_file_error = GetLastError();
         }
     }
 
     if (renamed == FALSE) {
         (void)temporary.close();
         const std::string diagnostic =
-            extended_rename_error == rename_error
-                ? "Win32 error: " + std::to_string(rename_error)
-                : "FileRenameInfoEx error: " + std::to_string(extended_rename_error) +
-                    "; rename fallback error: " + std::to_string(rename_error);
+            "FileRenameInfoEx error: " + std::to_string(extended_rename_error) +
+            "; FileRenameInfo error: " + std::to_string(legacy_rename_error) +
+            "; MoveFileExW error: " + std::to_string(move_file_error);
         return Result<void>::failure(
             ErrorCode::Io, "Unable to atomically replace project file. " + diagnostic);
     }

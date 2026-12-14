@@ -69,6 +69,7 @@ function vmNativeSetProject(project, state = null) {
     : 0;
   $('#projName').textContent = S.project.name;
   renderHome();
+  $('#hDemo')?.setAttribute('hidden', 'hidden');
   renderEditor();
   renderMedia();
   renderInspector();

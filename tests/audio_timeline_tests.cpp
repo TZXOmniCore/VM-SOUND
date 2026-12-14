@@ -29,7 +29,7 @@ namespace {
 [[nodiscard]] AudioDeviceConfig stereo_config(
     std::uint32_t block_size = 16U,
     double sample_rate = 48000.0) {
-    return AudioDeviceConfig{sample_rate, block_size, 0U, 2U};
+    return AudioDeviceConfig{sample_rate, block_size < 16U ? 16U : block_size, 0U, 2U};
 }
 
 } // namespace

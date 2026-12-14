@@ -43,15 +43,15 @@ function renderHome() {
       <button class="btn" id="hNew">${svg(ICON.plus)}Novo projeto vazio</button><button class="btn ghost" id="hSave">${svg(ICON.save)}Salvar projeto</button></div>
     <div class="ribbon" id="ribbon" style="margin-left:-34px;margin-right:-34px"><canvas></canvas><div class="ph" id="ribPh"></div></div>
   </div>
-  <div class="home-cols"><div><h2>O que o motor já tem no código</h2><ul>
+  <div class="home-cols"><div><h2>O que o motor já oferece</h2><ul>
     <li><b>Projeto em JSON, esquema 6</b>, com migração dos esquemas 1 a 5 e salvamento seguro do arquivo.</li>
     <li><b>Até 32 faixas estéreo</b> com ganho, pan, mudo, solo e medidores de pico e RMS, mais a saída principal.</li>
     <li><b>Regiões na linha do tempo</b> (até 64 por faixa) com ganho e fades lineares.</li>
     <li><b>Leitura de WAV e AIFF</b>, saída no Windows (WASAPI) e exportação de WAV sem abrir a placa de som.</li>
     <li class="warn">Tudo isso está integrado, mas ainda sem build do Windows aprovado. <button class="linkbtn" id="hEng">Ver o estado do motor</button></li></ul></div>
-    <div><h2>O que esta prévia mostra</h2><ul><li>Faixas, regiões, ganho, pan, mudo e solo com os limites do projeto.</li><li>A saída principal com ganho, pan e mudo.</li>
-    <li>Abrir e salvar projetos no formato do motor, com os valores de EQ e compressor preservados.</li><li>Importar WAV e tocar no navegador. O EQ e o compressor ainda não afetam o som.</li>
-    <li>Tudo que o motor ainda não tem fica marcado como “em breve”.</li></ul></div></div></div>`;
+    <div><h2>Controles conectados ao motor nativo</h2><ul><li>Faixas, regiões, ganho, pan, mudo e solo são enviados ao projeto C++.</li><li>Transporte, gravação WASAPI, importação WAV/AIFF e exportação WAV são executados no motor nativo.</li>
+    <li>EQ paramétrico e compressor por faixa são aplicados pelo grafo de áudio C++.</li><li>Projetos e mídias são carregados e salvos pelo serviço nativo.</li>
+    <li>Separação por IA, áudio espacial e masterização avançada ainda não estão disponíveis nesta beta.</li></ul></div></div></div>`;
   $('#hGo').onclick = () => goView('editor'); $('#hDemo').onclick = () => loadDemo(true); $('#hOpen').onclick = () => $('#fileJson').click();
   $('#hNew').onclick = newProject; $('#hSave').onclick = saveProject; $('#hEng').onclick = () => goView('engine');
 }

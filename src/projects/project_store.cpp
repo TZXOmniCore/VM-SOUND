@@ -865,8 +865,11 @@ struct PosixProjectDestination final {
 
     constexpr DWORD kRenameReplaceIfExists = 0x00000001U;
     constexpr DWORD kRenamePosixSemantics = 0x00000002U;
-    rename_information->DUMMYUNIONNAME.Flags =
+    const DWORD rename_flags =
         kRenameReplaceIfExists | kRenamePosixSemantics;
+    // The SDK exposes the leading union anonymously in C++; its storage is
+    // the first DWORD of FILE_RENAME_INFO for FileRenameInfoEx.
+    std::memcpy(rename_buffer.data(), &rename_flags, sizeof(rename_flags));
 
     BOOL renamed = SetFileInformationByHandle(
         temporary.get(),
@@ -883,7 +886,9 @@ struct PosixProjectDestination final {
          extended_rename_error == ERROR_INVALID_FUNCTION)) {
         // Older Windows/filesystem implementations use the first BOOLEAN of
         // the same union for FileRenameInfo (the Flags member is ignored).
-        rename_information->DUMMYUNIONNAME.ReplaceIfExists = TRUE;
+        const BOOLEAN replace_if_exists = TRUE;
+        // FileRenameInfo reads the BOOLEAN at offset zero of the same union.
+        std::memcpy(rename_buffer.data(), &replace_if_exists, sizeof(replace_if_exists));
         renamed = SetFileInformationByHandle(
             temporary.get(),
             FileRenameInfo,

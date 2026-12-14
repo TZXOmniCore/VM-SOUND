@@ -398,8 +398,8 @@ AudioApplication::stop_audio_recording_to_track(
     std::string_view track_id,
     std::string region_id,
     std::uint64_t timeline_start_frame) {
-    try {
     using Result = core::Result<projects::MediaAssetReference>;
+    try {
 
     if (!project_document_ || !input_recorder_ ||
         !input_recorder_->has_session() || graph_processor_ == nullptr) {

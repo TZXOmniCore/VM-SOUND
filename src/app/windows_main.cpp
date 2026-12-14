@@ -45,7 +45,7 @@ using Json = nlohmann::json;
 constexpr wchar_t kWindowClass[] = L"VMSoundBetaWindow";
 constexpr wchar_t kWindowTitle[] = L"VM SOUND — Beta 0.1.0";
 constexpr wchar_t kVirtualHost[] = L"vmsound.local";
-constexpr UINT kWindowMinWidth = 980U;
+constexpr UINT kWindowMinWidth = 1120U;
 constexpr UINT kWindowMinHeight = 640U;
 
 [[nodiscard]] std::wstring utf8_to_wide(std::string_view input) {
@@ -223,6 +223,13 @@ public:
             require_success(created);
             application_ = std::move(created).value();
 
+            webview_user_data_path_ =
+                local_app_data_path() / L"VM SOUND" / L"WebView2";
+            std::filesystem::create_directories(
+                webview_user_data_path_, error);
+            if (error) throw std::runtime_error(
+                "Não foi possível criar o perfil do WebView2: " + error.message());
+
             WNDCLASSEXW window_class{};
             window_class.cbSize = sizeof(window_class);
             window_class.style = CS_HREDRAW | CS_VREDRAW;
@@ -259,7 +266,7 @@ public:
 
             const HRESULT webview_result = CreateCoreWebView2EnvironmentWithOptions(
                 nullptr,
-                nullptr,
+                webview_user_data_path_.c_str(),
                 nullptr,
                 Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
                     [this, ui_directory](HRESULT result, ICoreWebView2Environment* environment)
@@ -991,6 +998,7 @@ private:
     EventRegistrationToken message_token_{};
     std::unique_ptr<vmsound::app::AudioApplication> application_;
     std::filesystem::path project_path_;
+    std::filesystem::path webview_user_data_path_;
     vmsound::audio::AudioDeviceConfig configured_audio_{};
     bool capture_available_{false};
     std::string recording_track_;

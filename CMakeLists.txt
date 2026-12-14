@@ -63,6 +63,56 @@ if(WIN32)
     )
     target_link_libraries(vmsound_core PRIVATE ole32 uuid avrt propsys bcrypt)
 
+    # WebView2 hosts the existing UI folder inside the native Windows app.
+    # Pin the Release SDK and use its static loader; the Evergreen Runtime is
+    # still a Windows prerequisite and is checked with a clear startup message.
+    set(VMSOUND_WEBVIEW2_VERSION "1.0.4370.26")
+    FetchContent_Declare(
+        vmsound_webview2
+        URL "https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/${VMSOUND_WEBVIEW2_VERSION}"
+        URL_HASH SHA512=adf91bda1a71d860c098cd0e426b5a238e187ea73c694832f8fde36809a9165fda8844fc9c2b9fc8a870b0da53cd9eb97ec140d9a2f104a228301ffae841db8c
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    )
+    FetchContent_GetProperties(vmsound_webview2)
+    if(NOT vmsound_webview2_POPULATED)
+        FetchContent_Populate(vmsound_webview2)
+    endif()
+
+    if(CMAKE_GENERATOR_PLATFORM MATCHES "ARM64")
+        set(VMSOUND_WEBVIEW2_ARCH "arm64")
+    elseif(CMAKE_SIZEOF_VOID_P EQUAL 8)
+        set(VMSOUND_WEBVIEW2_ARCH "x64")
+    else()
+        set(VMSOUND_WEBVIEW2_ARCH "x86")
+    endif()
+
+    set(VMSOUND_WEBVIEW2_INCLUDE_DIR
+        "${vmsound_webview2_SOURCE_DIR}/build/native/include")
+    set(VMSOUND_WEBVIEW2_LOADER
+        "${vmsound_webview2_SOURCE_DIR}/build/native/${VMSOUND_WEBVIEW2_ARCH}/WebView2LoaderStatic.lib")
+    if(NOT EXISTS "${VMSOUND_WEBVIEW2_INCLUDE_DIR}/WebView2.h" OR
+       NOT EXISTS "${VMSOUND_WEBVIEW2_LOADER}")
+        message(FATAL_ERROR "The pinned WebView2 SDK is missing its native headers or static loader library.")
+    endif()
+
+    add_executable(vmsound WIN32 src/app/windows_main.cpp)
+    target_include_directories(vmsound PRIVATE "${VMSOUND_WEBVIEW2_INCLUDE_DIR}")
+    target_link_libraries(vmsound PRIVATE
+        VMSound::Core
+        "${VMSOUND_WEBVIEW2_LOADER}"
+        ole32 shell32 shlwapi version comdlg32)
+    target_compile_definitions(vmsound PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+    if(MSVC)
+        target_compile_options(vmsound PRIVATE /W4 /permissive- /Zc:preprocessor /EHsc)
+    endif()
+    add_custom_command(TARGET vmsound POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${PROJECT_SOURCE_DIR}/ui"
+            "$<TARGET_FILE_DIR:vmsound>/ui"
+        COMMENT "Copying VM SOUND UI resources beside the desktop executable"
+        VERBATIM
+    )
+
     add_executable(vmsound_wasapi_smoke EXCLUDE_FROM_ALL tools/wasapi_smoke.cpp)
     target_link_libraries(vmsound_wasapi_smoke PRIVATE VMSound::Core)
     if(MSVC)

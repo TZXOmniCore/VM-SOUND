@@ -445,6 +445,7 @@ TEST_CASE("WASAPI regression — Audio engine rolls back a returned backend star
     backend.invoke_callback_during_start = true;
     backend.invoke_callback_during_shutdown = true;
     DoublingProcessor processor;
+    backend.processor_prepared_flag = &processor.prepared;
     AudioEngine engine(backend, processor);
     const AudioDeviceConfig config{48000.0, 256U, 0U, 2U};
 

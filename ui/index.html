@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>VM SOUND - prévia do layout</title>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div id="app">
+  <header id="titlebar">
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
+        <defs><linearGradient id="lg" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#8b7bff"/><stop offset=".5" stop-color="#e255b4"/><stop offset="1" stop-color="#ffb547"/></linearGradient></defs>
+        <rect x="3" y="8" width="3.6" height="16" rx="1.8" fill="url(#lg)"/>
+        <rect x="8.6" y="14" width="3.6" height="10" rx="1.8" fill="url(#lg)"/>
+        <rect x="14.2" y="4" width="3.6" height="24" rx="1.8" fill="url(#lg)"/>
+        <rect x="19.8" y="12" width="3.6" height="12" rx="1.8" fill="url(#lg)"/>
+        <rect x="25.4" y="7" width="3.6" height="18" rx="1.8" fill="url(#lg)"/>
+      </svg>
+      <span class="brand-name">VM SOUND</span>
+    </div>
+    <div class="title-center"><span id="projName"></span><span class="pill" title="Esta página é só a aparência. O áudio toca no navegador, não no motor.">Prévia visual</span></div>
+    <div class="title-right">
+      <button class="tbtn" id="btnInsp" aria-pressed="true" aria-label="Mostrar ou ocultar o painel de propriedades" title="Painel de propriedades"><svg class="i" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M15 4.5v15"/></svg></button>
+      <button class="tbtn" disabled aria-label="Minimizar (funciona no app instalado)" title="Funciona no app instalado"><svg class="i" viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+      <button class="tbtn" disabled aria-label="Maximizar (funciona no app instalado)" title="Funciona no app instalado"><svg class="i" viewBox="0 0 24 24"><rect x="5.5" y="5.5" width="13" height="13" rx="1"/></svg></button>
+      <button class="tbtn" disabled aria-label="Fechar (funciona no app instalado)" title="Funciona no app instalado"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+  </header>
+
+  <nav id="rail" aria-label="Módulos"></nav>
+
+  <main id="main">
+    <section class="view" id="v-home" aria-label="Projeto"></section>
+    <section class="view editor" id="v-editor" aria-label="Editor" data-mode="editor"></section>
+    <section class="view" id="v-media" aria-label="Mídia"></section>
+    <section class="view" id="v-fx" aria-label="Efeitos"></section>
+    <section class="view" id="v-export" aria-label="Exportar áudio"></section>
+    <section class="view" id="v-engine" aria-label="Estado do motor"></section>
+  </main>
+
+  <aside id="insp" aria-label="Propriedades"></aside>
+
+  <footer id="transport">
+    <div id="prog" aria-hidden="true"><i></i></div>
+    <div class="tr-l">
+      <button class="tbn" id="bStart" aria-label="Ir ao início" title="Ir ao início (Home)"><svg viewBox="0 0 24 24"><path d="M6 5h2.4v14H6zM20 5.5v13a.8.8 0 0 1-1.25.66L9.6 12.66a.8.8 0 0 1 0-1.32l9.15-6.5A.8.8 0 0 1 20 5.5z"/></svg></button>
+      <button class="tbn play" id="bPlay" aria-label="Tocar" title="Tocar (Espaço)"><svg viewBox="0 0 24 24" id="icPlay"><path d="M8 5.2v13.6a.9.9 0 0 0 1.38.76l10.5-6.8a.9.9 0 0 0 0-1.52L9.38 4.44A.9.9 0 0 0 8 5.2z"/></svg></button>
+      <button class="tbn" id="bStop" aria-label="Parar" title="Parar"><svg viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="1.6"/></svg></button>
+    </div>
+    <div class="clock">
+      <div><span id="clkMain">00:00.000</span><span id="clkTot">/ 00:00.000</span></div>
+      <div class="clk2"><span id="clkBpm">120 BPM</span><span id="clkSr">48 kHz</span><span id="clkSt">Parado</span></div>
+    </div>
+    <div class="tr-r">
+      <div class="mm" aria-label="Nível da saída principal">
+        <div class="hm h" id="mmL"><i></i></div>
+        <div class="hm h" id="mmR"><i></i></div>
+        <div class="mmr"><span>Pico <b id="mmPk">−∞</b> dB</span><span>RMS <b id="mmRms">−∞</b> dB</span></div>
+      </div>
+      <div class="out" id="outTxt"></div>
+    </div>
+  </footer>
+</div>
+<div id="toasts" role="status" aria-live="polite"></div>
+<div id="dropall">Solte o arquivo WAV para importar</div>
+<input type="file" id="fileJson" accept=".json,application/json" hidden>
+<input type="file" id="fileWav" accept=".wav,audio/wav,audio/x-wav" hidden>
+
+<script src="js/00-util.js"></script>
+<script src="js/10-project-model.js"></script>
+<script src="js/20-demo-audio.js"></script>
+<script src="js/30-preview-audio.js"></script>
+<script src="js/40-meters-waveform.js"></script>
+<script src="js/50-controls.js"></script>
+<script src="js/60-views.js"></script>
+<script src="js/62-view-fx.js"></script>
+<script src="js/64-view-export.js"></script>
+<script src="js/70-actions.js"></script>
+</body>
+</html>

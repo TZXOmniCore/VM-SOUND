@@ -908,7 +908,7 @@ struct PosixProjectDestination final {
                 absolute_target.c_str(),
                 MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != FALSE) {
             renamed = TRUE;
-            rename_error = ERROR_SUCCESS;
+            move_file_error = ERROR_SUCCESS;
         } else {
             move_file_error = GetLastError();
         }

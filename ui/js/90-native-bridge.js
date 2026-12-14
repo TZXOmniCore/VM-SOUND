@@ -80,6 +80,7 @@ function vmNativeSetProject(project, state = null) {
 
 function vmNativeProjectState(state) {
   if (state && state.project) vmNativeSetProject(state.project, state);
+  $('#hDemo')?.setAttribute('hidden', 'hidden');
   if (state && Number.isFinite(state.position_frames)) {
     S.pos = clamp(state.position_frames / S.project.settings.sample_rate, 0, duration());
   }
@@ -246,7 +247,7 @@ async function vmNativeNewProject() {
   }
 }
 
-async function vmNativeImportAudio() {
+async function vmNativeImportAudio(trackId = S.sel) {
   try {
     await vmNativeFlushSync();
     const state = await vmNativeCall('importAudio');
@@ -308,7 +309,7 @@ function vmNativeInstallRecordButton() {
 
 function vmNativeCaptureClick(event) {
   const target = event.target && event.target.closest
-    ? event.target.closest('#hOpen,#hNew,#hSave,#hDemo,#bImport,#mImp,#xGo,#bPlay,#bStop,#bStart,.lnk')
+    ? event.target.closest('#hOpen,#hNew,#hSave,#hDemo,#bImport,#mImp,#eImp,#eDemo,#inImp,#xGo,#bPlay,#bStop,#bStart,.lnk')
     : null;
   if (!target) return;
   event.preventDefault();
@@ -319,7 +320,10 @@ function vmNativeCaptureClick(event) {
     case 'hSave': vmNativeSaveProject(); break;
     case 'hDemo': toast('A demonstração de navegador foi desativada na versão conectada ao motor nativo.'); break;
     case 'bImport':
-    case 'mImp': vmNativeImportAudio(); break;
+    case 'mImp':
+    case 'eImp':
+    case 'inImp': vmNativeImportAudio(S.sel || ''); break;
+    case 'eDemo': toast('A demonstração de navegador foi desativada nesta versão conectada ao motor nativo.'); break;
     case 'xGo': vmNativeExportWav(); break;
     case 'bPlay': vmNativeStartPlayback(); break;
     case 'bStop': vmNativeStopPlayback(); break;

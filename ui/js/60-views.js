@@ -152,7 +152,7 @@ function bindRegion(c, t, r) {
       }
       if (!tryRegion(r, n)) fillRegion(c, t, r);
     };
-    const end = () => { c.onpointermove = null; c.onpointerup = null; c.onpointercancel = null; c.classList.remove('drag'); fitIfAuto(); renderInspector(); renderHome(); restartIfPlaying(); };
+    const end = () => { c.onpointermove = null; c.onpointerup = null; c.onpointercancel = null; c.classList.remove('drag'); fitIfAuto(); renderInspector(); renderHome(); applyAudio(); restartIfPlaying(); };
     c.onpointerup = end; c.onpointercancel = end;
   });
   c.addEventListener('keydown', e => {
@@ -236,7 +236,7 @@ function renderInspector() {
       <div class="pr"><span>EQ paramétrico</span><span class="v">${bands} de ${LIMITS.eqBands} bandas ativas</span></div>
       <div class="pr"><span>Compressor</span><span class="v">${t.compressor.enabled ? 'Ligado' : 'Desligado'}</span></div>
       <div class="pr"><span></span><button class="btn" id="inFx">${svg(ICON.fx)}Abrir Efeitos</button></div>
-      <p class="note">Na prévia o EQ soa por filtros do navegador. O compressor guarda os valores, mas o som não passa por ele.</p></div>`;
+      <p class="note">${window.__VM_NATIVE ? 'EQ paramétrico de 8 bandas e compressor são processados pelo motor C++ nesta beta.' : 'Na prévia o EQ soa por filtros do navegador. O compressor guarda os valores, mas o som não passa por ele.'}</p></div>`;
     const lbl = rgAsset ? 'Mídia da região' : 'Mídia da faixa', a0 = rgAsset || (t.regions[0] && asset(t.regions[0].asset_id)), m0 = a0 && S.media[a0.id];
     h += `<div class="ip"><h3>${lbl}</h3>${a0 ? `<div class="pr"><span>Arquivo</span><span class="v" title="${esc(a0.relative_path)}">${esc(shortName(a0.relative_path.split('/').pop(), 22))}</span></div><div class="pr"><span>Duração</span><span class="v">${fmtDur(a0.duration_seconds)}</span></div><div class="pr"><span>Canais</span><span class="v">${a0.channels === 1 ? 'Mono' : a0.channels === 2 ? 'Estéreo' : a0.channels + ' canais'}</span></div><div class="pr"><span>Taxa original</span><span class="v">${nf0.format(a0.source_sample_rate)} Hz</span></div>${m0 && m0.kind === 'demo' ? '<p class="note">Áudio de demonstração, gerado no navegador.</p>' : m0 ? '' : '<p class="note">Arquivo ainda não carregado nesta prévia.</p>'}` : '<p class="note">Esta faixa ainda não tem áudio.</p>'}
     <div class="pr"><span></span><button class="btn" id="inImp">${svg(ICON.wav)}${a0 ? 'Trocar WAV' : 'Importar WAV'}</button></div></div>`;
@@ -257,14 +257,14 @@ function renderInspector() {
     $('#inImp').onclick = () => openWavPicker(t.id); $('#inFx').onclick = () => goView('fx');
     if (rg) wireRegionFields(t, rg);
   }
-  const b = $('#inBpm'); b.onchange = () => { const v = numIn(b.value), er = $('#pjErr'); if (!inR(v, LIMITS.tempoMin, LIMITS.tempoMax)) { b.setAttribute('aria-invalid', 'true'); er.textContent = 'O andamento do projeto precisa ficar entre 20 e 400 BPM.'; return; } b.removeAttribute('aria-invalid'); er.textContent = ''; S.project.settings.tempo_bpm = v; $('#clkBpm').textContent = nf0.format(v) + ' BPM'; renderWave(); };
+  const b = $('#inBpm'); b.onchange = () => { const v = numIn(b.value), er = $('#pjErr'); if (!inR(v, LIMITS.tempoMin, LIMITS.tempoMax)) { b.setAttribute('aria-invalid', 'true'); er.textContent = 'O andamento do projeto precisa ficar entre 20 e 400 BPM.'; return; } b.removeAttribute('aria-invalid'); er.textContent = ''; S.project.settings.tempo_bpm = v; $('#clkBpm').textContent = nf0.format(v) + ' BPM'; renderWave(); applyAudio(); };
 }
 const shortName = (s, n) => s.length > n ? s.slice(0, n - 2) + '…' : s;
 function wireRegionFields(t, rg) {
   const g = $('#rgGain'), fi = $('#rgFi'), fo = $('#rgFo'), er = $('#rgErr');
   const bad = (el, msg) => { el.setAttribute('aria-invalid', 'true'); er.textContent = msg; };
   const ok = () => { [g, fi, fo, $('#rgStart'), $('#rgLen')].forEach(e => e.removeAttribute('aria-invalid')); er.textContent = ''; };
-  const apply = () => { fitIfAuto(); renderInspector(); renderHome(); restartIfPlaying(); };
+  const apply = () => { fitIfAuto(); renderInspector(); renderHome(); applyAudio(); restartIfPlaying(); };
   const st = $('#rgStart'), ln = $('#rgLen');
   st.onchange = () => { const v = numIn(st.value); if (!Number.isFinite(v) || v < 0 || v > MAX_VIEW_S) return bad(st, 'O início precisa ficar entre 0 e 86.400 s (24 h), que é o que esta tela mostra.'); const e = tryRegion(rg, { timeline_start_frame: Math.round(v * projSr()) }); if (e) return bad(st, e); ok(); apply(); };
   ln.onchange = () => { const v = numIn(ln.value); if (!Number.isFinite(v) || v <= 0 || v > MAX_VIEW_S) return bad(ln, 'A duração precisa ficar entre 0 e 86.400 s (24 h), que é o que esta tela mostra.'); const e = tryRegion(rg, fitFades({ length_frames: Math.round(v * projSr()), fade_in_frames: rg.fade_in_frames, fade_out_frames: rg.fade_out_frames })); if (e) return bad(ln, e); ok(); apply(); };

@@ -8,9 +8,11 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <system_error>
@@ -227,4 +229,42 @@ TEST_CASE("Audio input recorder validates format and sample-rate boundaries") {
     const auto empty_take = recorder.stop();
     REQUIRE(empty_take);
     REQUIRE(empty_take.value().frame_count == 0U);
+}
+
+
+TEST_CASE("Audio input recorder sanitizes non-finite samples before writing WAV data") {
+    TemporaryRecordingDirectory temporary;
+    const auto destination = temporary.path() / "finite-output.wav";
+
+    vmsound::audio::AudioInputRecorder recorder;
+    REQUIRE(recorder.start(destination, 48000U, 1U));
+
+    const std::array<float, 4U> input{
+        0.25F,
+        std::numeric_limits<float>::quiet_NaN(),
+        std::numeric_limits<float>::infinity(),
+        -std::numeric_limits<float>::infinity()
+    };
+    const float* inputs[]{input.data()};
+    recorder.capture({inputs, nullptr, 1U, 0U, 4U, 48000.0});
+
+    const auto result = recorder.stop();
+    REQUIRE(result);
+    REQUIRE(result.value().frame_count == input.size());
+
+    std::ifstream file(destination, std::ios::binary);
+    REQUIRE(file.good());
+    file.seekg(44, std::ios::beg);
+    std::array<float, 4U> samples{};
+    file.read(reinterpret_cast<char*>(samples.data()),
+              static_cast<std::streamsize>(sizeof(samples)));
+    REQUIRE(file.gcount() == static_cast<std::streamsize>(sizeof(samples)));
+
+    REQUIRE(samples[0] == 0.25F);
+    REQUIRE(samples[1] == 0.0F);
+    REQUIRE(samples[2] == 0.0F);
+    REQUIRE(samples[3] == 0.0F);
+    for (const float sample : samples) {
+        REQUIRE(std::isfinite(sample));
+    }
 }

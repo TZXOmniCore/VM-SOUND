@@ -221,6 +221,10 @@ async function vmNativeSaveProject() {
 
 async function vmNativeOpenProject() {
   try {
+    // Flush and persist the current document before the native open dialog can
+    // replace it, so the last fader/EQ/clip edits are not silently discarded.
+    await vmNativeFlushSync();
+    await vmNativeCall('saveProject');
     const state = await vmNativeCall('openProject');
     if (state && !state.cancelled) {
       vmNativeProjectState(state);
@@ -235,6 +239,8 @@ async function vmNativeOpenProject() {
 
 async function vmNativeNewProject() {
   try {
+    await vmNativeFlushSync();
+    await vmNativeCall('saveProject');
     const state = await vmNativeCall('newProject');
     if (state && !state.cancelled) {
       vmNativeProjectState(state);

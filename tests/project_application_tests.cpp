@@ -297,11 +297,12 @@ TEST_CASE("AudioApplication opens a project and routes timeline transport to the
     INFO("Rendered timeline samples: left=" << left[0] << "," << left[1]
          << " right=" << right[0] << "," << right[1]);
 
-    // Mono is distributed with the mixer's equal-power centre pan law.
-    REQUIRE(std::fabs(left[0] + 0.25F) < 1.0e-5F);
-    REQUIRE(std::fabs(right[0] + 0.25F) < 1.0e-5F);
-    REQUIRE(std::fabs(left[1] - 0.125F) < 1.0e-5F);
-    REQUIRE(std::fabs(right[1] - 0.125F) < 1.0e-5F);
+    // The mono timeline source uses the mixer's constant-power centre pan.
+    constexpr float centre_pan_gain = 0.7071067811865475F;
+    REQUIRE(std::fabs(left[0] + 0.5F * centre_pan_gain) < 1.0e-5F);
+    REQUIRE(std::fabs(right[0] + 0.5F * centre_pan_gain) < 1.0e-5F);
+    REQUIRE(std::fabs(left[1] - 0.25F * centre_pan_gain) < 1.0e-5F);
+    REQUIRE(std::fabs(right[1] - 0.25F * centre_pan_gain) < 1.0e-5F);
     REQUIRE(application->track_position_frames("track-main") == 3U);
     REQUIRE(application->master_peak_level().has_value());
     REQUIRE(*application->master_peak_level() > 0.0F);

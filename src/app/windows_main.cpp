@@ -617,14 +617,24 @@ private:
         if (command == "importAudio") {
             const auto selected = choose_audio_file();
             if (selected.empty()) return {{"cancelled", true}};
-            import_audio(selected);
+            import_audio(selected, args.value("track_id", std::string{}),
+                args.value("timeline_start_frame", std::uint64_t{0U}));
             return project_state();
         }
         if (command == "exportWav") {
             const auto selected = choose_export_file();
             if (selected.empty()) return {{"cancelled", true}};
             vmsound::exporting::WavExportOptions options;
-            options.sample_format = vmsound::exporting::WavSampleFormat::Pcm24;
+            const auto format = args.value("format", std::string("pcm24"));
+            if (format == "pcm16") {
+                options.sample_format = vmsound::exporting::WavSampleFormat::Pcm16;
+            } else if (format == "pcm32") {
+                options.sample_format = vmsound::exporting::WavSampleFormat::Pcm32;
+            } else if (format == "f32") {
+                options.sample_format = vmsound::exporting::WavSampleFormat::Float32;
+            } else {
+                options.sample_format = vmsound::exporting::WavSampleFormat::Pcm24;
+            }
             const auto exported = application_->export_project_wav(selected, options);
             require_success(exported);
             return {
@@ -741,7 +751,10 @@ private:
         if (was_running) require_success(application_->start());
     }
 
-    void import_audio(const std::wstring& source) {
+    void import_audio(
+        const std::wstring& source,
+        const std::string& requested_track_id,
+        std::uint64_t timeline_start_frame) {
         require_not_recording();
         const bool was_running = application_->audio_state() == vmsound::audio::AudioEngineState::Running;
         if (was_running) require_success(application_->stop());
@@ -759,17 +772,26 @@ private:
             require_success(snapshot);
         }
 
-        const auto& target = snapshot.value().tracks.front();
+        const auto target = requested_track_id.empty()
+            ? snapshot.value().tracks.begin()
+            : std::find_if(
+                snapshot.value().tracks.begin(), snapshot.value().tracks.end(),
+                [&requested_track_id](const auto& track) {
+                    return track.id == requested_track_id;
+                });
+        if (target == snapshot.value().tracks.end()) {
+            throw std::runtime_error("A faixa selecionada não existe mais no projeto.");
+        }
         vmsound::projects::ClipRegionDefinition region;
         region.id = "region-import-" + std::to_string(++region_sequence_);
         region.asset_id = imported.value().id;
-        region.timeline_start_frame = 0U;
+        region.timeline_start_frame = timeline_start_frame;
         region.source_start_frame = 0U;
         const double project_rate = static_cast<double>(snapshot.value().settings.sample_rate);
         region.length_frames = std::max<std::uint64_t>(
             1U, static_cast<std::uint64_t>(
                 std::floor(imported.value().duration_seconds * project_rate + 1.0e-9)));
-        require_success(application_->add_timeline_region(target.id, std::move(region)));
+        require_success(application_->add_timeline_region(target->id, std::move(region)));
         require_success(application_->save_project());
         if (was_running) require_success(application_->start());
     }

@@ -4,7 +4,7 @@
    The UI remains in /ui. All transport, import, recording, persistence and
    export commands cross WebView2 and execute in AudioApplication (C++). */
 
-window.__VM_NATIVE = true;
+window.__VM_NATIVE = !!(window.chrome && window.chrome.webview);
 
 const VM_NATIVE = {
   nextId: 1,

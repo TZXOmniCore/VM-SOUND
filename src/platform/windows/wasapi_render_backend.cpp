@@ -516,7 +516,7 @@ struct WasapiRenderBackend::Impl final {
             // Preserve endpoint/service invalidation even when it occurs before
             // the render worker reaches its asynchronous running state. This
             // diagnostic is queried on the control thread after start() fails.
-            publish_failure_kind_once(classify_wasapi_failure(result));
+            publish_failure_kind_once(detail::classify_wasapi_failure(result));
         }
         condition.notify_all();
     }
@@ -538,7 +538,7 @@ struct WasapiRenderBackend::Impl final {
             if (FAILED(result)) {
                 // Preserve the typed endpoint/service failure even though this
                 // is still part of the synchronous start transaction.
-                publish_failure_kind_once(classify_wasapi_failure(result));
+                publish_failure_kind_once(detail::classify_wasapi_failure(result));
                 // Build the diagnostic before publishing completion. If
                 // allocation throws, run_worker()'s exception path can still
                 // publish the fallback failure and wake start_backend().
@@ -579,7 +579,7 @@ struct WasapiRenderBackend::Impl final {
     }
 
     void report_runtime_failure(const std::string& message, HRESULT result) {
-        report_runtime_failure(message, classify_wasapi_failure(result));
+        report_runtime_failure(message, detail::classify_wasapi_failure(result));
     }
 
     void report_worker_exception(const std::string& message) {

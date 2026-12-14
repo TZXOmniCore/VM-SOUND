@@ -14,6 +14,7 @@ const VM_NATIVE = {
   dirty: false,
   syncTimer: 0,
   pollTimer: 0,
+  polling: false,
   lastPoll: 0,
   recordButton: null
 };
@@ -195,12 +196,15 @@ function vmNativeUpdateMeters(state) {
 }
 
 async function vmNativePoll() {
-  if (!VM_NATIVE.ready || VM_NATIVE.syncing) return;
+  if (!VM_NATIVE.ready || VM_NATIVE.syncing || VM_NATIVE.polling) return;
+  VM_NATIVE.polling = true;
   try {
     const state = await vmNativeCall('getMeters');
     vmNativeUpdateMeters(state);
   } catch (error) {
     if (VM_NATIVE.ready) toast('Falha de comunicação com o motor: ' + error.message, 'err');
+  } finally {
+    VM_NATIVE.polling = false;
   }
 }
 

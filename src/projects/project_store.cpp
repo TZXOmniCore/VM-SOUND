@@ -797,39 +797,65 @@ struct PosixProjectDestination final {
     const auto filename_bytes = parent.filename.size() * sizeof(wchar_t);
     if (filename_bytes > std::numeric_limits<DWORD>::max() ||
         sizeof(FILE_RENAME_INFO) >
-            std::numeric_limits<std::size_t>::max() - filename_bytes) {
+            std::numeric_limits<std::size_t>::max() - filename_bytes -
+                sizeof(wchar_t)) {
         (void)temporary.close();
         return Result<void>::failure(
             ErrorCode::Validation,
             "Windows project destination name exceeds the supported rename buffer size.");
     }
-    // FILE_RENAME_INFO contains a one-element trailing array and may include
-    // structure padding. The Win32 rename contract requires at least
-    // sizeof(FILE_RENAME_INFO) plus the byte length of FileName.
-    const auto rename_buffer_size = sizeof(FILE_RENAME_INFO) + filename_bytes;
-    std::vector<std::byte> rename_buffer(rename_buffer_size);
+
+    // Allocate the complete trailing-name structure plus a defensive UTF-16
+    // terminator. The API uses FileNameLength in bytes (excluding that NUL).
+    const auto rename_buffer_size =
+        sizeof(FILE_RENAME_INFO) + filename_bytes + sizeof(wchar_t);
+    std::vector<std::byte> rename_buffer(rename_buffer_size, std::byte{0});
     auto* rename_information =
         reinterpret_cast<FILE_RENAME_INFO*>(rename_buffer.data());
-    rename_information->ReplaceIfExists = TRUE;
-    // The temporary file is created beside the destination. This is an
-    // in-place rename within the source file's existing directory, so the
-    // Win32 contract requires RootDirectory to be NULL. FileName is a single
-    // validated leaf component; no path traversal or reparse-point lookup is
-    // introduced by resolving it against the source handle's parent.
-    rename_information->RootDirectory = nullptr;
+
+    // The temporary file is created in the already validated destination
+    // directory. Keep the rename handle-relative; using RootDirectory=nullptr
+    // with a leaf-only name would resolve against the process working directory.
+    rename_information->RootDirectory = parent.directory.get();
     rename_information->FileNameLength = static_cast<DWORD>(filename_bytes);
     std::memcpy(rename_information->FileName, parent.filename.data(), filename_bytes);
 
-    if (SetFileInformationByHandle(
+    // Prefer FileRenameInfoEx: POSIX replacement keeps existing reader handles
+    // valid while atomically publishing the new project under the same name.
+    // The Flags field is the leading DWORD union in FILE_RENAME_INFO.
+    constexpr DWORD kRenameReplaceIfExists = 0x00000001U;
+    constexpr DWORD kRenamePosixSemantics = 0x00000002U;
+    const DWORD rename_flags = kRenameReplaceIfExists | kRenamePosixSemantics;
+    std::memcpy(rename_buffer.data(), &rename_flags, sizeof(rename_flags));
+
+    BOOL renamed = SetFileInformationByHandle(
+        temporary.get(),
+        FileRenameInfoEx,
+        rename_information,
+        static_cast<DWORD>(rename_buffer.size()));
+    DWORD rename_error = renamed != FALSE ? ERROR_SUCCESS : GetLastError();
+
+    if (renamed == FALSE &&
+        (rename_error == ERROR_INVALID_PARAMETER ||
+         rename_error == ERROR_NOT_SUPPORTED ||
+         rename_error == ERROR_INVALID_FUNCTION)) {
+        // Compatibility fallback for older Windows/filesystem implementations.
+        // FileRenameInfo consumes the first BOOLEAN of the leading union.
+        rename_buffer[0U] = static_cast<std::byte>(TRUE);
+        rename_information->ReplaceIfExists = TRUE;
+        renamed = SetFileInformationByHandle(
             temporary.get(),
             FileRenameInfo,
             rename_information,
-            static_cast<DWORD>(rename_buffer.size())) == 0) {
-        const DWORD error = GetLastError();
+            static_cast<DWORD>(rename_buffer.size()));
+        rename_error = renamed != FALSE ? ERROR_SUCCESS : GetLastError();
+    }
+
+    if (renamed == FALSE) {
         (void)temporary.close();
         return Result<void>::failure(
             ErrorCode::Io, "Unable to atomically replace project file. Win32 error: " +
-                std::to_string(error));
+                std::to_string(rename_error));
     }
 
     // The handle was opened with FILE_WRITE_THROUGH. On NTFS this requests

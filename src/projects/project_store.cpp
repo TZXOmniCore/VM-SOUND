@@ -795,14 +795,28 @@ struct PosixProjectDestination final {
     }
 
     const auto filename_bytes = parent.filename.size() * sizeof(wchar_t);
-    const auto rename_buffer_size = offsetof(FILE_RENAME_INFO, FileName) + filename_bytes;
+    if (filename_bytes > std::numeric_limits<DWORD>::max() ||
+        sizeof(FILE_RENAME_INFO) >
+            std::numeric_limits<std::size_t>::max() - filename_bytes) {
+        (void)temporary.close();
+        return Result<void>::failure(
+            ErrorCode::Validation,
+            "Windows project destination name exceeds the supported rename buffer size.");
+    }
+    // FILE_RENAME_INFO contains a one-element trailing array and may include
+    // structure padding. The Win32 rename contract requires at least
+    // sizeof(FILE_RENAME_INFO) plus the byte length of FileName.
+    const auto rename_buffer_size = sizeof(FILE_RENAME_INFO) + filename_bytes;
     std::vector<std::byte> rename_buffer(rename_buffer_size);
     auto* rename_information =
         reinterpret_cast<FILE_RENAME_INFO*>(rename_buffer.data());
     rename_information->ReplaceIfExists = TRUE;
-    // Resolve the destination leaf against the same validated directory
-    // handle used to create the temporary file.
-    rename_information->RootDirectory = parent.directory.get();
+    // The temporary file is created beside the destination. This is an
+    // in-place rename within the source file's existing directory, so the
+    // Win32 contract requires RootDirectory to be NULL. FileName is a single
+    // validated leaf component; no path traversal or reparse-point lookup is
+    // introduced by resolving it against the source handle's parent.
+    rename_information->RootDirectory = nullptr;
     rename_information->FileNameLength = static_cast<DWORD>(filename_bytes);
     std::memcpy(rename_information->FileName, parent.filename.data(), filename_bytes);
 

@@ -74,8 +74,13 @@ TEST_CASE("Project audio graph factory builds timeline tracks from decoded asset
     built.value().processor->process({
         nullptr, outputs.data(), 0U, 2U, 6U, 48000.0});
 
+    constexpr float centre_pan_gain = 0.7071067811865475F;
     const std::array<float, 6U> expected{
-        0.5F * 0.5F, -0.5F * 0.5F, 0.0F, 0.0F, 0.25F * 0.5F, -0.25F * 0.5F
+        0.5F * 0.5F * centre_pan_gain,
+        -0.5F * 0.5F * centre_pan_gain,
+        0.0F, 0.0F,
+        0.25F * 0.5F * centre_pan_gain,
+        -0.25F * 0.5F * centre_pan_gain
     };
     for (std::size_t frame = 0U; frame < expected.size(); ++frame) {
         REQUIRE(std::fabs(left[frame] - expected[frame]) < 1.0e-5F);
@@ -229,7 +234,8 @@ TEST_CASE("Project audio graph factory applies persisted EQ before the track mix
     }
     const double output_rms =
         std::sqrt(output_energy / static_cast<double>(left.size() - 2048U));
-    REQUIRE(std::fabs(output_rms / source_rms - 3.981) < 0.2);
+    REQUIRE(std::fabs(
+        output_rms / source_rms - (3.981 * 0.7071067811865475)) < 0.2);
 }
 
 
@@ -279,7 +285,7 @@ TEST_CASE("Project audio graph routes track signal through the stereo compressor
         mean+=std::fabs(static_cast<double>(left[frame]));
     }
     mean/=static_cast<double>(left.size()-2048U);
-    REQUIRE(std::fabs(mean-0.200F)<0.015F);
+    REQUIRE(std::fabs(mean-(0.200F * 0.7071067811865475F))<0.015F);
 }
 
 

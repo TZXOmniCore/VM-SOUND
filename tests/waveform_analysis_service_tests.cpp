@@ -16,9 +16,9 @@
 #include <Windows.h>
 #else
 #include <stdlib.h>
+#endif
 
 namespace core = vmsound::core;
-#endif
 
 using namespace vmsound::audio;
 

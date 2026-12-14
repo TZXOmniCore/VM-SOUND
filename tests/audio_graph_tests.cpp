@@ -11,6 +11,8 @@
 #include <string>
 #include <vector>
 
+namespace core = vmsound::core;
+
 using namespace vmsound::audio;
 
 namespace {

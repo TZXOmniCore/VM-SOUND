@@ -74,6 +74,7 @@ public:
         return position_frames_.load(std::memory_order_acquire);
     }
     [[nodiscard]] bool is_prepared() const noexcept { return prepared_; }
+    [[nodiscard]] bool is_mono_output() const noexcept override;
     [[nodiscard]] bool is_playing() const noexcept {
         return state_.load(std::memory_order_acquire) == TimelinePlaybackState::Playing;
     }

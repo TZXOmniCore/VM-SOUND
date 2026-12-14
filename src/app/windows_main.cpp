@@ -395,8 +395,7 @@ private:
             return 0;
         }
         case WM_CLOSE:
-            if (self->application_) (void)self->application_->stop();
-            DestroyWindow(window);
+            self->request_close();
             return 0;
         case WM_DESTROY:
             PostQuitMessage(0);
@@ -410,6 +409,58 @@ private:
         const auto wide = utf8_to_wide(message);
         MessageBoxW(window_, wide.c_str(), kWindowTitle,
             MB_OK | MB_ICONERROR | MB_TASKMODAL);
+    }
+
+    void request_close() noexcept {
+        try {
+            if (application_ && application_->is_recording()) {
+                const int decision = MessageBoxW(
+                    window_,
+                    L"Existe uma gravação em andamento. Ao fechar, o VM SOUND vai finalizar o WAV e inserir o take na timeline do projeto. Deseja continuar?",
+                    kWindowTitle,
+                    MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_TASKMODAL);
+                if (decision != IDYES) return;
+
+                const std::string region_id =
+                    "recording-" + std::to_string(++recording_sequence_);
+                const auto finalized = application_->stop_audio_recording_to_track(
+                    recording_track_, region_id, recording_start_frame_);
+                if (!finalized) {
+                    std::string message =
+                        "A gravação foi encerrada, mas não pôde ser inserida no projeto: " +
+                        finalized.error().message;
+                    if (!recording_path_.empty()) {
+                        message += "\\nO WAV finalizado foi preservado em: " +
+                            wide_to_utf8(recording_path_.native());
+                    }
+                    show_error(message);
+                    return;
+                }
+                recording_path_.clear();
+                recording_track_.clear();
+            }
+
+            if (application_) {
+                const auto saved = application_->save_project();
+                if (!saved) {
+                    show_error("Não foi possível salvar o projeto antes de fechar: " +
+                        saved.error().message +
+                        ". O aplicativo continuará aberto para você tentar novamente.");
+                    return;
+                }
+                const auto stopped = application_->stop();
+                if (!stopped) {
+                    show_error("O projeto foi salvo, mas o encerramento do motor de áudio informou: " +
+                        stopped.error().message);
+                }
+            }
+            DestroyWindow(window_);
+        } catch (const std::exception& exception) {
+            show_error(std::string("Não foi possível fechar o VM SOUND com segurança: ") +
+                exception.what());
+        } catch (...) {
+            show_error("Não foi possível fechar o VM SOUND com segurança devido a um erro desconhecido.");
+        }
     }
 
     void handle_web_message(const std::wstring& message) {

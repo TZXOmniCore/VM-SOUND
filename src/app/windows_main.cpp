@@ -964,6 +964,8 @@ private:
             require_success(current);
         }
 
+        require_success(application_->set_project_tempo(desired.settings.tempo_bpm));
+
         for (const auto& track : desired.tracks) {
             require_success(application_->set_track_gain_db(track.id, track.gain_db));
             require_success(application_->set_track_pan(track.id, track.pan));

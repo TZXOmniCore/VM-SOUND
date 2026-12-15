@@ -26,13 +26,14 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-      - name: Validate UI JavaScript syntax
-        shell: pwsh
-        run: |
-          Get-ChildItem "ui/js/*.js" | ForEach-Object {
-            node --check $_.FullName
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
+      - name: Install Qt 6.12.1 (MSVC 2022 x64)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.12.1'
+          host: windows
+          target: desktop
+          arch: win64_msvc2022_64
+          cache: true
       - name: Configure
         run: cmake -S . -B build -A x64 -DVMSOUND_BUILD_TESTS=ON
       - name: Build foundation
@@ -47,26 +48,37 @@ jobs:
         run: cmake --build build --config Release --target vmsound_wav_playback_smoke --parallel
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure
-      - name: Package beta test artifacts
+      - name: Package native Windows application
         shell: pwsh
         run: |
           $stage = Join-Path $env:RUNNER_TEMP "VM-SOUND-Beta-0.1.5"
           New-Item -ItemType Directory -Path $stage -Force | Out-Null
           Copy-Item "build/Release/vmsound.exe" $stage
-          Copy-Item "build/Release/ui" $stage -Recurse
+
+          $qtBin = Join-Path $env:QT_ROOT_DIR "bin"
+          $env:PATH = "$qtBin;$env:PATH"
+          $deployTool = Join-Path $qtBin "windeployqt.exe"
+          if (-not (Test-Path $deployTool)) { throw "windeployqt.exe was not found in the installed Qt toolchain." }
+          & $deployTool --release --no-translations --dir $stage (Join-Path (Get-Location).Path "build/Release/vmsound.exe")
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          New-Item -ItemType Directory -Path (Join-Path $stage "licenses") -Force | Out-Null
+          Copy-Item "third_party/licenses/Qt-LGPL-3.0.txt" (Join-Path $stage "licenses")
+          Copy-Item "third_party/licenses/Qt-THIRD-PARTY-NOTICE.txt" (Join-Path $stage "licenses")
+
           @(
-            "VM SOUND 0.1.5",
+            "VM SOUND 0.1.5 — aplicativo Windows nativo",
             "",
-            "Requires Windows 10/11 x64 and Microsoft Edge WebView2 Evergreen Runtime.",
-            "Run vmsound.exe. UI files must remain in the adjacent ui folder.",
-            "Project files are saved under LocalAppData unless opened from another location."
+            "A interface é composta por controles C++/Qt Widgets. Não utiliza navegador, HTML, WebView2 ou Node.js.",
+            "O instalador inclui as bibliotecas Qt e o plugin de plataforma Windows necessários ao aplicativo.",
+            "Requisito: Windows 10/11 x64.",
+            "Projetos, mídias importadas e gravações ficam separados da instalação em LocalAppData."
           ) | Set-Content -Path (Join-Path $stage "README-BETA.txt") -Encoding UTF8
           @(
             "",
-            "Current beta scope: native WASAPI playback, mono/stereo timeline tracks, multitrack mixer, per-track EQ and compressor, WAV/AIFF/MP3/AAC/M4A/WMA/FLAC import through installed Windows Media Foundation codecs, WASAPI recording and WAV export.",
-            "Known limitations: import currently targets mono/stereo; some codecs depend on installed Windows Media Foundation components. Native waveform painting, AI separation, Voice Lab, spatial/surround and advanced mastering are not included.",
-            "Use a Windows audio endpoint. The first release requires Microsoft Edge WebView2 Evergreen Runtime.",
-            "Projects, imported media and recordings are stored separately under LocalAppData and are not removed by the uninstaller."
+            "Recursos cobertos nesta beta: reprodução WASAPI, timeline multipista, mixer, EQ paramétrico, compressor, importação de áudio compatível com os decodificadores instalados/embutidos, gravação WASAPI e exportação WAV.",
+            "Limitações: interação de edição fina da timeline e desenho de waveform ainda requerem validação; seletor de dispositivos, IA musical, Voice Lab, áudio espacial/surround e masterização avançada não estão incluídos nesta versão.",
+            "O conteúdo de ui/ permanece no repositório como referência visual e não é copiado para o instalador."
           ) | Add-Content -Path (Join-Path $stage "README-BETA.txt") -Encoding UTF8
           Compress-Archive -Path (Join-Path $stage "*") -DestinationPath "VM-SOUND-Beta-0.1.5-Windows-x64.zip" -Force
       - name: Install NSIS 3.13

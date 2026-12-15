@@ -2,8 +2,6 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <filesystem>
-
 TEST_CASE("Audio file decoder recognizes standard uncompressed containers") {
     using vmsound::audio::is_supported_audio_file_extension;
     REQUIRE(is_supported_audio_file_extension("session.wav"));
@@ -20,23 +18,23 @@ TEST_CASE("Audio file decoder rejects non-audio and project-document extensions"
 }
 
 #if defined(_WIN32)
-TEST_CASE("Windows audio file decoder exposes common compressed formats") {
+TEST_CASE("Windows decoder routing recognizes Media Foundation audio containers") {
     using vmsound::audio::is_supported_audio_file_extension;
     REQUIRE(is_supported_audio_file_extension("mix.mp3"));
     REQUIRE(is_supported_audio_file_extension("mix.flac"));
     REQUIRE(is_supported_audio_file_extension("mix.m4a"));
     REQUIRE(is_supported_audio_file_extension("mix.aac"));
     REQUIRE(is_supported_audio_file_extension("mix.wma"));
-    REQUIRE(is_supported_audio_file_extension("mix.ogg"));
-    REQUIRE(is_supported_audio_file_extension("mix.opus"));
+    REQUIRE_FALSE(is_supported_audio_file_extension("mix.ogg"));
+    REQUIRE_FALSE(is_supported_audio_file_extension("mix.opus"));
 }
 #else
-TEST_CASE("Bundled decoder exposes common compressed formats on every platform") {
+TEST_CASE("Non-Windows build does not advertise Windows-only compressed decoders") {
     using vmsound::audio::is_supported_audio_file_extension;
-    REQUIRE(is_supported_audio_file_extension("mix.mp3"));
-    REQUIRE(is_supported_audio_file_extension("mix.flac"));
-    REQUIRE(is_supported_audio_file_extension("mix.ogg"));
-    REQUIRE(is_supported_audio_file_extension("mix.oga"));
+    REQUIRE_FALSE(is_supported_audio_file_extension("mix.mp3"));
+    REQUIRE_FALSE(is_supported_audio_file_extension("mix.flac"));
+    REQUIRE_FALSE(is_supported_audio_file_extension("mix.ogg"));
+    REQUIRE_FALSE(is_supported_audio_file_extension("mix.oga"));
     REQUIRE_FALSE(is_supported_audio_file_extension("mix.m4a"));
     REQUIRE_FALSE(is_supported_audio_file_extension("mix.wma"));
 }

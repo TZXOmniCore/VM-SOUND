@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
-<title>VM SOUND — Beta 0.1.0</title>
+<title>VM SOUND — 0.1.5</title>
 <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
@@ -21,12 +21,9 @@
       </svg>
       <span class="brand-name">VM SOUND</span>
     </div>
-    <div class="title-center"><span id="projName"></span><span class="pill" title="Aplicativo beta conectado ao motor de áudio C++ nativo.">Beta 0.1.0</span></div>
+    <div class="title-center"><span id="projName"></span><span class="pill" id="appVersion" title="Versão do aplicativo: 0.1.5.">0.1.5</span></div>
     <div class="title-right">
       <button class="tbtn" id="btnInsp" aria-pressed="true" aria-label="Mostrar ou ocultar o painel de propriedades" title="Painel de propriedades"><svg class="i" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M15 4.5v15"/></svg></button>
-      <button class="tbtn" disabled aria-label="Minimizar (funciona no app instalado)" title="Funciona no app instalado"><svg class="i" viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
-      <button class="tbtn" disabled aria-label="Maximizar (funciona no app instalado)" title="Funciona no app instalado"><svg class="i" viewBox="0 0 24 24"><rect x="5.5" y="5.5" width="13" height="13" rx="1"/></svg></button>
-      <button class="tbtn" disabled aria-label="Fechar (funciona no app instalado)" title="Funciona no app instalado"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </div>
   </header>
 
@@ -65,7 +62,7 @@
   </footer>
 </div>
 <div id="toasts" role="status" aria-live="polite"></div>
-<div id="dropall">Solte o arquivo WAV para importar</div>
+<div id="dropall">Solte um arquivo de áudio para importar</div>
 <input type="file" id="fileJson" accept=".json,application/json" hidden>
 <input type="file" id="fileWav" accept=".wav,audio/wav,audio/x-wav" hidden>
 

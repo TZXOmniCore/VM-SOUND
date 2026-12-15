@@ -1,4 +1,4 @@
-# VM SOUND Beta 0.1.0 — guia de teste
+# VM SOUND Beta 0.1.5 — guia de teste
 
 ## Requisitos
 
@@ -11,7 +11,7 @@ O instalador verifica o WebView2 Runtime. Se não estiver presente, abre a pági
 
 ## Primeiro uso
 
-1. Instale `VM-SOUND-Beta-0.1.0-Windows-x64-Setup.exe`.
+1. Instale `VM-SOUND-Beta-0.1.5-Windows-x64-Setup.exe`.
 2. Abra o atalho **VM SOUND Beta**.
 3. O aplicativo cria um projeto inicial em `%LOCALAPPDATA%\VM SOUND\Projects`.
 4. Use **Importar WAV** para trazer WAV ou AIFF para o projeto; os arquivos são copiados para a pasta de mídia do projeto.
@@ -38,7 +38,7 @@ O instalador verifica o WebView2 Runtime. Se não estiver presente, abre a pági
 - O motor usa o endpoint WASAPI padrão de saída e o endpoint padrão de captura; a UI ainda não oferece seletor de dispositivos.
 - A configuração inicial usa saída estéreo, 48 kHz e buffer solicitado de 512 quadros; WASAPI pode negociar a configuração efetiva.
 - O fluxo de gravação beta captura uma entrada mono padrão. Interfaces com múltiplas entradas ainda precisam de validação específica.
-- Separação musical por IA, Voice Lab, transformação avançada de voz, áudio espacial/8D/surround e masterização avançada não fazem parte da beta 0.1.0.
+- Separação musical por IA, Voice Lab, transformação avançada de voz, áudio espacial/8D/surround e masterização avançada não fazem parte da beta 0.1.5.
 - O CI verifica compilação, testes automatizados e construção do instalador, mas não substitui teste físico de latência, driver, microfone e saída de áudio em computadores reais.
 
 ## Onde ficam os dados

@@ -780,8 +780,8 @@ QWidget* DesktopMainWindow::buildProjectPage() {
     const auto snapshot = projectSnapshot();
     project_name->setText(qstr(snapshot.name));
     project_stats->setText(QString("%1 faixa(s)  •  %2 mídia(s)  •  %3 Hz  •  %4 BPM")
-        .arg(snapshot.tracks.size())
-        .arg(snapshot.assets.size())
+        .arg(static_cast<qulonglong>(snapshot.tracks.size()))
+        .arg(static_cast<qulonglong>(snapshot.assets.size()))
         .arg(snapshot.settings.sample_rate)
         .arg(snapshot.settings.tempo_bpm, 0, 'f', 0));
     columns->addWidget(systems, 1);
@@ -1373,7 +1373,7 @@ void DesktopMainWindow::refreshInspector() {
         static_cast<QVBoxLayout*>(card->layout())->addWidget(fx);
         connect(fx, &QPushButton::clicked, this, [this] { navigate(Page::Effects); });
         auto* media = new QLabel(QString("%1 região(ões) • %2 bandas EQ ativas • Compressor %3")
-            .arg(track->regions.size())
+            .arg(static_cast<qulonglong>(track->regions.size()))
             .arg(std::count_if(track->equalizer_bands.begin(), track->equalizer_bands.end(),
                 [](const auto& band) { return band.enabled; }))
             .arg(track->compressor.enabled ? "ligado" : "desligado"));
@@ -1394,7 +1394,7 @@ void DesktopMainWindow::refreshInspector() {
     sample_rate->setObjectName("Value");
     project_form->addRow(QStringLiteral("Andamento"), tempo);
     project_form->addRow(QStringLiteral("Taxa"), sample_rate);
-    project_form->addRow(QStringLiteral("Faixas"), new QLabel(QString::number(snapshot.tracks.size())));
+    project_form->addRow(QStringLiteral("Faixas"), new QLabel(QString::number(static_cast<qulonglong>(snapshot.tracks.size()))));
     static_cast<QVBoxLayout*>(project_card->layout())->addLayout(project_form);
     layout->addWidget(project_card);
     connect(tempo, &QDoubleSpinBox::editingFinished, this, [this, tempo] {
@@ -1425,15 +1425,34 @@ void DesktopMainWindow::refreshViews() {
         selected_track_id_ = snapshot.tracks.empty() ? std::string{} : snapshot.tracks.front().id;
     }
     next_track_id_ = 0U;
+    next_region_id_ = 0U;
+    recording_sequence_ = 0U;
     for (const auto& track : snapshot.tracks) {
-        constexpr std::string_view prefix = "track-";
-        if (!std::string_view(track.id).starts_with(prefix)) continue;
-        const auto suffix = std::string_view(track.id).substr(prefix.size());
-        try {
-            const auto parsed = std::stoull(std::string(suffix));
-            next_track_id_ = std::max(next_track_id_, parsed);
-        } catch (...) {
-            // Non-numeric track identifiers are valid; ignore them for the sequence.
+        const std::string_view track_id(track.id);
+        constexpr std::string_view track_prefix = "track-";
+        if (track_id.starts_with(track_prefix)) {
+            try {
+                next_track_id_ = std::max(
+                    next_track_id_, std::stoull(std::string(track_id.substr(track_prefix.size()))));
+            } catch (...) {
+                // Non-numeric track identifiers are valid; ignore them for the sequence.
+            }
+        }
+        for (const auto& region : track.regions) {
+            const std::string_view region_id(region.id);
+            constexpr std::string_view import_prefix = "region-import-";
+            constexpr std::string_view record_prefix = "recording-";
+            try {
+                if (region_id.starts_with(import_prefix)) {
+                    next_region_id_ = std::max(
+                        next_region_id_, std::stoull(std::string(region_id.substr(import_prefix.size()))));
+                } else if (region_id.starts_with(record_prefix)) {
+                    recording_sequence_ = std::max(
+                        recording_sequence_, std::stoull(std::string(region_id.substr(record_prefix.size()))));
+                }
+            } catch (...) {
+                // Other region-ID schemes are allowed; generated IDs remain unique by sequence.
+            }
         }
     }
     buildPages();
@@ -1968,7 +1987,7 @@ void DesktopMainWindow::refreshTransport() {
     const auto snapshot = projectSnapshot();
     const auto position = currentPlayheadFrame();
     const auto duration = projectDurationFrames(snapshot);
-    const double sample_rate = std::max(1U, snapshot.settings.sample_rate);
+    const double sample_rate = std::max(1.0, static_cast<double>(snapshot.settings.sample_rate));
     transport_clock_->setText(
         fmtTime(static_cast<double>(position) / sample_rate) +
         " / " + fmtTime(static_cast<double>(duration) / sample_rate));

@@ -6,6 +6,10 @@
 #include "projects/project_store.hpp"
 
 #include <QCloseEvent>
+#include <QAbstractItemView>
+#include <QDateTime>
+#include <QMouseEvent>
+#include <QPolygon>
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QFileDialog>
@@ -164,6 +168,16 @@ public:
         setMouseTracking(true);
         setMinimumSize(950, 210);
         setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::MinimumExpanding);
+    }
+
+    void zoom(double factor) {
+        pixels_per_second_ = std::clamp(pixels_per_second_ * factor, 8.0, 900.0);
+        setProject(project_, selected_track_, playhead_frame_);
+    }
+
+    void fitZoom() {
+        pixels_per_second_ = 72.0;
+        setProject(project_, selected_track_, playhead_frame_);
     }
 
     void setProject(
@@ -733,12 +747,15 @@ QWidget* DesktopMainWindow::buildEditorPage() {
     connect(add, &QPushButton::clicked, this, [this] { addTrack(); });
     connect(import, &QPushButton::clicked, this, [this] { importAudio(); });
     connect(zoom_out, &QPushButton::clicked, this, [this] {
-        if (timeline_) timeline_->setMinimumWidth(std::max(950, timeline_->minimumWidth() * 4 / 5));
+        if (timeline_) timeline_->zoom(0.8);
     });
     connect(zoom_in, &QPushButton::clicked, this, [this] {
-        if (timeline_) timeline_->setMinimumWidth(std::min(1'000'000, timeline_->minimumWidth() * 5 / 4));
+        if (timeline_) timeline_->zoom(1.25);
     });
-    connect(zoom_fit, &QPushButton::clicked, this, [this] { updateTimeline(); });
+    connect(zoom_fit, &QPushButton::clicked, this, [this] {
+        if (timeline_) timeline_->fitZoom();
+        updateTimeline();
+    });
     outer->addWidget(toolbar);
 
     auto* timeline_scroll = new QScrollArea(page);
@@ -1093,9 +1110,10 @@ QWidget* DesktopMainWindow::buildEffectsPage() {
     scroll->setWidget(content);
     outer->addWidget(scroll, 1);
 
-    connect(track_select, &QComboBox::currentIndexChanged, this, [this](int index) {
+    connect(track_select, qOverload<int>(&QComboBox::currentIndexChanged), this,
+        [this, track_select](int index) {
         if (index < 0) return;
-        selected_track_id_ = utf8(qobject_cast<QComboBox*>(sender())->itemData(index).toString());
+        selected_track_id_ = utf8(track_select->itemData(index).toString());
         refreshViews();
         navigate(Page::Effects);
     });
@@ -1192,9 +1210,11 @@ QWidget* DesktopMainWindow::buildEnginePage() {
 }
 
 void DesktopMainWindow::buildInspector() {
-    auto* layout = new QVBoxLayout(inspector_);
-    layout->setContentsMargins(14, 16, 14, 14);
-    layout->setSpacing(12);
+    if (!inspector_->layout()) {
+        auto* layout = new QVBoxLayout(inspector_);
+        layout->setContentsMargins(14, 16, 14, 14);
+        layout->setSpacing(12);
+    }
     refreshInspector();
 }
 
@@ -1294,6 +1314,12 @@ void DesktopMainWindow::navigate(Page page) {
 void DesktopMainWindow::refreshViews() {
     if (!pages_) return;
     const auto current = static_cast<Page>(std::max(0, pages_->currentIndex()));
+    const auto snapshot = projectSnapshot();
+    const auto selected = std::find_if(snapshot.tracks.begin(), snapshot.tracks.end(),
+        [this](const auto& item) { return item.id == selected_track_id_; });
+    if (selected == snapshot.tracks.end()) {
+        selected_track_id_ = snapshot.tracks.empty() ? std::string{} : snapshot.tracks.front().id;
+    }
     buildPages();
     buildInspector();
     refreshTransport();

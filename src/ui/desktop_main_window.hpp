@@ -127,6 +127,7 @@ private:
     QToolButton* nav_buttons_[6]{};
     QLabel* project_title_{nullptr};
     QLabel* transport_clock_{nullptr};
+    QLabel* transport_total_{nullptr};
     QLabel* transport_state_{nullptr};
     QLabel* output_peak_{nullptr};
     QProgressBar* master_left_{nullptr};

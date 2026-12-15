@@ -1,6 +1,6 @@
 'use strict';
 
-/* Native adapter for VM SOUND Beta 0.1.0.
+/* Native adapter for VM SOUND 0.1.5.
    The UI remains in /ui. All transport, import, recording, persistence and
    export commands cross WebView2 and execute in AudioApplication (C++). */
 
@@ -353,7 +353,7 @@ function vmNativeDisableBrowserDrop(event) {
   event.preventDefault();
   event.stopImmediatePropagation();
   if (event.type === 'drop') {
-    toast('Para importar com segurança, use Importar WAV. A seleção abre o diálogo nativo do Windows.');
+    toast('Para importar áudio, use Importar áudio. A seleção abre o diálogo nativo do Windows.');
   }
 }
 
@@ -368,10 +368,10 @@ function vmNativeInitialize() {
   window.addEventListener('dragover', vmNativeDisableBrowserDrop, true);
   window.addEventListener('drop', vmNativeDisableBrowserDrop, true);
 
-  const titleStatus = $('.title-center .pill');
+  const titleStatus = $('#appVersion');
   if (titleStatus) {
-    titleStatus.textContent = 'Motor C++ conectado';
-    titleStatus.title = 'Transporte e processamento executados pelo motor nativo WASAPI.';
+    titleStatus.textContent = '0.1.5';
+    titleStatus.title = 'VM SOUND 0.1.5 · Interface HTML/CSS hospedada no WebView2; motor C++ nativo.';
   }
   $('#outTxt').textContent = 'Motor de áudio C++ • WASAPI';
   $('#hDemo')?.setAttribute('hidden', 'hidden');
@@ -383,7 +383,7 @@ function vmNativeInitialize() {
     VM_NATIVE.ready = true;
     VM_NATIVE.pollTimer = window.setInterval(vmNativePoll, 120);
     vmNativePoll();
-    toast('VM SOUND Beta 0.1.0 conectado ao motor de áudio nativo.');
+    toast('VM SOUND 0.1.5 conectado ao motor de áudio nativo.');
   }).catch(error => {
     toast('Não foi possível carregar o projeto nativo: ' + error.message, 'err');
   });

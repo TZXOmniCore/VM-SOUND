@@ -126,7 +126,13 @@ constexpr UINT kWindowMinHeight = 640U;
     OPENFILENAMEW dialog{};
     dialog.lStructSize = sizeof(dialog);
     dialog.lpstrFilter =
-        L"Áudio suportado (*.wav;*.aif;*.aiff;*.mp3;*.aac;*.adts;*.m4a;*.mp4;*.wma;*.asf;*.flac;*.3gp;*.3gpp;*.3gp2;*.3g2)\0"
+        L"Áudio suportado (*.wav;*.mp3;*.flac;*.aif;*.aiff;*.m4a;*.aac;*.wma;*.ogg;*.opus)\\0"
+        L"*.wav;*.mp3;*.flac;*.aif;*.aiff;*.aifc;*.m4a;*.aac;*.wma;*.ogg;*.oga;*.opus;*.caf\\0"
+        L"Arquivos WAV (*.wav)\\0*.wav\\0"
+        L"Áudio comprimido (*.mp3;*.flac;*.m4a;*.aac;*.wma;*.ogg;*.opus)\\0"
+        L"*.mp3;*.flac;*.m4a;*.aac;*.wma;*.ogg;*.oga;*.opus\\0"
+        L"Todos os arquivos (*.*)\\0*.*\\0"
+        L"\\0";*.aif;*.aiff;*.mp3;*.aac;*.adts;*.m4a;*.mp4;*.wma;*.asf;*.flac;*.3gp;*.3gpp;*.3gp2;*.3g2)\0"
         L"*.wav;*.aif;*.aiff;*.mp3;*.aac;*.adts;*.m4a;*.mp4;*.wma;*.asf;*.flac;*.3gp;*.3gpp;*.3gp2;*.3g2\0"
         L"WAV (*.wav)\0*.wav\0AIFF (*.aif;*.aiff)\0*.aif;*.aiff\0"
         L"MP3 (*.mp3)\0*.mp3\0AAC (*.aac;*.adts)\0*.aac;*.adts\0"

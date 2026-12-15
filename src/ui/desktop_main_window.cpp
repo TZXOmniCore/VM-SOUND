@@ -574,8 +574,8 @@ protected:
                 static_cast<std::int64_t>(drag_original_.timeline_start_frame) + delta);
             preview.source_start_frame = static_cast<std::uint64_t>(
                 static_cast<std::int64_t>(drag_original_.source_start_frame) + source_delta);
-            preview.length_frames = drag_original_.length_frames -
-                static_cast<std::uint64_t>(delta);
+            preview.length_frames = static_cast<std::uint64_t>(
+                static_cast<std::int64_t>(drag_original_.length_frames) - delta);
         } else if (drag_mode_ == DragMode::TrimRight) {
             std::uint64_t maximum_length =
                 projects::kMaximumProjectTimelineFrame - drag_original_.timeline_start_frame;
@@ -590,7 +590,7 @@ protected:
                         std::max(source_per_timeline_frame, 1.0e-12))));
                 maximum_length = std::min(maximum_length, timeline_remaining);
             }
-            maximum_length = std::max(minimum_length, maximum_length);
+            if (maximum_length < minimum_length) return;
             const auto current_plus_delta = static_cast<long double>(drag_original_.length_frames) +
                 static_cast<long double>(delta_frames);
             preview.length_frames = static_cast<std::uint64_t>(std::clamp(
@@ -1271,6 +1271,16 @@ QWidget* DesktopMainWindow::buildEditorPage() {
     timeline_->onTrackSelected = [this](const std::string& id) {
         selectTrack(id);
     };
+    timeline_->onRegionSelected = [this](
+        const std::string& track_id, const std::string& region_id) {
+        selectRegion(track_id, region_id);
+    };
+    timeline_->onRegionChanged = [this](
+        const std::string& track_id,
+        const projects::ClipRegionDefinition&,
+        const projects::ClipRegionDefinition& edited) {
+        return commitRegionEdit(track_id, edited);
+    };
     timeline_->onMuteChanged = [this](const std::string& id, bool value) {
         setTrackMute(id, value);
         saveProject();
@@ -1657,6 +1667,89 @@ void DesktopMainWindow::refreshInspector() {
         auto* fx = makeButton(QStringLiteral("Abrir efeitos"));
         static_cast<QVBoxLayout*>(card->layout())->addWidget(fx);
         connect(fx, &QPushButton::clicked, this, [this] { navigate(Page::Effects); });
+        const auto selected_region = std::find_if(
+            track->regions.begin(), track->regions.end(),
+            [this](const auto& item) { return item.id == selected_region_id_; });
+        if (selected_region != track->regions.end()) {
+            const auto region_copy = *selected_region;
+            const auto region_asset = std::find_if(
+                snapshot.assets.begin(), snapshot.assets.end(),
+                [&region_copy](const auto& item) { return item.id == region_copy.asset_id; });
+            const double project_rate = std::max(
+                1.0, static_cast<double>(snapshot.settings.sample_rate));
+            const double source_rate = region_asset != snapshot.assets.end() &&
+                region_asset->source_sample_rate > 0U
+                ? static_cast<double>(region_asset->source_sample_rate)
+                : project_rate;
+            const double source_start_seconds =
+                static_cast<double>(region_copy.source_start_frame) / source_rate;
+            const double available_seconds = region_asset != snapshot.assets.end()
+                ? std::max(0.005, region_asset->duration_seconds - source_start_seconds)
+                : 86400.0;
+            const double start_seconds =
+                static_cast<double>(region_copy.timeline_start_frame) / project_rate;
+            const double length_seconds =
+                static_cast<double>(region_copy.length_frames) / project_rate;
+
+            auto* region_card = makeCard(QStringLiteral("Região selecionada"));
+            auto* region_form = new QFormLayout;
+            auto* start = makeNumber(0.0, 86400.0, start_seconds, 3, " s");
+            auto* length = makeNumber(0.005, available_seconds, length_seconds, 3, " s");
+            auto* gain = makeNumber(-90.0, 12.0, region_copy.gain_db, 1, " dB");
+            auto* fade_in = makeNumber(
+                0.0, length_seconds, static_cast<double>(region_copy.fade_in_frames) / project_rate, 3, " s");
+            auto* fade_out = makeNumber(
+                0.0, length_seconds, static_cast<double>(region_copy.fade_out_frames) / project_rate, 3, " s");
+            region_form->addRow(QStringLiteral("Início na timeline"), start);
+            region_form->addRow(QStringLiteral("Duração"), length);
+            region_form->addRow(QStringLiteral("Ganho do clip"), gain);
+            region_form->addRow(QStringLiteral("Fade-in"), fade_in);
+            region_form->addRow(QStringLiteral("Fade-out"), fade_out);
+            static_cast<QVBoxLayout*>(region_card->layout())->addLayout(region_form);
+
+            auto* source = new QLabel(QString("Origem na mídia: %1 s")
+                .arg(source_start_seconds, 0, 'f', 3), region_card);
+            source->setObjectName("Muted");
+            static_cast<QVBoxLayout*>(region_card->layout())->addWidget(source);
+            auto* hint = new QLabel(
+                QStringLiteral("Arraste o centro da região para mover e as bordas para cortar. "
+                               "As alterações estruturais param e retomam o motor automaticamente."),
+                region_card);
+            hint->setObjectName("Muted");
+            hint->setWordWrap(true);
+            static_cast<QVBoxLayout*>(region_card->layout())->addWidget(hint);
+            layout->addWidget(region_card);
+
+            const auto track_id = track->id;
+            const auto commit_region_controls =
+                [this, track_id, region_copy, start, length, gain, fade_in, fade_out, project_rate] {
+                    const double duration_seconds = length->value();
+                    if (fade_in->value() + fade_out->value() > duration_seconds + 1.0e-6) {
+                        QMessageBox::warning(
+                            this, QStringLiteral("Fades da região"),
+                            QStringLiteral("A soma do fade-in e do fade-out não pode ultrapassar a duração da região."));
+                        return;
+                    }
+                    auto edited = region_copy;
+                    edited.timeline_start_frame = static_cast<std::uint64_t>(
+                        std::llround(start->value() * project_rate));
+                    edited.length_frames = std::max<std::uint64_t>(
+                        1U, static_cast<std::uint64_t>(
+                            std::llround(duration_seconds * project_rate)));
+                    edited.gain_db = static_cast<float>(gain->value());
+                    edited.fade_in_frames = static_cast<std::uint64_t>(
+                        std::llround(fade_in->value() * project_rate));
+                    edited.fade_out_frames = static_cast<std::uint64_t>(
+                        std::llround(fade_out->value() * project_rate));
+                    (void)commitRegionEdit(track_id, edited);
+                };
+            connect(start, &QDoubleSpinBox::editingFinished, this, commit_region_controls);
+            connect(length, &QDoubleSpinBox::editingFinished, this, commit_region_controls);
+            connect(gain, &QDoubleSpinBox::editingFinished, this, commit_region_controls);
+            connect(fade_in, &QDoubleSpinBox::editingFinished, this, commit_region_controls);
+            connect(fade_out, &QDoubleSpinBox::editingFinished, this, commit_region_controls);
+        }
+
         auto* media = new QLabel(QString("%1 região(ões) • %2 bandas EQ ativas • Compressor %3")
             .arg(static_cast<qulonglong>(track->regions.size()))
             .arg(std::count_if(track->equalizer_bands.begin(), track->equalizer_bands.end(),
@@ -1738,6 +1831,11 @@ void DesktopMainWindow::refreshViews() {
         [this](const auto& item) { return item.id == selected_track_id_; });
     if (selected == snapshot.tracks.end()) {
         selected_track_id_ = snapshot.tracks.empty() ? std::string{} : snapshot.tracks.front().id;
+        selected_region_id_.clear();
+    } else if (!selected_region_id_.empty() &&
+        std::none_of(selected->regions.begin(), selected->regions.end(),
+            [this](const auto& item) { return item.id == selected_region_id_; })) {
+        selected_region_id_.clear();
     }
     next_track_id_ = 0U;
     next_region_id_ = 0U;
@@ -1886,6 +1984,7 @@ void DesktopMainWindow::openProject() {
         }
         project_path_ = path;
         selected_track_id_.clear();
+        selected_region_id_.clear();
         playhead_frame_ = 0U;
         refreshViews();
         return;
@@ -1939,6 +2038,7 @@ void DesktopMainWindow::newProject() {
     }
     project_path_ = path;
     selected_track_id_ = "track-1";
+    selected_region_id_.clear();
     next_track_id_ = 1U;
     next_region_id_ = 1U;
     playhead_frame_ = 0U;
@@ -2004,6 +2104,7 @@ void DesktopMainWindow::importAudioPath(const std::filesystem::path& source) {
         return;
     }
     selected_track_id_ = target->id;
+    selected_region_id_ = region.id;
     const auto saved = application_->save_project();
     if (!saved) showFailure(QStringLiteral("Salvar projeto"), saved.error().message);
     if (was_running) {
@@ -2047,8 +2148,168 @@ void DesktopMainWindow::addTrack() {
 
 void DesktopMainWindow::selectTrack(const std::string& track_id) {
     selected_track_id_ = track_id;
+    selected_region_id_.clear();
     refreshInspector();
     updateTimeline();
+}
+
+void DesktopMainWindow::selectRegion(
+    const std::string& track_id, const std::string& region_id) {
+    selected_track_id_ = track_id;
+    selected_region_id_ = region_id;
+    refreshInspector();
+    updateTimeline();
+}
+
+bool DesktopMainWindow::withStoppedAudioEngine(
+    const std::function<bool()>& edit) {
+    if (!application_ || !edit) return false;
+    if (application_->is_recording()) {
+        QMessageBox::warning(
+            this, QStringLiteral("Gravação ativa"),
+            QStringLiteral("Finalize a gravação antes de editar uma região."));
+        return false;
+    }
+
+    struct ResumeTrack final {
+        std::string id;
+        std::uint64_t position{0U};
+        bool was_playing{false};
+    };
+
+    const auto snapshot = projectSnapshot();
+    const bool engine_was_running =
+        application_->audio_state() == audio::AudioEngineState::Running;
+    const auto previous_playhead = currentPlayheadFrame();
+    std::vector<ResumeTrack> resume_tracks;
+    if (engine_was_running) {
+        resume_tracks.reserve(snapshot.tracks.size());
+        for (const auto& track : snapshot.tracks) {
+            resume_tracks.push_back({
+                track.id,
+                application_->track_position_frames(track.id).value_or(0U),
+                application_->track_playback_state(track.id) ==
+                    audio::TimelinePlaybackState::Playing
+            });
+            const auto stopped_track = application_->stop_track(track.id);
+            if (!stopped_track) {
+                showFailure(QStringLiteral("Editar região"), stopped_track.error().message);
+                return false;
+            }
+        }
+        const auto stopped = application_->stop();
+        if (!stopped) {
+            showFailure(QStringLiteral("Editar região"), stopped.error().message);
+            return false;
+        }
+    }
+
+    bool edited = false;
+    try {
+        edited = edit();
+    } catch (const std::exception& exception) {
+        showFailure(QStringLiteral("Editar região"), exception.what());
+    } catch (...) {
+        showFailure(QStringLiteral("Editar região"),
+            "Ocorreu um erro inesperado ao editar a região.");
+    }
+
+    bool saved = false;
+    if (edited) {
+        const auto result = application_->save_project();
+        if (!result) {
+            showFailure(QStringLiteral("Salvar região"), result.error().message);
+        } else {
+            saved = true;
+        }
+    }
+
+    if (engine_was_running) {
+        const auto started = application_->start();
+        if (!started) {
+            showFailure(QStringLiteral("Retomar motor de áudio"), started.error().message);
+        } else {
+            for (const auto& track : resume_tracks) {
+                if (!track.was_playing) continue;
+                const auto duration = application_->track_duration_frames(track.id).value_or(0U);
+                if (duration == 0U || track.position >= duration) continue;
+                const auto seek = application_->seek_track_to_frame(
+                    track.id, std::min(track.position, duration));
+                if (!seek) {
+                    showFailure(QStringLiteral("Retomar reprodução"), seek.error().message);
+                    continue;
+                }
+                const auto playing = application_->play_track(track.id);
+                if (!playing) {
+                    showFailure(QStringLiteral("Retomar reprodução"), playing.error().message);
+                }
+            }
+        }
+    }
+
+    playhead_frame_ = previous_playhead;
+    refreshViews();
+    return edited && saved;
+}
+
+bool DesktopMainWindow::commitRegionEdit(
+    const std::string& track_id,
+    const projects::ClipRegionDefinition& edited_region) {
+    const auto previous = application_->track_region(track_id, edited_region.id);
+    if (!previous.has_value()) {
+        QMessageBox::warning(
+            this, QStringLiteral("Editar região"),
+            QStringLiteral("A região selecionada não existe mais no projeto."));
+        return false;
+    }
+
+    if (edited_region.length_frames == 0U ||
+        edited_region.timeline_start_frame > projects::kMaximumProjectTimelineFrame ||
+        edited_region.length_frames >
+            projects::kMaximumProjectTimelineFrame - edited_region.timeline_start_frame ||
+        edited_region.fade_in_frames > edited_region.length_frames ||
+        edited_region.fade_out_frames >
+            edited_region.length_frames - edited_region.fade_in_frames ||
+        !std::isfinite(edited_region.gain_db) ||
+        edited_region.gain_db < -90.0F || edited_region.gain_db > 12.0F) {
+        QMessageBox::warning(
+            this, QStringLiteral("Editar região"),
+            QStringLiteral("Os valores da região estão fora dos limites permitidos."));
+        refreshInspector();
+        updateTimeline();
+        return false;
+    }
+
+    return withStoppedAudioEngine([this, track_id, previous = *previous, edited_region] {
+        const auto structure = application_->update_timeline_region(
+            track_id, edited_region.id,
+            edited_region.timeline_start_frame,
+            edited_region.source_start_frame,
+            edited_region.length_frames);
+        if (!structure) {
+            showFailure(QStringLiteral("Editar região"), structure.error().message);
+            return false;
+        }
+
+        const auto processing = application_->set_timeline_region_processing(
+            track_id, edited_region.id, edited_region.gain_db,
+            edited_region.fade_in_frames, edited_region.fade_out_frames);
+        if (!processing) {
+            const auto rollback_structure = application_->update_timeline_region(
+                track_id, previous.id,
+                previous.timeline_start_frame,
+                previous.source_start_frame,
+                previous.length_frames);
+            if (rollback_structure) {
+                (void)application_->set_timeline_region_processing(
+                    track_id, previous.id, previous.gain_db,
+                    previous.fade_in_frames, previous.fade_out_frames);
+            }
+            showFailure(QStringLiteral("Processamento da região"), processing.error().message);
+            return false;
+        }
+        return true;
+    });
 }
 
 void DesktopMainWindow::startOrPausePlayback() {
@@ -2192,7 +2453,10 @@ void DesktopMainWindow::stopRecording() {
         const auto saved = application_->save_project();
         if (!saved) showFailure(QStringLiteral("Salvar gravação"), saved.error().message);
         const auto region = application_->track_region(recording_track_id_, region_id);
-        if (region) playhead_frame_ = region->timeline_start_frame + region->length_frames;
+        if (region) {
+            selected_region_id_ = region_id;
+            playhead_frame_ = region->timeline_start_frame + region->length_frames;
+        }
     }
     recording_path_.clear();
     recording_track_id_.clear();
@@ -2256,10 +2520,11 @@ void DesktopMainWindow::setMasterMute(bool value) {
 }
 
 void DesktopMainWindow::updateTimeline() {
-    if (!timeline_ || !pages_) return;
+    if (!timeline_ || !pages_ || timeline_->isDraggingRegion()) return;
     const auto snapshot = projectSnapshot();
     timeline_->setProject(
-        snapshot, selected_track_id_, currentPlayheadFrame(), waveform_cache_);
+        snapshot, selected_track_id_, selected_region_id_,
+        currentPlayheadFrame(), waveform_cache_);
 }
 
 void DesktopMainWindow::requestMissingWaveforms() {

@@ -85,7 +85,7 @@ public:
         exporting::WavExportOptions options = {},
         std::stop_token stop_token = {},
         exporting::WavExportProgressCallback progress = {});
-    // Copies and validates supported uncompressed media into Media/Imported,
+    // Copies and decodes supported media into Media/Imported, preserving the source container.
     // then registers metadata in the current stopped project. Persist with save_project().
     [[nodiscard]] core::Result<projects::MediaAssetReference> import_audio_asset(
         const std::filesystem::path& source_file,

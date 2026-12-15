@@ -7,6 +7,7 @@
 
 #include <QCloseEvent>
 #include <QCheckBox>
+#include <QColor>
 #include <QAbstractSpinBox>
 #include <QAbstractItemView>
 #include <QDateTime>
@@ -47,6 +48,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <unordered_map>
 #include <vector>
 
 namespace vmsound::ui {
@@ -174,7 +176,7 @@ public:
 
     void zoom(double factor) {
         pixels_per_second_ = std::clamp(pixels_per_second_ * factor, 8.0, 900.0);
-        setProject(project_, selected_track_, playhead_frame_);
+        if (waveforms_ != nullptr) setProject(project_, selected_track_, playhead_frame_, *waveforms_);
     }
 
     void fitZoom() {
@@ -185,10 +187,12 @@ public:
     void setProject(
         projects::ProjectDocument project,
         std::string selected_track,
-        std::uint64_t playhead) {
+        std::uint64_t playhead,
+        const std::unordered_map<std::string, audio::WaveformPyramid>& waveforms) {
         project_ = std::move(project);
         selected_track_ = std::move(selected_track);
         playhead_frame_ = playhead;
+        waveforms_ = &waveforms;
         double duration = 8.0;
         for (const auto& track : project_.tracks) {
             for (const auto& region : track.regions) {
@@ -303,9 +307,75 @@ protected:
                 }
                 painter.drawText(clip.adjusted(8, 3, -8, -3),
                     Qt::AlignLeft | Qt::AlignTop, media_name);
-                painter.setPen(QColor(255, 255, 255, 70));
-                painter.drawLine(clip.left() + 7, clip.center().y(),
-                    clip.right() - 7, clip.center().y());
+                const auto waveform = waveforms_ != nullptr
+                    ? waveforms_->find(region.asset_id)
+                    : std::unordered_map<std::string, audio::WaveformPyramid>::const_iterator{};
+                if (waveforms_ != nullptr && waveform != waveforms_->end() &&
+                    !waveform->second.levels.empty() &&
+                    waveform->second.channel_count > 0U) {
+                    const auto& pyramid = waveform->second;
+                    const double frames_per_pixel =
+                        static_cast<double>(pyramid.sample_rate) / pixels_per_second_;
+                    std::size_t level_index = 0U;
+                    for (std::size_t level = 0U; level < pyramid.levels.size(); ++level) {
+                        if (static_cast<double>(pyramid.levels[level].frames_per_peak) <=
+                            frames_per_pixel) {
+                            level_index = level;
+                        } else {
+                            break;
+                        }
+                    }
+                    const auto& level = pyramid.levels[level_index];
+                    const auto channel_count = std::min<std::uint32_t>(
+                        2U, std::min(pyramid.channel_count, level.channel_count));
+                    if (channel_count > 0U && level.peak_count > 0U) {
+                        const double project_rate = static_cast<double>(sample_rate);
+                        const double source_rate = static_cast<double>(pyramid.sample_rate);
+                        const double source_length =
+                            static_cast<double>(region.length_frames) * source_rate / project_rate;
+                        const double channel_height =
+                            static_cast<double>(clip.height() - 16) / channel_count;
+                        painter.setPen(QPen(color.lighter(145), 1.0));
+                        for (int column = 0; column < clip.width() - 12; ++column) {
+                            const double progress =
+                                (static_cast<double>(column) + 0.5) /
+                                static_cast<double>(std::max(1, clip.width() - 12));
+                            const double source_frame =
+                                static_cast<double>(region.source_start_frame) +
+                                progress * source_length;
+                            const auto peak_index = static_cast<std::uint64_t>(
+                                std::max(0.0, std::floor(
+                                    source_frame /
+                                    static_cast<double>(std::max<std::uint64_t>(
+                                        1U, level.frames_per_peak)))));
+                            if (peak_index >= level.peak_count) continue;
+                            for (std::uint32_t channel = 0U; channel < channel_count; ++channel) {
+                                const auto peak_offset =
+                                    static_cast<std::size_t>(peak_index) * level.channel_count + channel;
+                                if (peak_offset >= level.peaks.size()) continue;
+                                const auto& peak = level.peaks[peak_offset];
+                                const double center_y =
+                                    static_cast<double>(clip.top() + 8) +
+                                    channel_height * (static_cast<double>(channel) + 0.5);
+                                const double amplitude = std::max(1.0, channel_height * 0.46);
+                                const double top_y = center_y -
+                                    std::clamp(static_cast<double>(peak.maximum), -1.0, 1.0) * amplitude;
+                                const double bottom_y = center_y -
+                                    std::clamp(static_cast<double>(peak.minimum), -1.0, 1.0) * amplitude;
+                                const int x = clip.left() + 6 + column;
+                                painter.drawLine(
+                                    x,
+                                    static_cast<int>(std::round(std::min(top_y, bottom_y))),
+                                    x,
+                                    static_cast<int>(std::round(std::max(top_y, bottom_y))));
+                            }
+                        }
+                    }
+                } else {
+                    painter.setPen(QColor(255, 255, 255, 70));
+                    painter.drawLine(clip.left() + 7, clip.center().y(),
+                        clip.right() - 7, clip.center().y());
+                }
             }
         }
 
@@ -356,6 +426,7 @@ private:
     std::string selected_track_;
     std::uint64_t playhead_frame_{0U};
     double pixels_per_second_{72.0};
+    const std::unordered_map<std::string, audio::WaveformPyramid>* waveforms_{nullptr};
 };
 
 DesktopMainWindow::DesktopMainWindow(
@@ -375,6 +446,7 @@ DesktopMainWindow::DesktopMainWindow(
     refreshViews();
     refresh_timer_.setInterval(100);
     connect(&refresh_timer_, &QTimer::timeout, this, [this] {
+        collectWaveformResults();
         refreshTransport();
         updateTimeline();
     });
@@ -1364,6 +1436,7 @@ void DesktopMainWindow::refreshViews() {
     }
     buildPages();
     buildInspector();
+    requestMissingWaveforms();
     refreshTransport();
     navigate(current);
 }

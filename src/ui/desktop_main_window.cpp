@@ -2227,16 +2227,6 @@ bool DesktopMainWindow::withStoppedAudioEngine(
             "Ocorreu um erro inesperado ao editar a região.");
     }
 
-    bool saved = false;
-    if (edited) {
-        const auto result = application_->save_project();
-        if (!result) {
-            showFailure(QStringLiteral("Salvar região"), result.error().message);
-        } else {
-            saved = true;
-        }
-    }
-
     if (engine_was_running) {
         const auto started = application_->start();
         if (!started) {
@@ -2272,7 +2262,7 @@ bool DesktopMainWindow::withStoppedAudioEngine(
 
     playhead_frame_ = previous_playhead;
     refreshViews();
-    return edited && saved;
+    return edited;
 }
 
 bool DesktopMainWindow::commitRegionEdit(
@@ -2329,6 +2319,22 @@ bool DesktopMainWindow::commitRegionEdit(
                     previous.fade_in_frames, previous.fade_out_frames);
             }
             showFailure(QStringLiteral("Processamento da região"), processing.error().message);
+            return false;
+        }
+
+        const auto saved = application_->save_project();
+        if (!saved) {
+            const auto rollback_structure = application_->update_timeline_region(
+                track_id, previous.id,
+                previous.timeline_start_frame,
+                previous.source_start_frame,
+                previous.length_frames);
+            if (rollback_structure) {
+                (void)application_->set_timeline_region_processing(
+                    track_id, previous.id, previous.gain_db,
+                    previous.fade_in_frames, previous.fade_out_frames);
+            }
+            showFailure(QStringLiteral("Salvar região"), saved.error().message);
             return false;
         }
         return true;

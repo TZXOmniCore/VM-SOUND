@@ -1,0 +1,28 @@
+VM SOUND 0.1.5 — AVISO DE COMPONENTES DE TERCEIROS
+
+Qt 6.12.1 — módulos QtCore, QtGui e QtWidgets, além do plugin de plataforma Windows (qwindows).
+
+Os componentes Qt usados nesta versão são distribuídos sob GNU Lesser General Public License v3 (LGPLv3), conforme a licença aplicável a cada componente. O VM SOUND se conecta às bibliotecas Qt por ligação dinâmica; as DLLs permanecem separadas do executável.
+
+O código-fonte do VM SOUND não é coberto pela LGPL do Qt. A LGPL permite que o aplicativo que usa a biblioteca permaneça proprietário, desde que todas as obrigações da LGPLv3 sejam cumpridas. Entre elas estão manter a possibilidade de substituir/religar as bibliotecas compatíveis, entregar o texto da licença e disponibilizar o código-fonte correspondente das bibliotecas Qt utilizadas, incluindo modificações caso existam.
+
+Nesta distribuição não foram aplicadas modificações aos fontes das bibliotecas Qt.
+
+Versão correspondente:
+- Qt: 6.12.1
+- Repositório-fonte: https://code.qt.io/cgit/qt/qtbase.git/
+- Tag de origem: v6.12.1
+- Componentes utilizados: Qt Core, Qt GUI, Qt Widgets e plugin de plataforma Windows.
+
+Código-fonte correspondente:
+- O código-fonte oficial do Qt 6.12.1 pode ser obtido no arquivo de fontes da versão 6.12.1:
+  https://download.qt.io/official_releases/qt/6.12/6.12.1/submodules/qtbase-everywhere-src-6.12.1.tar.xz
+- A distribuição do VM SOUND deve manter uma cópia local ou uma oferta escrita válida de fornecimento do código-fonte correspondente ao Qt 6.12.1, nos termos da LGPLv3. O link acima identifica a versão de origem, mas não substitui por si só essa obrigação do distribuidor.
+
+Texto da licença: Qt-LGPL-3.0.txt.
+
+Licenciamento Qt:
+https://doc.qt.io/qt-6.12/licensing.html
+
+Observação importante ao distribuidor:
+Antes de distribuir a versão final, confirme que o pacote inclui todos os avisos de copyright/licença das bibliotecas efetivamente copiadas pelo windeployqt e que o mecanismo de disponibilização do código-fonte correspondente está operacional. Se essas condições não forem aceitas, a alternativa é obter uma licença comercial do Qt ou substituir o toolkit por controles nativos do Windows.

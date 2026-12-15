@@ -23,6 +23,7 @@ class QStackedWidget;
 class QTableWidget;
 class QToolButton;
 class QWidget;
+class QCloseEvent;
 
 namespace vmsound::ui {
 
@@ -85,6 +86,7 @@ private:
     void stopRecording();
     void exportWav();
     void closeSafely();
+    void closeEvent(QCloseEvent* event) override;
 
     void setTrackGain(const std::string& track_id, float value);
     void setTrackPan(const std::string& track_id, float value);
@@ -104,6 +106,7 @@ private:
     std::uint64_t next_track_id_{2U};
     std::uint64_t next_region_id_{1U};
     std::uint64_t recording_sequence_{0U};
+    std::uint64_t recording_start_frame_{0U};
     bool capture_available_{false};
     bool mixer_visible_{true};
     bool closing_{false};

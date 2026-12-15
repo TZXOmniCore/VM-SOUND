@@ -2,7 +2,7 @@ name: Foundation CI
 
 on:
   push:
-    branches: [main, beta/0.1.5, development/0.1.5]
+    branches: [main, beta/0.1.0, development/0.1.5]
     paths-ignore:
       - '**/*.md'
   pull_request:
@@ -55,7 +55,7 @@ jobs:
           Copy-Item "build/Release/vmsound.exe" $stage
           Copy-Item "build/Release/ui" $stage -Recurse
           @(
-            "VM SOUND 0.1.5 0.1.5",
+            "VM SOUND 0.1.5",
             "",
             "Requires Windows 10/11 x64 and Microsoft Edge WebView2 Evergreen Runtime.",
             "Run vmsound.exe. UI files must remain in the adjacent ui folder.",

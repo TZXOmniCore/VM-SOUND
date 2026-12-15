@@ -8,6 +8,7 @@
 #include <QCloseEvent>
 #include <QCheckBox>
 #include <QColor>
+#include <QCursor>
 #include <QAbstractSpinBox>
 #include <QAbstractItemView>
 #include <QDateTime>
@@ -206,25 +207,31 @@ public:
         setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::MinimumExpanding);
     }
 
+    [[nodiscard]] bool isDraggingRegion() const noexcept { return drag_active_; }
+
     void zoom(double factor) {
         pixels_per_second_ = std::clamp(pixels_per_second_ * factor, 8.0, 900.0);
-        if (waveforms_ != nullptr) setProject(project_, selected_track_, playhead_frame_, *waveforms_);
+        if (waveforms_ != nullptr) {
+            setProject(project_, selected_track_, selected_region_, playhead_frame_, *waveforms_);
+        }
     }
 
     void fitZoom() {
         pixels_per_second_ = 72.0;
         if (waveforms_ != nullptr) {
-            setProject(project_, selected_track_, playhead_frame_, *waveforms_);
+            setProject(project_, selected_track_, selected_region_, playhead_frame_, *waveforms_);
         }
     }
 
     void setProject(
         projects::ProjectDocument project,
         std::string selected_track,
+        std::string selected_region,
         std::uint64_t playhead,
         const std::unordered_map<std::string, audio::WaveformPyramid>& waveforms) {
         project_ = std::move(project);
         selected_track_ = std::move(selected_track);
+        selected_region_ = std::move(selected_region);
         playhead_frame_ = playhead;
         waveforms_ = &waveforms;
         double duration = 8.0;
@@ -243,6 +250,11 @@ public:
     }
 
     std::function<void(const std::string&)> onTrackSelected;
+    std::function<void(const std::string&, const std::string&)> onRegionSelected;
+    std::function<bool(
+        const std::string&,
+        const projects::ClipRegionDefinition&,
+        const projects::ClipRegionDefinition&)> onRegionChanged;
     std::function<void(const std::string&, bool)> onMuteChanged;
     std::function<void(const std::string&, bool)> onSoloChanged;
     std::function<void(double)> onSeek;
@@ -327,9 +339,19 @@ protected:
                 const int x = header_width + static_cast<int>(start_seconds * pixels_per_second_);
                 const int w = std::max(12, static_cast<int>(length_seconds * pixels_per_second_));
                 const QRect clip(x, y + 8, w, lane_height - 16);
-                painter.setPen(QPen(color.lighter(135), 1));
-                painter.setBrush(QColor(color.red(), color.green(), color.blue(), 38));
+                const bool selected_region = region.id == selected_region_;
+                painter.setPen(QPen(
+                    selected_region ? QColor(kAmber) : color.lighter(135),
+                    selected_region ? 2 : 1));
+                painter.setBrush(QColor(color.red(), color.green(), color.blue(),
+                    selected_region ? 58 : 38));
                 painter.drawRoundedRect(clip, 4, 4);
+                if (selected_region) {
+                    painter.setPen(Qt::NoPen);
+                    painter.setBrush(QColor(kAmber));
+                    painter.drawRoundedRect(QRect(clip.left() + 3, clip.top() + 4, 4, 16), 2, 2);
+                    painter.drawRoundedRect(QRect(clip.right() - 7, clip.top() + 4, 4, 16), 2, 2);
+                }
                 painter.setPen(color.lighter(135));
                 painter.setFont(QFont("Segoe UI", 9, QFont::DemiBold));
                 QString media_name = qstr(region.asset_id);
@@ -426,6 +448,7 @@ protected:
     }
 
     void mousePressEvent(QMouseEvent* event) override {
+        if (event->button() != Qt::LeftButton) return;
         constexpr int header_width = 236;
         constexpr int ruler_height = 30;
         constexpr int lane_height = 100;
@@ -433,6 +456,7 @@ protected:
         const int x = event->position().toPoint().x();
         if (y < ruler_height && x >= header_width) {
             if (onSeek) onSeek(static_cast<double>(x - header_width) / pixels_per_second_);
+            event->accept();
             return;
         }
         if (y < ruler_height) return;
@@ -448,19 +472,187 @@ protected:
                 onSoloChanged(track.id, !track.solo);
                 return;
             }
+            if (onTrackSelected) onTrackSelected(track.id);
+            return;
         }
+
+        const auto sample_rate = std::max<std::uint32_t>(1U, project_.settings.sample_rate);
+        const auto clicked_frame = static_cast<std::uint64_t>(std::max(
+            0.0, std::floor(static_cast<double>(x - header_width) /
+                pixels_per_second_ * static_cast<double>(sample_rate))));
+        const projects::ClipRegionDefinition* hit_region = nullptr;
+        int hit_left = 0;
+        int hit_right = 0;
+        for (const auto& region : track.regions) {
+            const auto end_frame = region.timeline_start_frame + region.length_frames;
+            if (clicked_frame < region.timeline_start_frame || clicked_frame >= end_frame) continue;
+            hit_region = &region;
+            hit_left = header_width + static_cast<int>(
+                static_cast<double>(region.timeline_start_frame) /
+                static_cast<double>(sample_rate) * pixels_per_second_);
+            hit_right = header_width + static_cast<int>(
+                static_cast<double>(end_frame) /
+                static_cast<double>(sample_rate) * pixels_per_second_);
+            break;
+        }
+
         if (onTrackSelected) onTrackSelected(track.id);
-        if (x >= header_width && onSeek) {
+        if (hit_region != nullptr) {
+            if (onRegionSelected) onRegionSelected(track.id, hit_region->id);
+            drag_original_ = *hit_region;
+            drag_track_id_ = track.id;
+            drag_region_id_ = hit_region->id;
+            drag_origin_x_ = x;
+            if (std::abs(x - hit_left) <= 8) drag_mode_ = DragMode::TrimLeft;
+            else if (std::abs(hit_right - x) <= 8) drag_mode_ = DragMode::TrimRight;
+            else drag_mode_ = DragMode::Move;
+            drag_active_ = true;
+            drag_changed_ = false;
+            setCursor(drag_mode_ == DragMode::Move
+                ? Qt::ClosedHandCursor : Qt::SizeHorCursor);
+            event->accept();
+            return;
+        }
+
+        if (onSeek) {
             onSeek(static_cast<double>(x - header_width) / pixels_per_second_);
         }
     }
 
+    void mouseMoveEvent(QMouseEvent* event) override {
+        if (!drag_active_ || !(event->buttons() & Qt::LeftButton)) return;
+        const auto sample_rate = std::max<std::uint32_t>(1U, project_.settings.sample_rate);
+        const auto delta_frames = static_cast<std::int64_t>(std::llround(
+            static_cast<double>(event->position().x() - drag_origin_x_) /
+            pixels_per_second_ * static_cast<double>(sample_rate)));
+        const auto track = std::find_if(project_.tracks.begin(), project_.tracks.end(),
+            [this](const auto& item) { return item.id == drag_track_id_; });
+        if (track == project_.tracks.end()) return;
+        auto region = std::find_if(track->regions.begin(), track->regions.end(),
+            [this](const auto& item) { return item.id == drag_region_id_; });
+        if (region == track->regions.end()) return;
+
+        projects::ClipRegionDefinition preview = drag_original_;
+        const auto minimum_length = std::max<std::uint64_t>(
+            1U, static_cast<std::uint64_t>(std::ceil(
+                0.005 * static_cast<double>(sample_rate))));
+        const auto asset = std::find_if(project_.assets.begin(), project_.assets.end(),
+            [this](const auto& item) { return item.id == drag_original_.asset_id; });
+        const double source_rate = asset != project_.assets.end() && asset->source_sample_rate > 0U
+            ? static_cast<double>(asset->source_sample_rate)
+            : static_cast<double>(sample_rate);
+        const double source_per_timeline_frame =
+            source_rate / static_cast<double>(sample_rate);
+
+        if (drag_mode_ == DragMode::Move) {
+            const auto maximum_start = projects::kMaximumProjectTimelineFrame >
+                    drag_original_.length_frames
+                ? projects::kMaximumProjectTimelineFrame - drag_original_.length_frames
+                : 0U;
+            const auto proposed = static_cast<long double>(drag_original_.timeline_start_frame) +
+                static_cast<long double>(delta_frames);
+            preview.timeline_start_frame = static_cast<std::uint64_t>(std::clamp(
+                proposed, 0.0L, static_cast<long double>(maximum_start)));
+        } else if (drag_mode_ == DragMode::TrimLeft) {
+            const auto lower_by_timeline =
+                -static_cast<std::int64_t>(std::min<std::uint64_t>(
+                    drag_original_.timeline_start_frame,
+                    static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())));
+            const auto source_limit = static_cast<std::int64_t>(std::min<double>(
+                static_cast<double>(std::numeric_limits<std::int64_t>::max()),
+                std::floor(static_cast<double>(drag_original_.source_start_frame) /
+                    std::max(source_per_timeline_frame, 1.0e-12))));
+            const auto lower = std::max(lower_by_timeline, -source_limit);
+            const auto upper = static_cast<std::int64_t>(std::min<std::uint64_t>(
+                drag_original_.length_frames > minimum_length
+                    ? drag_original_.length_frames - minimum_length : 0U,
+                static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())));
+            const auto delta = std::clamp(delta_frames, lower, upper);
+            const auto source_delta = static_cast<std::int64_t>(std::llround(
+                static_cast<double>(delta) * source_per_timeline_frame));
+            preview.timeline_start_frame = static_cast<std::uint64_t>(
+                static_cast<std::int64_t>(drag_original_.timeline_start_frame) + delta);
+            preview.source_start_frame = static_cast<std::uint64_t>(
+                static_cast<std::int64_t>(drag_original_.source_start_frame) + source_delta);
+            preview.length_frames = drag_original_.length_frames -
+                static_cast<std::uint64_t>(delta);
+        } else if (drag_mode_ == DragMode::TrimRight) {
+            std::uint64_t maximum_length =
+                projects::kMaximumProjectTimelineFrame - drag_original_.timeline_start_frame;
+            if (asset != project_.assets.end() && asset->source_sample_rate > 0U) {
+                const auto asset_frames = static_cast<std::uint64_t>(std::max(
+                    0.0, std::floor(asset->duration_seconds *
+                        static_cast<double>(asset->source_sample_rate))));
+                const auto source_remaining = asset_frames > drag_original_.source_start_frame
+                    ? asset_frames - drag_original_.source_start_frame : 0U;
+                const auto timeline_remaining = static_cast<std::uint64_t>(std::max(
+                    0.0, std::floor(static_cast<double>(source_remaining) /
+                        std::max(source_per_timeline_frame, 1.0e-12))));
+                maximum_length = std::min(maximum_length, timeline_remaining);
+            }
+            maximum_length = std::max(minimum_length, maximum_length);
+            const auto current_plus_delta = static_cast<long double>(drag_original_.length_frames) +
+                static_cast<long double>(delta_frames);
+            preview.length_frames = static_cast<std::uint64_t>(std::clamp(
+                current_plus_delta,
+                static_cast<long double>(minimum_length),
+                static_cast<long double>(maximum_length)));
+        }
+
+        preview.fade_in_frames = std::min(drag_original_.fade_in_frames, preview.length_frames);
+        preview.fade_out_frames = std::min(
+            drag_original_.fade_out_frames,
+            preview.length_frames - preview.fade_in_frames);
+
+        drag_changed_ =
+            preview.timeline_start_frame != drag_original_.timeline_start_frame ||
+            preview.source_start_frame != drag_original_.source_start_frame ||
+            preview.length_frames != drag_original_.length_frames;
+        *region = preview;
+        update();
+    }
+
+    void mouseReleaseEvent(QMouseEvent* event) override {
+        if (!drag_active_ || event->button() != Qt::LeftButton) return;
+        drag_active_ = false;
+        setCursor(Qt::ArrowCursor);
+        if (!drag_changed_) {
+            update();
+            return;
+        }
+
+        const auto track = std::find_if(project_.tracks.begin(), project_.tracks.end(),
+            [this](const auto& item) { return item.id == drag_track_id_; });
+        if (track == project_.tracks.end()) return;
+        const auto region = std::find_if(track->regions.begin(), track->regions.end(),
+            [this](const auto& item) { return item.id == drag_region_id_; });
+        if (region == track->regions.end()) return;
+
+        const auto edited = *region;
+        if (onRegionChanged && onRegionChanged(drag_track_id_, drag_original_, edited)) {
+            drag_original_ = edited;
+        } else {
+            *region = drag_original_;
+            update();
+        }
+    }
+
 private:
+    enum class DragMode { None, Move, TrimLeft, TrimRight };
+
     projects::ProjectDocument project_;
     std::string selected_track_;
+    std::string selected_region_;
     std::uint64_t playhead_frame_{0U};
     double pixels_per_second_{72.0};
     const std::unordered_map<std::string, audio::WaveformPyramid>* waveforms_{nullptr};
+    DragMode drag_mode_{DragMode::None};
+    bool drag_active_{false};
+    bool drag_changed_{false};
+    int drag_origin_x_{0};
+    std::string drag_track_id_;
+    std::string drag_region_id_;
+    projects::ClipRegionDefinition drag_original_;
 };
 
 DesktopMainWindow::DesktopMainWindow(

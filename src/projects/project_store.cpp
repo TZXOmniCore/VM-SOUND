@@ -236,6 +236,23 @@ using NtCreateFileRoutine = NTSTATUS (NTAPI*)(
     return routine;
 }
 
+using NtSetInformationFileRoutine = NTSTATUS (NTAPI*)(
+    HANDLE,
+    PIO_STATUS_BLOCK,
+    PVOID,
+    ULONG,
+    ULONG);
+
+[[nodiscard]] NtSetInformationFileRoutine get_nt_set_information_file() noexcept {
+    static const auto routine = []() noexcept -> NtSetInformationFileRoutine {
+        const HMODULE module = GetModuleHandleW(L"ntdll.dll");
+        if (module == nullptr) return nullptr;
+        return reinterpret_cast<NtSetInformationFileRoutine>(
+            GetProcAddress(module, "NtSetInformationFile"));
+    }();
+    return routine;
+}
+
 [[nodiscard]] std::string nt_status_text(NTSTATUS status) {
     return "NTSTATUS " + std::to_string(static_cast<unsigned long>(status));
 }
@@ -795,80 +812,58 @@ struct PosixProjectDestination final {
     }
 
     // Rename relative to the already validated parent-directory handle.
-    // This avoids reopening an absolute path after validation (TOCTOU) and
-    // keeps the target entry in the same directory as the temporary file.
+    // SetFileInformationByHandle rejects every non-null RootDirectory on
+    // supported Windows runners with ERROR_INVALID_PARAMETER. The native
+    // NtSetInformationFile path accepts the documented relative-directory
+    // form and keeps the validated directory handle as the rename anchor.
+    struct NativeFileRenameInformation final {
+        BOOLEAN replace_if_exists;
+        HANDLE root_directory;
+        ULONG file_name_length;
+        WCHAR file_name[1];
+    };
+
+    constexpr ULONG kFileRenameInformation = 10U;
     const auto filename_bytes = parent.filename.size() * sizeof(wchar_t);
-    if (filename_bytes > std::numeric_limits<DWORD>::max() ||
-        sizeof(FILE_RENAME_INFO) >
-            std::numeric_limits<std::size_t>::max() - filename_bytes - sizeof(wchar_t)) {
+    constexpr auto name_offset = offsetof(NativeFileRenameInformation, file_name);
+    if (filename_bytes > std::numeric_limits<ULONG>::max() ||
+        filename_bytes > std::numeric_limits<std::size_t>::max() - name_offset) {
         (void)temporary.close();
         return Result<void>::failure(
             ErrorCode::Validation,
             "Windows project destination name exceeds the supported rename buffer size.");
     }
 
-    // The buffer must be at least sizeof(FILE_RENAME_INFO) + FileNameLength.
-    // Include a trailing UTF-16 NUL for compatibility with APIs/tools that
-    // inspect the variable-length member as a terminated string.
-    const auto rename_buffer_size =
-        sizeof(FILE_RENAME_INFO) + filename_bytes + sizeof(wchar_t);
+    const auto rename_buffer_size = name_offset + filename_bytes;
     std::vector<std::byte> rename_buffer(rename_buffer_size, std::byte{0});
     auto* rename_information =
-        reinterpret_cast<FILE_RENAME_INFO*>(rename_buffer.data());
-    rename_information->RootDirectory = parent.directory.get();
-    rename_information->FileNameLength = static_cast<DWORD>(filename_bytes);
-    std::memcpy(rename_information->FileName, parent.filename.data(), filename_bytes);
+        reinterpret_cast<NativeFileRenameInformation*>(rename_buffer.data());
+    rename_information->replace_if_exists = TRUE;
+    rename_information->root_directory = parent.directory.get();
+    rename_information->file_name_length = static_cast<ULONG>(filename_bytes);
+    std::memcpy(rename_information->file_name, parent.filename.data(), filename_bytes);
 
-    constexpr DWORD kRenameReplaceIfExists = 0x00000001U;
-    constexpr DWORD kRenamePosixSemantics = 0x00000002U;
-    const DWORD rename_flags =
-        kRenameReplaceIfExists | kRenamePosixSemantics;
-    // The SDK exposes this union anonymously in C++; its storage starts at
-    // byte zero of FILE_RENAME_INFO. FileRenameInfoEx consumes the DWORD.
-    std::memcpy(rename_buffer.data(), &rename_flags, sizeof(rename_flags));
-
-    BOOL renamed = SetFileInformationByHandle(
-        temporary.get(),
-        FileRenameInfoEx,
-        rename_information,
-        static_cast<DWORD>(rename_buffer.size()));
-    const DWORD extended_rename_error =
-        renamed != FALSE ? ERROR_SUCCESS : GetLastError();
-    DWORD legacy_rename_error = ERROR_SUCCESS;
-    bool legacy_rename_attempted = false;
-
-    if (renamed == FALSE &&
-        (extended_rename_error == ERROR_INVALID_PARAMETER ||
-         extended_rename_error == ERROR_NOT_SUPPORTED ||
-         extended_rename_error == ERROR_INVALID_FUNCTION)) {
-        // Compatibility fallback for filesystems/Windows versions that do
-        // not implement FileRenameInfoEx. This retains handle-relative
-        // destination resolution; unlike MoveFileExW, it does not reopen an
-        // absolute pathname after the parent directory has been validated.
-        legacy_rename_attempted = true;
-        const BOOLEAN replace_if_exists = TRUE;
-        std::memcpy(
-            rename_buffer.data(),
-            &replace_if_exists,
-            sizeof(replace_if_exists));
-        renamed = SetFileInformationByHandle(
-            temporary.get(),
-            FileRenameInfo,
-            rename_information,
-            static_cast<DWORD>(rename_buffer.size()));
-        legacy_rename_error = renamed != FALSE ? ERROR_SUCCESS : GetLastError();
+    const auto set_information = get_nt_set_information_file();
+    if (set_information == nullptr) {
+        (void)temporary.close();
+        return Result<void>::failure(
+            ErrorCode::Internal,
+            "NtSetInformationFile is unavailable in the Windows native API.");
     }
 
-    if (renamed == FALSE) {
+    IO_STATUS_BLOCK io_status{};
+    const NTSTATUS rename_status = set_information(
+        temporary.get(),
+        &io_status,
+        rename_information,
+        static_cast<ULONG>(rename_buffer.size()),
+        kFileRenameInformation);
+    if (rename_status < 0) {
         (void)temporary.close();
-        std::string diagnostic =
-            "FileRenameInfoEx error: " + std::to_string(extended_rename_error);
-        if (legacy_rename_attempted) {
-            diagnostic += "; FileRenameInfo error: " +
-                std::to_string(legacy_rename_error);
-        }
         return Result<void>::failure(
-            ErrorCode::Io, "Unable to atomically replace project file. " + diagnostic);
+            ErrorCode::Io,
+            "Unable to atomically replace project file. NtSetInformationFile "
+            "FileRenameInformation failed with " + nt_status_text(rename_status));
     }
 
     // The handle was opened with FILE_WRITE_THROUGH. On NTFS this requests

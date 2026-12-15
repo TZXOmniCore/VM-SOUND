@@ -31,9 +31,13 @@ TEST_CASE("Windows audio file decoder exposes common compressed formats") {
     REQUIRE(is_supported_audio_file_extension("mix.opus"));
 }
 #else
-TEST_CASE("Non-Windows builds do not claim compressed Media Foundation formats") {
+TEST_CASE("Bundled decoder exposes common compressed formats on every platform") {
     using vmsound::audio::is_supported_audio_file_extension;
-    REQUIRE_FALSE(is_supported_audio_file_extension("mix.mp3"));
-    REQUIRE_FALSE(is_supported_audio_file_extension("mix.flac"));
+    REQUIRE(is_supported_audio_file_extension("mix.mp3"));
+    REQUIRE(is_supported_audio_file_extension("mix.flac"));
+    REQUIRE(is_supported_audio_file_extension("mix.ogg"));
+    REQUIRE(is_supported_audio_file_extension("mix.oga"));
+    REQUIRE_FALSE(is_supported_audio_file_extension("mix.m4a"));
+    REQUIRE_FALSE(is_supported_audio_file_extension("mix.wma"));
 }
 #endif

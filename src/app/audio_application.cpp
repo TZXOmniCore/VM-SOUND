@@ -751,7 +751,7 @@ core::Result<projects::MediaAssetReference> AudioApplication::import_audio_asset
         !audio::is_supported_audio_file_extension(source_file)) {
         return core::Result<projects::MediaAssetReference>::failure(
             core::ErrorCode::InvalidArgument,
-            "Media import accepts WAV or uncompressed AIFF (.aif/.aiff) files only.");
+            "This audio format is not supported by the decoders available in this build.");
     }
     auto normalized_extension = source_file.extension().string();
     std::transform(

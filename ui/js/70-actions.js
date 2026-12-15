@@ -66,37 +66,76 @@ async function openProject(file) {
   if (big) toast(`A faixa “${big.name}” tem mais de ${LIMITS.engineRegionsPerTrack} regiões. O motor toca no máximo ${LIMITS.engineRegionsPerTrack} por faixa.`, 'warn');
 }
 
-/* ---------- importação de WAV (aceita o mesmo que o decodificador do motor) ---------- */
-function wavInfo(ab) {
-  const v = new DataView(ab); if (ab.byteLength < 44) return { err: 'O arquivo é pequeno demais para ser um WAV.' };
-  const tag = o => String.fromCharCode(v.getUint8(o), v.getUint8(o + 1), v.getUint8(o + 2), v.getUint8(o + 3));
-  if (tag(0) !== 'RIFF' || tag(8) !== 'WAVE') return { err: 'Esse arquivo não é um WAV (RIFF/WAVE).' };
-  let o = 12, fmt = null; while (o + 8 <= ab.byteLength) { const id = tag(o), sz = v.getUint32(o + 4, true); if (id === 'fmt ' && o + 8 + 16 <= ab.byteLength) { fmt = { tag: v.getUint16(o + 8, true), ch: v.getUint16(o + 10, true), sr: v.getUint32(o + 12, true), bits: v.getUint16(o + 22, true) }; if (fmt.tag === 0xFFFE && sz >= 26) fmt.tag = v.getUint16(o + 8 + 24, true); break; } o += 8 + sz + (sz & 1); }
-  if (!fmt) return { err: 'O WAV não tem o bloco de formato (fmt).' };
-  const okPcm = fmt.tag === 1 && [8, 16, 24, 32].includes(fmt.bits), okFlt = fmt.tag === 3 && fmt.bits === 32;
-  if (!okPcm && !okFlt) return { err: 'Esse WAV usa um formato que o motor não lê. Use PCM de 8, 16, 24 ou 32 bits, ou Float32.' };
-  if (fmt.ch > 2) return { err: 'O motor toca clipes mono ou estéreo. Este arquivo tem ' + fmt.ch + ' canais.' };
-  return { fmt };
-}
+/* ---------- importação de áudio (prévia do navegador) ---------- */
 async function importAudio(file, targetId) {
   const link = S.linkAsset; S.linkAsset = null;
-  if (/\.aiff?$/i.test(file.name)) { toast('O motor lê AIFF, mas esta prévia ainda não abre esse formato. Use um WAV aqui.', 'err'); return; }
-  if (!/\.wav$/i.test(file.name)) { toast(`“${file.name}” não é um WAV. Esta prévia abre WAV.`, 'err'); return; }
-  if (file.size > 512 * 1024 * 1024) { toast('Esse WAV passa do limite de 512 MB por arquivo.', 'err'); return; }
+  if (file.size > 512 * 1024 * 1024) {
+    toast('Esse arquivo passa do limite de 512 MB por arquivo.', 'err');
+    return;
+  }
   try {
-    const ab = await file.arrayBuffer(), info = wavInfo(ab); if (info.err) { toast(info.err, 'err'); return; }
-    const c = ensureCtx(), dec = await c.decodeAudioData(ab.slice(0)); const L = dec.getChannelData(0), R = dec.numberOfChannels > 1 ? dec.getChannelData(1) : L;
-    const media = makeMedia(file.name, L, R, dec.sampleRate, 'import', info.fmt.ch, info.fmt.sr);
-    if (link) return linkMedia(link, media, info.fmt, file.name);
-    let t = targetId && track(targetId); if (!t) t = addTrack(file.name.replace(/\.wav$/i, '').slice(0, 60)); if (!t) return;
-    const old = t.regions.map(r => r.asset_id); t.regions = [];
-    const aid = uniqueId('asset', i => !!asset(i));
-    S.project.assets.push({ id: aid, relative_path: 'media/' + file.name.replace(/[\\/:*?"<>|]/g, '_'), source_sample_rate: info.fmt.sr, channels: info.fmt.ch, duration_seconds: media.duration });
-    S.media[aid] = media; t.regions.push(regionDef(aid, 0, 0, Math.floor(media.duration * projSr() + 1e-9)));
-    old.forEach(id => { if (!S.project.tracks.some(x => x.regions.some(r => r.asset_id === id))) { S.project.assets = S.project.assets.filter(a => a.id !== id); delete S.media[id]; } });
-    S.sel = t.id; S.selRegion = t.regions[0].id; renderHome(); buildTimeline(); buildMixer(); renderMedia(); renderInspector(); fitIfAuto(); applyAudio(); restartIfPlaying();
-    toast(`“${file.name}” importado em ${t.name}.`); if (!reduced && S.view === 'editor') requestAnimationFrame(ignite);
-  } catch (e) { toast('Não consegui decodificar esse WAV. O arquivo pode estar corrompido.', 'err'); }
+    const bytes = await file.arrayBuffer();
+    const context = ensureCtx();
+    const decoded = await context.decodeAudioData(bytes.slice(0));
+    if (decoded.numberOfChannels < 1 || decoded.numberOfChannels > 2) {
+      toast('A prévia do navegador trabalha com áudio mono ou estéreo. O arquivo tem ' +
+        decoded.numberOfChannels + ' canais.', 'err');
+      return;
+    }
+
+    const sampleRate = decoded.sampleRate;
+    const channels = decoded.numberOfChannels;
+    const metadata = { sr: sampleRate, ch: channels };
+    const left = decoded.getChannelData(0);
+    const right = channels > 1 ? decoded.getChannelData(1) : left;
+    const media = makeMedia(
+      file.name, left, right, sampleRate, 'import', channels, sampleRate);
+    if (link) return linkMedia(link, media, metadata, file.name);
+
+    const title = file.name.replace(/\.[^.]+$/, '').slice(0, 60);
+    let target = targetId && track(targetId);
+    if (!target) target = addTrack(title || file.name.slice(0, 60));
+    if (!target) return;
+
+    const previousAssets = target.regions.map(region => region.asset_id);
+    target.regions = [];
+    const assetId = uniqueId('asset', id => !!asset(id));
+    const safeName = file.name.replace(/[\\/:*?"<>|]/g, '_');
+    S.project.assets.push({
+      id: assetId,
+      relative_path: 'media/' + safeName,
+      source_sample_rate: sampleRate,
+      channels,
+      duration_seconds: media.duration
+    });
+    S.media[assetId] = media;
+    target.regions.push(regionDef(
+      assetId, 0, 0, Math.floor(media.duration * projSr() + 1e-9)));
+    previousAssets.forEach(id => {
+      if (!S.project.tracks.some(trackItem =>
+          trackItem.regions.some(region => region.asset_id === id))) {
+        S.project.assets = S.project.assets.filter(assetItem => assetItem.id !== id);
+        delete S.media[id];
+      }
+    });
+    S.sel = target.id;
+    S.selRegion = target.regions[0].id;
+    renderHome();
+    buildTimeline();
+    buildMixer();
+    renderMedia();
+    renderInspector();
+    fitIfAuto();
+    applyAudio();
+    restartIfPlaying();
+    toast('“' + file.name + '” importado em ' + target.name + '.');
+    if (!reduced && S.view === 'editor') requestAnimationFrame(ignite);
+  } catch (error) {
+    toast(
+      'A prévia do navegador não conseguiu decodificar este áudio. ' +
+      'No aplicativo instalado, a leitura é feita pelos decodificadores nativos do Windows.',
+      'err');
+  }
 }
 /* Vincular: o arquivo precisa bater com o registro da mídia no projeto (taxa, canais, duração),
    como o carregador de mídia do motor confere. */
@@ -115,7 +154,7 @@ function wire() {
   $('#bPlay').onclick = startPlayback; $('#bStop').onclick = stopPlayback; $('#bStart').onclick = () => seek(0);
   $('#btnInsp').onclick = () => { const off = $('#app').classList.toggle('insp-off'); $('#btnInsp').setAttribute('aria-pressed', String(!off)); setTimeout(() => { fitIfAuto(); drawRibbon(); }, 50); };
   $('#fileJson').onchange = e => { const f = e.target.files[0]; if (f) openProject(f); e.target.value = ''; };
-  $('#fileWav').onchange = e => { const f = e.target.files[0]; if (f) importAudio(f, S.importTarget || null); e.target.value = ''; S.importTarget = null; };
+  $('#fileAudio').onchange = e => { const f = e.target.files[0]; if (f) importAudio(f, S.importTarget || null); e.target.value = ''; S.importTarget = null; };
   document.addEventListener('keydown', e => {
     const tg = e.target; if (tg.matches('input,textarea,select') || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.code === 'Space' && !tg.closest('button')) { e.preventDefault(); startPlayback(); }

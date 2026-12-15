@@ -12,6 +12,8 @@
 #include <Windows.h>
 #include <ShlObj.h>
 
+#include <algorithm>
+#include <cstdint>
 #include <chrono>
 #include <filesystem>
 #include <memory>

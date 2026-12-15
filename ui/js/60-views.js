@@ -47,9 +47,9 @@ function renderHome() {
     <li><b>Projeto em JSON, esquema 6</b>, com migração dos esquemas 1 a 5 e salvamento seguro do arquivo.</li>
     <li><b>Até 32 faixas estéreo</b> com ganho, pan, mudo, solo e medidores de pico e RMS, mais a saída principal.</li>
     <li><b>Regiões na linha do tempo</b> (até 64 por faixa) com ganho e fades lineares.</li>
-    <li><b>Leitura de WAV e AIFF</b>, saída no Windows (WASAPI) e exportação de WAV sem abrir a placa de som.</li>
+    <li><b>Importação de áudio</b>, saída no Windows (WASAPI) e exportação de WAV sem abrir a placa de som.</li>
     <li class="warn">Tudo isso está integrado, mas ainda sem build do Windows aprovado. <button class="linkbtn" id="hEng">Ver o estado do motor</button></li></ul></div>
-    <div><h2>Controles conectados ao motor nativo</h2><ul><li>Faixas, regiões, ganho, pan, mudo e solo são enviados ao projeto C++.</li><li>Transporte, gravação WASAPI, importação WAV/AIFF e exportação WAV são executados no motor nativo.</li>
+    <div><h2>Controles conectados ao motor nativo</h2><ul><li>Faixas, regiões, ganho, pan, mudo e solo são enviados ao projeto C++.</li><li>Transporte, gravação WASAPI, importação de áudio e exportação WAV são executados no motor nativo.</li>
     <li>EQ paramétrico e compressor por faixa são aplicados pelo grafo de áudio C++.</li><li>Projetos e mídias são carregados e salvos pelo serviço nativo.</li>
     <li>Separação por IA, áudio espacial e masterização avançada ainda não estão disponíveis nesta beta.</li></ul></div></div></div>`;
   $('#hGo').onclick = () => goView('editor'); $('#hDemo').onclick = () => loadDemo(true); $('#hOpen').onclick = () => $('#fileJson').click();
@@ -67,7 +67,7 @@ function drawRibbon() {
 /* ---------- vista: editor (linha do tempo + mixer) ---------- */
 function renderEditor() {
   $('#v-editor').innerHTML = `
-  <div class="tb"><button class="btn" id="bAddTrack">${svg(ICON.plus)}Adicionar faixa</button><button class="btn" id="bImport">${svg(ICON.wav)}Importar WAV</button><span class="sp"></span>
+  <div class="tb"><button class="btn" id="bAddTrack">${svg(ICON.plus)}Adicionar faixa</button><button class="btn" id="bImport">${svg(ICON.wav)}Importar áudio</button><span class="sp"></span>
     <div class="grp zoomg"><span class="lbl">Zoom</span><button class="btn ghost" id="zOut" aria-label="Reduzir zoom">${svg(ICON.minus)}</button><span class="zoomv" id="zVal"></span><button class="btn ghost" id="zIn" aria-label="Aumentar zoom">${svg(ICON.plus)}</button><button class="btn ghost" id="zFit" title="Ajustar a duração à janela">${svg(ICON.fit)}Ajustar</button></div>
     <button class="btn" id="btnMixTgl" aria-pressed="true">${svg(ICON.mixtg)}Mixer</button></div>
   <div class="tl" id="tl"><div class="tl-scroll" id="tlScroll"><div class="tl-inner" id="tlInner"></div></div></div>
@@ -105,7 +105,7 @@ function buildTimeline() {
     r.addEventListener('drop', e => { e.preventDefault(); e.stopPropagation(); r.classList.remove('drop'); $('#dropall').classList.remove('on'); const f = e.dataTransfer.files[0]; if (f) importAudio(f, t.id); });
     rows.appendChild(r);
   });
-  if (!tracks.length) { inner.insertAdjacentHTML('beforeend', `<div class="empty-tl"><h2>Nenhuma faixa ainda</h2><p>Importe um WAV para criar uma faixa com uma região de áudio, ou adicione uma faixa vazia para ajustar depois.</p><div class="acts"><button class="btn pri" id="eImp">${svg(ICON.wav)}Importar WAV</button><button class="btn" id="eAdd">${svg(ICON.plus)}Adicionar faixa vazia</button><button class="btn ghost" id="eDemo">Abrir a demonstração</button></div></div>`); $('#eImp').onclick = () => openWavPicker(null); $('#eAdd').onclick = () => addTrack(); $('#eDemo').onclick = () => loadDemo(true); }
+  if (!tracks.length) { inner.insertAdjacentHTML('beforeend', `<div class="empty-tl"><h2>Nenhuma faixa ainda</h2><p>Importe um arquivo de áudio para criar uma faixa com uma região de áudio, ou adicione uma faixa vazia para ajustar depois.</p><div class="acts"><button class="btn pri" id="eImp">${svg(ICON.wav)}Importar WAV</button><button class="btn" id="eAdd">${svg(ICON.plus)}Adicionar faixa vazia</button><button class="btn ghost" id="eDemo">Abrir a demonstração</button></div></div>`); $('#eImp').onclick = () => openWavPicker(null); $('#eAdd').onclick = () => addTrack(); $('#eDemo').onclick = () => loadDemo(true); }
   const ruler = $('#ruler'); const seekEv = e => { const rc = ruler.getBoundingClientRect(); seek((e.clientX - rc.left) / S.pps); };
   ruler.onpointerdown = e => { ruler.setPointerCapture(e.pointerId); seekEv(e); ruler.onpointermove = seekEv; }; ruler.onpointerup = () => ruler.onpointermove = null;
   renderWave();
@@ -174,7 +174,7 @@ function renderWave() {
   $$('.row', inner).forEach(r => {
     const t = track(r.dataset.id), lane = $('.lane', r); if (!t) return; lane.style.width = W + 'px'; lane.style.setProperty('--beat', beatPx >= 7 ? beatPx + 'px' : '9999px');
     lane.innerHTML = '';
-    if (!t.regions.length) lane.innerHTML = '<div class="empty-lane">Sem regiões. Solte um arquivo WAV aqui ou use Importar WAV no painel.</div>';
+    if (!t.regions.length) lane.innerHTML = '<div class="empty-lane">Sem regiões. Solte um arquivo de áudio aqui ou use Importar WAV no painel.</div>';
     t.regions.forEach(rg => { const el = regionEl(t, rg); lane.appendChild(el); el._fill(); });
   });
   $('#tlInner').style.width = `calc(var(--hdr) + ${W}px)`; updateClock();
@@ -191,7 +191,7 @@ function ignite() {
 /* ---------- mixer ---------- */
 function buildMixer() {
   const st = $('#strips'); st.innerHTML = '';
-  if (!S.project.tracks.length) st.innerHTML = '<div class="mix-empty">Sem faixas para mixar. Adicione uma faixa ou importe um WAV.</div>';
+  if (!S.project.tracks.length) st.innerHTML = '<div class="mix-empty">Sem faixas para mixar. Adicione uma faixa ou importe um arquivo de áudio.</div>';
   S.project.tracks.forEach(t => {
     const s = document.createElement('div'); s.className = 'strip' + (S.sel === t.id ? ' sel' : ''); s.dataset.id = t.id; s.style.setProperty('--c', S.hue[t.id]);
     s.innerHTML = `<div class="sn" title="${esc(t.name)}">${esc(t.name)}</div>`;
@@ -239,7 +239,7 @@ function renderInspector() {
       <p class="note">${window.__VM_NATIVE ? 'EQ paramétrico de 8 bandas e compressor são processados pelo motor C++ nesta beta.' : 'Na prévia o EQ soa por filtros do navegador. O compressor guarda os valores, mas o som não passa por ele.'}</p></div>`;
     const lbl = rgAsset ? 'Mídia da região' : 'Mídia da faixa', a0 = rgAsset || (t.regions[0] && asset(t.regions[0].asset_id)), m0 = a0 && S.media[a0.id];
     h += `<div class="ip"><h3>${lbl}</h3>${a0 ? `<div class="pr"><span>Arquivo</span><span class="v" title="${esc(a0.relative_path)}">${esc(shortName(a0.relative_path.split('/').pop(), 22))}</span></div><div class="pr"><span>Duração</span><span class="v">${fmtDur(a0.duration_seconds)}</span></div><div class="pr"><span>Canais</span><span class="v">${a0.channels === 1 ? 'Mono' : a0.channels === 2 ? 'Estéreo' : a0.channels + ' canais'}</span></div><div class="pr"><span>Taxa original</span><span class="v">${nf0.format(a0.source_sample_rate)} Hz</span></div>${m0 && m0.kind === 'demo' ? '<p class="note">Áudio de demonstração, gerado no navegador.</p>' : m0 ? '' : '<p class="note">Arquivo ainda não carregado nesta prévia.</p>'}` : '<p class="note">Esta faixa ainda não tem áudio.</p>'}
-    <div class="pr"><span></span><button class="btn" id="inImp">${svg(ICON.wav)}${a0 ? 'Trocar WAV' : 'Importar WAV'}</button></div></div>`;
+    <div class="pr"><span></span><button class="btn" id="inImp">${svg(ICON.wav)}${a0 ? 'Trocar áudio' : 'Importar WAV'}</button></div></div>`;
   } else h += '<div class="ip"><h3>Faixa</h3><p class="note">Selecione uma faixa na linha do tempo ou no mixer para ver e ajustar suas propriedades.</p></div>';
   h += `<div class="ip"><h3>Projeto</h3>
     <div class="pr"><span>Nome</span><span class="v" title="${esc(p.name)}">${esc(shortName(p.name, 24))}</span></div>
@@ -298,8 +298,8 @@ function renderMedia() {
       : `<span class="tag wait">Falta vincular</span> <button class="btn ghost lnk" data-aid="${esc(a.id)}">Vincular arquivo</button>`;
     return `<tr style="--c:${hue || 'var(--bg4)'}"><td><span class="chip"></span>${esc(a.relative_path)}</td><td>${users.length ? esc(users.map(t => t.name).join(', ')) : 'Nenhuma faixa'}</td><td>${fmtDur(a.duration_seconds)}</td><td>${a.channels === 1 ? 'Mono' : a.channels === 2 ? 'Estéreo' : a.channels + ' canais'}</td><td>${nf0.format(a.source_sample_rate)} Hz</td><td>${st}</td></tr>`;
   });
-  $('#v-media').innerHTML = `<div class="vh"><h1>Mídia</h1><p>Arquivos de áudio do projeto. O motor lê WAV (PCM de 8, 16, 24 e 32 bits, ou Float32) e AIFF sem compressão, mono ou estéreo.</p></div>
-  <div class="dropzone" id="dz">${svg(ICON.wav)}<div><b>Importe um arquivo de áudio</b><br><span>WAV e AIFF serão copiados para a pasta de mídia e decodificados pelo motor nativo.</span></div><span style="flex:1"></span><button class="btn pri" id="mImp">Importar WAV</button></div>
+  $('#v-media').innerHTML = `<div class="vh"><h1>Mídia</h1><p>Arquivos de áudio usados nas faixas e regiões do projeto. O motor decodifica os formatos implementados para PCM interno antes da reprodução e edição.</p></div>
+  <div class="dropzone" id="dz">${svg(ICON.wav)}<div><b>Importe um arquivo de áudio</b><br><span>Os arquivos importados são copiados para a pasta de mídia e decodificados pelo motor nativo.</span></div><span style="flex:1"></span><button class="btn pri" id="mImp">Importar WAV</button></div>
   <div class="scroll pad">${rows.length ? `<table class="tbl"><thead><tr><th>Arquivo</th><th>Usado em</th><th>Duração</th><th>Canais</th><th>Taxa</th><th>Situação</th></tr></thead><tbody>${rows.join('')}</tbody></table>` : '<p class="note" style="padding-top:22px">Nenhuma mídia no projeto ainda.</p>'}</div>`;
   $('#mImp').onclick = () => openWavPicker(null);
   $$('#v-media .lnk').forEach(b => b.onclick = () => { S.linkAsset = b.dataset.aid; S.importTarget = null; $('#fileWav').click(); });
@@ -316,8 +316,8 @@ const ENGINE = [
   ['Compressor estéreo', 'dev', 'Por faixa, salvo no projeto; faltam automação e tela'],
   ['Grafo de áudio', 'dev', 'Até 32 faixas estéreo; sem buses nem sends avançados'],
   ['Reprodução e transporte', 'dev', 'Integrados; ainda sem teste físico de ponta a ponta'],
-  ['Importação de WAV', 'dev', 'PCM e Float nos formatos suportados'],
-  ['Importação de AIFF', 'dev', 'AIFF PCM sem compressão'],
+  ['Importação de áudio', 'dev', 'Decodificação de arquivos de mídia no motor nativo'],
+  ['Formatos de áudio', 'dev', 'Matriz de codecs e formatos em expansão'],
   ['Projetos e persistência', 'dev', 'Esquema 6 com migração dos esquemas 1 a 5; falta o fluxo visual completo'],
   ['Linha do tempo e regiões', 'dev', 'Até 64 regiões por faixa; mudanças estruturais exigem o motor parado'],
   ['Ganho e fades de região', 'dev', 'Fades lineares; sem automação avançada'],

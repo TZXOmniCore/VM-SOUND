@@ -70,7 +70,7 @@ if(WIN32)
     # reference only and is not loaded or copied into the installed application.
     find_package(Qt6 6.12.1 REQUIRED COMPONENTS Widgets)
 
-    add_executable(vmsound WIN32
+    qt_add_executable(vmsound WIN32
         src/ui/native_main.cpp
         src/ui/desktop_main_window.cpp
         src/ui/desktop_main_window.hpp

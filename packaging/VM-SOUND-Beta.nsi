@@ -8,7 +8,6 @@ ShowInstDetails show
 ShowUninstDetails show
 
 !include "MUI2.nsh"
-!include "LogicLib.nsh"
 
 !ifndef STAGE_DIR
   !error "STAGE_DIR must point to the staged beta files."

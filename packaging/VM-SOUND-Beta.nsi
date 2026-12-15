@@ -10,7 +10,7 @@ ShowUninstDetails show
 !include "MUI2.nsh"
 
 !ifndef STAGE_DIR
-  !error "STAGE_DIR must point to the staged beta files."
+  !error "STAGE_DIR must point to the staged native application files."
 !endif
 !ifndef OUTPUT_FILE
   !define OUTPUT_FILE "VM-SOUND-Beta-0.1.5-Windows-x64-Setup.exe"
@@ -20,10 +20,6 @@ ShowUninstDetails show
 !define PRODUCT_VERSION "0.1.5"
 !define PRODUCT_PUBLISHER "TZX OmniCore"
 !define PRODUCT_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\VM-SOUND-Beta-0.1.5"
-!define WEBVIEW2_HKLM_32 "SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
-!define WEBVIEW2_HKLM_64 "SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
-!define WEBVIEW2_HKCU "Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
-!define WEBVIEW2_DOWNLOAD "https://developer.microsoft.com/microsoft-edge/webview2/"
 
 Name "${PRODUCT_NAME} ${PRODUCT_VERSION}"
 OutFile "${OUTPUT_FILE}"
@@ -35,16 +31,16 @@ VIProductVersion "0.1.5.0"
 VIAddVersionKey "ProductName" "${PRODUCT_NAME}"
 VIAddVersionKey "ProductVersion" "${PRODUCT_VERSION}"
 VIAddVersionKey "CompanyName" "${PRODUCT_PUBLISHER}"
-VIAddVersionKey "FileDescription" "${PRODUCT_NAME} Installer"
+VIAddVersionKey "FileDescription" "${PRODUCT_NAME} Native Windows Installer"
 VIAddVersionKey "FileVersion" "0.1.5.0"
 VIAddVersionKey "LegalCopyright" "Copyright 2026 TZX OmniCore"
 
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "Instalação do VM SOUND 0.1.5"
-!define MUI_WELCOMEPAGE_TEXT "Este instalador instala o aplicativo Windows e a interface conectada ao motor C++.$\r$\n$\r$\nOs projetos e gravações ficam separados da pasta do aplicativo, em LocalAppData, e não são removidos pelo desinstalador.$\r$\n$\r$\nRequisito: Microsoft Edge WebView2 Evergreen Runtime."
+!define MUI_WELCOMEPAGE_TEXT "Este instalador instala o VM SOUND como aplicativo Windows nativo, com interface em C++ e bibliotecas gráficas incluídas no pacote.$\r$\n$\r$\nNão é necessário navegador, HTML, WebView2 ou Node.js.$\r$\n$\r$\nProjetos, mídias e gravações ficam separados da pasta de instalação e são preservados ao desinstalar."
 !define MUI_FINISHPAGE_RUN "$INSTDIR\vmsound.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Abrir VM SOUND"
-!define MUI_FINISHPAGE_LINK "Notas e limitações da versão beta"
+!define MUI_FINISHPAGE_LINK "Notas e licenças da versão beta"
 !define MUI_FINISHPAGE_LINK_LOCATION "https://github.com/TZXOmniCore/VM-SOUND"
 
 !insertmacro MUI_PAGE_WELCOME
@@ -55,37 +51,18 @@ VIAddVersionKey "LegalCopyright" "Copyright 2026 TZX OmniCore"
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "PortugueseBR"
 
-Var WebView2Version
-
 Function .onInit
   SetShellVarContext all
   SetRegView 64
-  StrCpy $WebView2Version ""
-  ReadRegStr $WebView2Version HKLM "${WEBVIEW2_HKLM_32}" "pv"
-  ${If} $WebView2Version == ""
-    ReadRegStr $WebView2Version HKLM "${WEBVIEW2_HKLM_64}" "pv"
-  ${EndIf}
-  ${If} $WebView2Version == ""
-    ReadRegStr $WebView2Version HKCU "${WEBVIEW2_HKCU}" "pv"
-  ${EndIf}
-  ${If} $WebView2Version == ""
-    MessageBox MB_ICONEXCLAMATION|MB_YESNO "O Microsoft Edge WebView2 Runtime não foi encontrado.$\r$\n$\r$\nO VM SOUND precisa desse componente. Deseja abrir a página oficial da Microsoft para instalá-lo?" IDYES open_runtime_page IDNO cancel_install
-    open_runtime_page:
-      ExecShell "open" "${WEBVIEW2_DOWNLOAD}"
-      MessageBox MB_ICONINFORMATION|MB_OK "Instale o WebView2 Evergreen Runtime e execute este instalador novamente."
-    cancel_install:
-      Abort
-  ${EndIf}
 FunctionEnd
 
 Section "VM SOUND" SEC_APP
   SectionIn RO
   SetOutPath "$INSTDIR"
-  File "${STAGE_DIR}\vmsound.exe"
-  File "${STAGE_DIR}\README-BETA.txt"
-  SetOutPath "$INSTDIR\ui"
-  File /r "${STAGE_DIR}\ui\*.*"
-  SetOutPath "$INSTDIR"
+  ; Copies the complete windeployqt tree, including Qt DLLs, the Windows
+  ; platform plugin and the license folder staged by Foundation CI.
+  File /r "${STAGE_DIR}\*"
+
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
   CreateDirectory "$SMPROGRAMS\TZX OmniCore\VM SOUND"
@@ -112,5 +89,5 @@ Section "Uninstall"
   RMDir "$SMPROGRAMS\TZX OmniCore"
   DeleteRegKey HKLM "${PRODUCT_KEY}"
   RMDir /r "$INSTDIR"
-  ; User projects, media and recordings in LocalAppData are deliberately preserved.
+  ; User projects, imported media, settings and recordings in LocalAppData are preserved.
 SectionEnd

@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstring>
 #include <cstdint>
 #include <filesystem>
 #include <iomanip>
@@ -287,6 +288,7 @@ core::Result<DecodedAudioClip> decode_media_foundation_audio_file(
                     "Unable to lock decoded audio samples: " + hresult_text(result));
             }
 
+            (void)maximum_length;
             const std::size_t byte_count = static_cast<std::size_t>(current_length);
             const std::size_t frame_bytes =
                 static_cast<std::size_t>(channels) * sizeof(float);
@@ -296,14 +298,23 @@ core::Result<DecodedAudioClip> decode_media_foundation_audio_file(
             }
             if (valid) {
                 const auto sample_count = byte_count / sizeof(float);
-                const auto* samples = reinterpret_cast<const float*>(data);
-                try {
-                    clip.interleaved_samples.insert(
-                        clip.interleaved_samples.end(), samples, samples + sample_count);
-                    decoded_bytes += byte_count;
-                } catch (...) {
-                    (void)buffer->Unlock();
-                    throw;
+                const auto previous_count = clip.interleaved_samples.size();
+                if (sample_count > clip.interleaved_samples.max_size() - previous_count) {
+                    valid = false;
+                } else {
+                    try {
+                        clip.interleaved_samples.resize(previous_count + sample_count);
+                        if (byte_count != 0U) {
+                            std::memcpy(
+                                clip.interleaved_samples.data() + previous_count,
+                                data,
+                                byte_count);
+                        }
+                        decoded_bytes += byte_count;
+                    } catch (...) {
+                        (void)buffer->Unlock();
+                        throw;
+                    }
                 }
             }
             const HRESULT unlock_result = buffer->Unlock();

@@ -10,6 +10,8 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 
 class QComboBox;
 class QDoubleSpinBox;
@@ -96,6 +98,8 @@ private:
     void setMasterPan(float value);
     void setMasterMute(bool value);
     void updateTimeline();
+    void requestMissingWaveforms();
+    void collectWaveformResults();
 
     std::unique_ptr<app::AudioApplication> application_;
     std::filesystem::path project_path_;
@@ -110,6 +114,8 @@ private:
     bool capture_available_{false};
     bool mixer_visible_{true};
     bool closing_{false};
+    std::unordered_set<std::string> waveform_requests_;
+    std::unordered_map<std::string, audio::WaveformPyramid> waveform_cache_;
 
     QWidget* root_{nullptr};
     QWidget* header_{nullptr};

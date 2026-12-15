@@ -72,7 +72,7 @@ function renderEditor() {
     <button class="btn" id="btnMixTgl" aria-pressed="true">${svg(ICON.mixtg)}Mixer</button></div>
   <div class="tl" id="tl"><div class="tl-scroll" id="tlScroll"><div class="tl-inner" id="tlInner"></div></div></div>
   <div class="mix" id="mix"><div class="strips" id="strips"></div><div class="master"><div class="strip" id="masterStrip"></div></div></div>`;
-  $('#bAddTrack').onclick = () => addTrack(); $('#bImport').onclick = () => { S.importTarget = null; S.linkAsset = null; $('#fileWav').click(); };
+  $('#bAddTrack').onclick = () => addTrack(); $('#bImport').onclick = () => { S.importTarget = null; S.linkAsset = null; $('#fileAudio').click(); };
   $('#zIn').onclick = () => zoom(1.25); $('#zOut').onclick = () => zoom(.8); $('#zFit').onclick = () => { S.userZoom = false; fitIfAuto(); };
   $('#btnMixTgl').onclick = () => { S.mixOpen = !S.mixOpen; $('#mix').classList.toggle('closed', !S.mixOpen); $('#btnMixTgl').setAttribute('aria-pressed', String(S.mixOpen)); };
   $('#mix').classList.toggle('closed', !S.mixOpen); $('#btnMixTgl').setAttribute('aria-pressed', String(S.mixOpen));
@@ -86,7 +86,7 @@ function fitIfAuto() {
   if (w > 60) S.pps = clamp(w / d, MIN_PPS, maxPps()); renderWave();
 }
 function zoom(f) { S.userZoom = true; S.pps = clamp(S.pps * f, MIN_PPS, maxPps()); renderWave(); }
-const openWavPicker = id => { S.importTarget = id || null; S.linkAsset = null; $('#fileWav').click(); };
+const openWavPicker = id => { S.importTarget = id || null; S.linkAsset = null; $('#fileAudio').click(); };
 function buildTimeline() {
   const inner = $('#tlInner'), tracks = S.project.tracks;
   inner.innerHTML = `<div class="tl-top"><div class="tl-corner">Faixas</div><div class="ruler" id="ruler"></div></div><div id="rows"></div><div class="ph" id="ph" style="left:var(--hdr)"><div class="hd"></div></div>`;
@@ -298,11 +298,11 @@ function renderMedia() {
       : `<span class="tag wait">Falta vincular</span> <button class="btn ghost lnk" data-aid="${esc(a.id)}">Vincular arquivo</button>`;
     return `<tr style="--c:${hue || 'var(--bg4)'}"><td><span class="chip"></span>${esc(a.relative_path)}</td><td>${users.length ? esc(users.map(t => t.name).join(', ')) : 'Nenhuma faixa'}</td><td>${fmtDur(a.duration_seconds)}</td><td>${a.channels === 1 ? 'Mono' : a.channels === 2 ? 'Estéreo' : a.channels + ' canais'}</td><td>${nf0.format(a.source_sample_rate)} Hz</td><td>${st}</td></tr>`;
   });
-  $('#v-media').innerHTML = `<div class="vh"><h1>Mídia</h1><p>Arquivos de áudio usados nas faixas e regiões do projeto. O motor decodifica os formatos implementados para PCM interno antes da reprodução e edição.</p></div>
+  $('#v-media').innerHTML = `<div class="vh"><h1>Mídia</h1><p>Importe WAV, AIFF, MP3, AAC, M4A, WMA, FLAC e contêineres compatíveis reconhecidos pelo Windows Media Foundation. A disponibilidade de FLAC e alguns codecs depende dos componentes do Windows instalados.</p></div>
   <div class="dropzone" id="dz">${svg(ICON.wav)}<div><b>Importe um arquivo de áudio</b><br><span>Os arquivos importados são copiados para a pasta de mídia e decodificados pelo motor nativo.</span></div><span style="flex:1"></span><button class="btn pri" id="mImp">Importar áudio</button></div>
   <div class="scroll pad">${rows.length ? `<table class="tbl"><thead><tr><th>Arquivo</th><th>Usado em</th><th>Duração</th><th>Canais</th><th>Taxa</th><th>Situação</th></tr></thead><tbody>${rows.join('')}</tbody></table>` : '<p class="note" style="padding-top:22px">Nenhuma mídia no projeto ainda.</p>'}</div>`;
   $('#mImp').onclick = () => openWavPicker(null);
-  $$('#v-media .lnk').forEach(b => b.onclick = () => { S.linkAsset = b.dataset.aid; S.importTarget = null; $('#fileWav').click(); });
+  $$('#v-media .lnk').forEach(b => b.onclick = () => { S.linkAsset = b.dataset.aid; S.importTarget = null; $('#fileAudio').click(); });
   const dz = $('#dz'); dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('drop'); }); dz.addEventListener('dragleave', () => dz.classList.remove('drop'));
   dz.addEventListener('drop', e => { e.preventDefault(); e.stopPropagation(); dz.classList.remove('drop'); $('#dropall').classList.remove('on'); [...e.dataTransfer.files].forEach(f => importAudio(f, null)); });
 }

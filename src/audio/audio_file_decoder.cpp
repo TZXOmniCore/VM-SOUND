@@ -1,6 +1,7 @@
 #include "audio/audio_file_decoder.hpp"
 
 #include "audio/aiff_decoder.hpp"
+#include "audio/miniaudio_audio_decoder.hpp"
 #if defined(_WIN32)
 #include "audio/media_foundation_audio_decoder.hpp"
 #endif

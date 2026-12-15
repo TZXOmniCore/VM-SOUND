@@ -3,11 +3,10 @@
 ## Requisitos
 
 - Windows 10/11 x64.
-- Microsoft Edge WebView2 Evergreen Runtime.
 - Dispositivo de saída de áudio compatível com WASAPI compartilhado.
 - Microfone/entrada de áudio compatível com WASAPI para validar gravação.
 
-O instalador verifica o WebView2 Runtime. Se não estiver presente, abre a página oficial da Microsoft e interrompe a instalação; instale o Runtime e execute o Setup novamente.
+O instalador leva as bibliotecas gráficas Qt necessárias dentro da pasta do aplicativo. Não é necessário instalar navegador ou WebView2.
 
 ## Primeiro uso
 
@@ -23,7 +22,7 @@ O instalador verifica o WebView2 Runtime. Se não estiver presente, abre a pági
 
 ## O que avaliar
 
-- Inicialização da janela WebView2 e carregamento do projeto.
+- Inicialização da interface nativa C++ e carregamento do projeto.
 - Reprodução sem estalos, travamento ou perda de sincronismo.
 - Alterações de gain/pan/mute/solo com o áudio em reprodução.
 - Resposta audível do EQ e do compressor.
@@ -43,4 +42,13 @@ O instalador verifica o WebView2 Runtime. Se não estiver presente, abre a pági
 
 ## Onde ficam os dados
 
-O aplicativo e a interface ficam na pasta de instalação. Projetos, perfil WebView2 e gravações ficam em `%LOCALAPPDATA%\VM SOUND`. O desinstalador remove o aplicativo e os atalhos, mas preserva esses dados de usuário.
+O aplicativo nativo e suas bibliotecas ficam na pasta de instalação. A pasta `ui/` do repositório é somente uma referência visual e não é carregada pelo executável. Projetos, perfil WebView2 e gravações ficam em `%LOCALAPPDATA%\VM SOUND`. O desinstalador remove o aplicativo e os atalhos, mas preserva esses dados de usuário.
+
+
+## Interface nativa C++ — migração da versão 0.1.5
+
+A interface de produção é construída com Qt Widgets em C++. O aplicativo não carrega HTML, CSS, JavaScript, WebView2 ou Node.js no runtime. A antiga pasta `ui/` permanece no repositório somente como referência do layout original.
+
+A janela nativa preserva as áreas principais da composição visual de referência: cabeçalho, navegação lateral, área de trabalho por páginas, inspetor de propriedades, timeline, mixer e transporte inferior. Os controles são widgets nativos; a timeline é desenhada pelo próprio aplicativo.
+
+A distribuição usa Qt 6.12.1 por ligação dinâmica. Consulte `third_party/licenses/Qt-THIRD-PARTY-NOTICE.txt` e `third_party/licenses/Qt-LGPL-3.0.txt` para os termos e obrigações de terceiros. A manutenção da conformidade LGPLv3 e da disponibilização do código-fonte correspondente das bibliotecas Qt é condição para distribuir essa build.

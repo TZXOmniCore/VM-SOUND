@@ -60,8 +60,10 @@ target_compile_features(vmsound_core PUBLIC cxx_std_20)
 if(WIN32)
     target_sources(vmsound_core PRIVATE
         src/platform/windows/wasapi_render_backend.cpp
+        src/audio/media_foundation_decoder.cpp
     )
-    target_link_libraries(vmsound_core PRIVATE ole32 uuid avrt propsys bcrypt)
+    target_link_libraries(vmsound_core PRIVATE
+        ole32 uuid avrt propsys bcrypt mfplat mfreadwrite mfuuid)
 
     # WebView2 hosts the existing UI folder inside the native Windows app.
     # Pin the Release SDK and use its static loader; the Evergreen Runtime is
@@ -159,6 +161,7 @@ if(VMSOUND_BUILD_TESTS)
         tests/project_application_tests.cpp
         tests/audio_application_recording_tests.cpp
         tests/aiff_decoder_tests.cpp
+        tests/audio_file_decoder_tests.cpp
         tests/sha256_tests.cpp
         tests/waveform_cache_tests.cpp
         tests/waveform_analysis_tests.cpp

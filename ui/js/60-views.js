@@ -105,7 +105,7 @@ function buildTimeline() {
     r.addEventListener('drop', e => { e.preventDefault(); e.stopPropagation(); r.classList.remove('drop'); $('#dropall').classList.remove('on'); const f = e.dataTransfer.files[0]; if (f) importAudio(f, t.id); });
     rows.appendChild(r);
   });
-  if (!tracks.length) { inner.insertAdjacentHTML('beforeend', `<div class="empty-tl"><h2>Nenhuma faixa ainda</h2><p>Importe um arquivo de áudio para criar uma faixa com uma região de áudio, ou adicione uma faixa vazia para ajustar depois.</p><div class="acts"><button class="btn pri" id="eImp">${svg(ICON.wav)}Importar WAV</button><button class="btn" id="eAdd">${svg(ICON.plus)}Adicionar faixa vazia</button><button class="btn ghost" id="eDemo">Abrir a demonstração</button></div></div>`); $('#eImp').onclick = () => openWavPicker(null); $('#eAdd').onclick = () => addTrack(); $('#eDemo').onclick = () => loadDemo(true); }
+  if (!tracks.length) { inner.insertAdjacentHTML('beforeend', `<div class="empty-tl"><h2>Nenhuma faixa ainda</h2><p>Importe um arquivo de áudio para criar uma faixa com uma região de áudio, ou adicione uma faixa vazia para ajustar depois.</p><div class="acts"><button class="btn pri" id="eImp">${svg(ICON.wav)}Importar áudio</button><button class="btn" id="eAdd">${svg(ICON.plus)}Adicionar faixa vazia</button><button class="btn ghost" id="eDemo">Abrir a demonstração</button></div></div>`); $('#eImp').onclick = () => openWavPicker(null); $('#eAdd').onclick = () => addTrack(); $('#eDemo').onclick = () => loadDemo(true); }
   const ruler = $('#ruler'); const seekEv = e => { const rc = ruler.getBoundingClientRect(); seek((e.clientX - rc.left) / S.pps); };
   ruler.onpointerdown = e => { ruler.setPointerCapture(e.pointerId); seekEv(e); ruler.onpointermove = seekEv; }; ruler.onpointerup = () => ruler.onpointermove = null;
   renderWave();
@@ -174,7 +174,7 @@ function renderWave() {
   $$('.row', inner).forEach(r => {
     const t = track(r.dataset.id), lane = $('.lane', r); if (!t) return; lane.style.width = W + 'px'; lane.style.setProperty('--beat', beatPx >= 7 ? beatPx + 'px' : '9999px');
     lane.innerHTML = '';
-    if (!t.regions.length) lane.innerHTML = '<div class="empty-lane">Sem regiões. Solte um arquivo de áudio aqui ou use Importar WAV no painel.</div>';
+    if (!t.regions.length) lane.innerHTML = '<div class="empty-lane">Sem regiões. Solte um arquivo de áudio aqui ou use Importar áudio no painel.</div>';
     t.regions.forEach(rg => { const el = regionEl(t, rg); lane.appendChild(el); el._fill(); });
   });
   $('#tlInner').style.width = `calc(var(--hdr) + ${W}px)`; updateClock();
@@ -239,7 +239,7 @@ function renderInspector() {
       <p class="note">${window.__VM_NATIVE ? 'EQ paramétrico de 8 bandas e compressor são processados pelo motor C++ nesta beta.' : 'Na prévia o EQ soa por filtros do navegador. O compressor guarda os valores, mas o som não passa por ele.'}</p></div>`;
     const lbl = rgAsset ? 'Mídia da região' : 'Mídia da faixa', a0 = rgAsset || (t.regions[0] && asset(t.regions[0].asset_id)), m0 = a0 && S.media[a0.id];
     h += `<div class="ip"><h3>${lbl}</h3>${a0 ? `<div class="pr"><span>Arquivo</span><span class="v" title="${esc(a0.relative_path)}">${esc(shortName(a0.relative_path.split('/').pop(), 22))}</span></div><div class="pr"><span>Duração</span><span class="v">${fmtDur(a0.duration_seconds)}</span></div><div class="pr"><span>Canais</span><span class="v">${a0.channels === 1 ? 'Mono' : a0.channels === 2 ? 'Estéreo' : a0.channels + ' canais'}</span></div><div class="pr"><span>Taxa original</span><span class="v">${nf0.format(a0.source_sample_rate)} Hz</span></div>${m0 && m0.kind === 'demo' ? '<p class="note">Áudio de demonstração, gerado no navegador.</p>' : m0 ? '' : '<p class="note">Arquivo ainda não carregado nesta prévia.</p>'}` : '<p class="note">Esta faixa ainda não tem áudio.</p>'}
-    <div class="pr"><span></span><button class="btn" id="inImp">${svg(ICON.wav)}${a0 ? 'Trocar áudio' : 'Importar WAV'}</button></div></div>`;
+    <div class="pr"><span></span><button class="btn" id="inImp">${svg(ICON.wav)}${a0 ? 'Trocar áudio' : 'Importar áudio'}</button></div></div>`;
   } else h += '<div class="ip"><h3>Faixa</h3><p class="note">Selecione uma faixa na linha do tempo ou no mixer para ver e ajustar suas propriedades.</p></div>';
   h += `<div class="ip"><h3>Projeto</h3>
     <div class="pr"><span>Nome</span><span class="v" title="${esc(p.name)}">${esc(shortName(p.name, 24))}</span></div>
@@ -299,7 +299,7 @@ function renderMedia() {
     return `<tr style="--c:${hue || 'var(--bg4)'}"><td><span class="chip"></span>${esc(a.relative_path)}</td><td>${users.length ? esc(users.map(t => t.name).join(', ')) : 'Nenhuma faixa'}</td><td>${fmtDur(a.duration_seconds)}</td><td>${a.channels === 1 ? 'Mono' : a.channels === 2 ? 'Estéreo' : a.channels + ' canais'}</td><td>${nf0.format(a.source_sample_rate)} Hz</td><td>${st}</td></tr>`;
   });
   $('#v-media').innerHTML = `<div class="vh"><h1>Mídia</h1><p>Arquivos de áudio usados nas faixas e regiões do projeto. O motor decodifica os formatos implementados para PCM interno antes da reprodução e edição.</p></div>
-  <div class="dropzone" id="dz">${svg(ICON.wav)}<div><b>Importe um arquivo de áudio</b><br><span>Os arquivos importados são copiados para a pasta de mídia e decodificados pelo motor nativo.</span></div><span style="flex:1"></span><button class="btn pri" id="mImp">Importar WAV</button></div>
+  <div class="dropzone" id="dz">${svg(ICON.wav)}<div><b>Importe um arquivo de áudio</b><br><span>Os arquivos importados são copiados para a pasta de mídia e decodificados pelo motor nativo.</span></div><span style="flex:1"></span><button class="btn pri" id="mImp">Importar áudio</button></div>
   <div class="scroll pad">${rows.length ? `<table class="tbl"><thead><tr><th>Arquivo</th><th>Usado em</th><th>Duração</th><th>Canais</th><th>Taxa</th><th>Situação</th></tr></thead><tbody>${rows.join('')}</tbody></table>` : '<p class="note" style="padding-top:22px">Nenhuma mídia no projeto ainda.</p>'}</div>`;
   $('#mImp').onclick = () => openWavPicker(null);
   $$('#v-media .lnk').forEach(b => b.onclick = () => { S.linkAsset = b.dataset.aid; S.importTarget = null; $('#fileWav').click(); });

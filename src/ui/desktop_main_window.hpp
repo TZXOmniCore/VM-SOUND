@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -83,6 +84,11 @@ private:
     void importAudioPath(const std::filesystem::path& source);
     void addTrack();
     void selectTrack(const std::string& track_id);
+    void selectRegion(const std::string& track_id, const std::string& region_id);
+    [[nodiscard]] bool withStoppedAudioEngine(const std::function<bool()>& edit);
+    [[nodiscard]] bool commitRegionEdit(
+        const std::string& track_id,
+        const projects::ClipRegionDefinition& region);
     void startOrPausePlayback();
     void stopPlayback();
     void startPlayback();
@@ -107,6 +113,7 @@ private:
     std::filesystem::path project_path_;
     std::filesystem::path recording_path_;
     std::string selected_track_id_;
+    std::string selected_region_id_;
     std::string recording_track_id_;
     std::uint64_t playhead_frame_{0U};
     std::uint64_t next_track_id_{2U};

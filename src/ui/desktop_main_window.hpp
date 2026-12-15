@@ -44,6 +44,7 @@ private:
     enum class Page : int {
         Project = 0,
         Editor,
+        Mixer,
         Media,
         Effects,
         Export,
@@ -64,6 +65,7 @@ private:
     [[nodiscard]] QWidget* buildEnginePage();
 
     void navigate(Page page);
+    Page active_page_{Page::Project};
     void refreshViews();
     void refreshInspector();
     void refreshTransport();
@@ -124,7 +126,7 @@ private:
     QWidget* transport_{nullptr};
     QStackedWidget* pages_{nullptr};
     QToolButton* inspector_toggle_{nullptr};
-    QToolButton* nav_buttons_[6]{};
+    QToolButton* nav_buttons_[7]{};
     QLabel* project_title_{nullptr};
     QLabel* transport_clock_{nullptr};
     QLabel* transport_total_{nullptr};
@@ -136,6 +138,8 @@ private:
     QPushButton* record_button_{nullptr};
     QPushButton* mixer_toggle_{nullptr};
     QWidget* mixer_panel_{nullptr};
+    QWidget* editor_toolbar_{nullptr};
+    QScrollArea* timeline_scroll_{nullptr};
     TimelineCanvas* timeline_{nullptr};
     QTimer refresh_timer_;
 };

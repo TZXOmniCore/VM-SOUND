@@ -638,13 +638,15 @@ void DesktopMainWindow::buildNavigation(QWidget* parent) {
     auto* layout = new QVBoxLayout(parent);
     layout->setContentsMargins(0, 8, 0, 8);
     layout->setSpacing(3);
-    const std::array<QString, 6> labels{
-        QStringLiteral("Projeto"), QStringLiteral("Editor"), QStringLiteral("Mídia"),
-        QStringLiteral("Efeitos"), QStringLiteral("Exportar"), QStringLiteral("Motor")
+    const std::array<QString, 7> labels{
+        QStringLiteral("Projeto"), QStringLiteral("Editor"), QStringLiteral("Mixer"),
+        QStringLiteral("Mídia"), QStringLiteral("Efeitos"), QStringLiteral("Exportar"),
+        QStringLiteral("Motor")
     };
-    const std::array<QString, 6> icons{
-        QStringLiteral("⌂"), QStringLiteral("▤"), QStringLiteral("▧"),
-        QStringLiteral("◈"), QStringLiteral("⇧"), QStringLiteral("⚙")
+    const std::array<QString, 7> icons{
+        QStringLiteral("⌂"), QStringLiteral("▤"), QStringLiteral("☷"),
+        QStringLiteral("▧"), QStringLiteral("◈"), QStringLiteral("⇧"),
+        QStringLiteral("⚙")
     };
     for (std::size_t index = 0; index < labels.size(); ++index) {
         auto* button = new QToolButton(parent);
@@ -660,6 +662,33 @@ void DesktopMainWindow::buildNavigation(QWidget* parent) {
         connect(button, &QToolButton::clicked, this, [this, index] {
             navigate(static_cast<Page>(index));
         });
+    }
+
+    auto* separator = new QFrame(parent);
+    separator->setFrameShape(QFrame::HLine);
+    separator->setStyleSheet("color:rgba(255,255,255,.10);margin:5px 14px;");
+    layout->addWidget(separator);
+    auto* soon_title = new QLabel(QStringLiteral("Em breve"), parent);
+    soon_title->setAlignment(Qt::AlignCenter);
+    soon_title->setStyleSheet("color:#8a8a93;font-size:10px;letter-spacing:.8px;");
+    layout->addWidget(soon_title);
+    const std::array<QString, 3> upcoming{
+        QStringLiteral("Separação por IA"),
+        QStringLiteral("Áudio espacial"),
+        QStringLiteral("Masterização")
+    };
+    const std::array<QString, 3> upcoming_icons{
+        QStringLiteral("✦"), QStringLiteral("◎"), QStringLiteral("◉")
+    };
+    for (std::size_t index = 0; index < upcoming.size(); ++index) {
+        auto* button = new QToolButton(parent);
+        button->setText(upcoming_icons[index]);
+        button->setToolTip(upcoming[index] + QStringLiteral(": ainda não disponível no motor."));
+        button->setEnabled(false);
+        button->setFixedHeight(38);
+        button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        button->setStyleSheet("color:#6c6c73;background:transparent;border:0;font-size:17px;");
+        layout->addWidget(button);
     }
     layout->addStretch(1);
     nav_buttons_[0]->setChecked(true);
@@ -851,6 +880,7 @@ QWidget* DesktopMainWindow::buildEditorPage() {
     outer->setSpacing(0);
 
     auto* toolbar = new QWidget(page);
+    editor_toolbar_ = toolbar;
     toolbar->setStyleSheet("background:#121214;border-bottom:1px solid rgba(255,255,255,.10);");
     toolbar->setFixedHeight(46);
     auto* row = new QHBoxLayout(toolbar);
@@ -884,6 +914,7 @@ QWidget* DesktopMainWindow::buildEditorPage() {
     outer->addWidget(toolbar);
 
     auto* timeline_scroll = new QScrollArea(page);
+    timeline_scroll_ = timeline_scroll;
     timeline_scroll->setObjectName("TimelineScroll");
     timeline_scroll->setFrameShape(QFrame::NoFrame);
     timeline_scroll->setWidgetResizable(false);
@@ -893,7 +924,9 @@ QWidget* DesktopMainWindow::buildEditorPage() {
 
     mixer_panel_ = new QWidget(page);
     mixer_panel_->setObjectName("MixerPanel");
-    mixer_panel_->setFixedHeight(340);
+    mixer_panel_->setMinimumHeight(250);
+    mixer_panel_->setMaximumHeight(340);
+    mixer_panel_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
     mixer_panel_->setStyleSheet("background:#121214;border-top:1px solid rgba(255,255,255,.20);");
     auto* mixer_layout = new QVBoxLayout(mixer_panel_);
     mixer_layout->setContentsMargins(12, 10, 12, 10);
@@ -1469,15 +1502,45 @@ void DesktopMainWindow::refreshInspector() {
 }
 
 void DesktopMainWindow::navigate(Page page) {
-    const int index = static_cast<int>(page);
-    if (index < 0 || index >= pages_->count()) return;
-    pages_->setCurrentIndex(index);
-    for (int i = 0; i < 6; ++i) nav_buttons_[i]->setChecked(i == index);
+    if (!pages_) return;
+    int stack_index = 0;
+    switch (page) {
+    case Page::Project: stack_index = 0; break;
+    case Page::Editor:
+    case Page::Mixer: stack_index = 1; break;
+    case Page::Media: stack_index = 2; break;
+    case Page::Effects: stack_index = 3; break;
+    case Page::Export: stack_index = 4; break;
+    case Page::Engine: stack_index = 5; break;
+    }
+    if (stack_index < 0 || stack_index >= pages_->count()) return;
+
+    active_page_ = page;
+    const bool mixer_fullscreen = page == Page::Mixer;
+    if (editor_toolbar_) editor_toolbar_->setVisible(!mixer_fullscreen);
+    if (timeline_scroll_) timeline_scroll_->setVisible(!mixer_fullscreen);
+    if (mixer_panel_) {
+        if (mixer_fullscreen) {
+            mixer_panel_->setVisible(true);
+            mixer_panel_->setMinimumHeight(250);
+            mixer_panel_->setMaximumHeight(QWIDGETSIZE_MAX);
+            mixer_panel_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
+        } else {
+            mixer_panel_->setMinimumHeight(250);
+            mixer_panel_->setMaximumHeight(340);
+            mixer_panel_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
+            mixer_panel_->setVisible(page == Page::Editor && mixer_visible_);
+        }
+    }
+    pages_->setCurrentIndex(stack_index);
+    for (int i = 0; i < 7; ++i) {
+        if (nav_buttons_[i]) nav_buttons_[i]->setChecked(i == static_cast<int>(page));
+    }
 }
 
 void DesktopMainWindow::refreshViews() {
     if (!pages_) return;
-    const auto current = static_cast<Page>(std::max(0, pages_->currentIndex()));
+    const auto current = active_page_;
     const auto snapshot = projectSnapshot();
     const auto selected = std::find_if(snapshot.tracks.begin(), snapshot.tracks.end(),
         [this](const auto& item) { return item.id == selected_track_id_; });

@@ -45,7 +45,7 @@ using Microsoft::WRL::ComPtr;
 using Json = nlohmann::json;
 
 constexpr wchar_t kWindowClass[] = L"VMSoundBetaWindow";
-constexpr wchar_t kWindowTitle[] = L"VM SOUND — Beta 0.1.0";
+constexpr wchar_t kWindowTitle[] = L"VM SOUND — 0.1.5";
 constexpr wchar_t kVirtualHost[] = L"vmsound.local";
 constexpr UINT kWindowMinWidth = 1120U;
 constexpr UINT kWindowMinHeight = 640U;
@@ -164,13 +164,13 @@ void require_success(const auto& result) {
 
 [[nodiscard]] std::filesystem::path beta_default_project_path() {
     return local_app_data_path() / L"VM SOUND" / L"Projects" /
-        L"VM SOUND Beta.vmsproj";
+        L"VM SOUND 0.1.5.vmsproj";
 }
 
 [[nodiscard]] vmsound::projects::ProjectDocument make_empty_project() {
     vmsound::projects::ProjectDocument document;
     document.id = make_project_id();
-    document.name = "VM SOUND Beta";
+    document.name = "VM SOUND 0.1.5";
     document.settings.sample_rate = 48000U;
     document.settings.tempo_bpm = 120.0;
     vmsound::projects::TrackDefinition track;

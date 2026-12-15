@@ -2,7 +2,7 @@ name: Foundation CI
 
 on:
   push:
-    branches: [main, beta/0.1.0]
+    branches: [main, beta/0.1.5, development/0.1.5]
     paths-ignore:
       - '**/*.md'
   pull_request:
@@ -50,12 +50,12 @@ jobs:
       - name: Package beta test artifacts
         shell: pwsh
         run: |
-          $stage = Join-Path $env:RUNNER_TEMP "VM-SOUND-Beta-0.1.0"
+          $stage = Join-Path $env:RUNNER_TEMP "VM-SOUND-Beta-0.1.5"
           New-Item -ItemType Directory -Path $stage -Force | Out-Null
           Copy-Item "build/Release/vmsound.exe" $stage
           Copy-Item "build/Release/ui" $stage -Recurse
           @(
-            "VM SOUND Beta 0.1.0",
+            "VM SOUND 0.1.5 0.1.5",
             "",
             "Requires Windows 10/11 x64 and Microsoft Edge WebView2 Evergreen Runtime.",
             "Run vmsound.exe. UI files must remain in the adjacent ui folder.",
@@ -68,7 +68,7 @@ jobs:
             "Use a Windows audio endpoint. The first release requires Microsoft Edge WebView2 Evergreen Runtime.",
             "Projects, imported media and recordings are stored separately under LocalAppData and are not removed by the uninstaller."
           ) | Add-Content -Path (Join-Path $stage "README-BETA.txt") -Encoding UTF8
-          Compress-Archive -Path (Join-Path $stage "*") -DestinationPath "VM-SOUND-Beta-0.1.0-Windows-x64.zip" -Force
+          Compress-Archive -Path (Join-Path $stage "*") -DestinationPath "VM-SOUND-Beta-0.1.5-Windows-x64.zip" -Force
       - name: Install NSIS 3.13
         uses: nsis-dev/setup-nsis@v1
         with:
@@ -76,18 +76,18 @@ jobs:
       - name: Build Windows Setup installer
         shell: pwsh
         run: |
-          $stage = Join-Path $env:RUNNER_TEMP "VM-SOUND-Beta-0.1.0"
-          $installer = Join-Path (Get-Location).Path "VM-SOUND-Beta-0.1.0-Windows-x64-Setup.exe"
+          $stage = Join-Path $env:RUNNER_TEMP "VM-SOUND-Beta-0.1.5"
+          $installer = Join-Path (Get-Location).Path "VM-SOUND-Beta-0.1.5-Windows-x64-Setup.exe"
           & makensis "/DSTAGE_DIR=$stage" "/DOUTPUT_FILE=$installer" "packaging/VM-SOUND-Beta.nsi"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path $installer)) { throw "NSIS did not produce the Setup executable." }
       - name: Upload Windows beta artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: VM-SOUND-Beta-0.1.0-Windows-x64
+          name: VM-SOUND-Beta-0.1.5-Windows-x64
           path: |
-            VM-SOUND-Beta-0.1.0-Windows-x64.zip
-            VM-SOUND-Beta-0.1.0-Windows-x64-Setup.exe
+            VM-SOUND-Beta-0.1.5-Windows-x64.zip
+            VM-SOUND-Beta-0.1.5-Windows-x64-Setup.exe
           if-no-files-found: error
 
   posix-project-security:

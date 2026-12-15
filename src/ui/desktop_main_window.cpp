@@ -11,6 +11,8 @@
 #include <QAbstractSpinBox>
 #include <QAbstractItemView>
 #include <QDateTime>
+#include <QDial>
+#include <QLinearGradient>
 #include <QMouseEvent>
 #include <QPolygon>
 #include <QComboBox>
@@ -160,11 +162,41 @@ constexpr auto kCool = "#35c9b8";
     meter->setRange(0, 1000);
     meter->setValue(0);
     meter->setTextVisible(false);
-    meter->setOrientation(Qt::Vertical);
-    meter->setFixedWidth(8);
+    meter->setOrientation(Qt::Horizontal);
+    meter->setFixedSize(104, 7);
     meter->setObjectName("LevelMeter");
     return meter;
 }
+
+class LogoMark final : public QWidget {
+public:
+    explicit LogoMark(QWidget* parent = nullptr) : QWidget(parent) {
+        setFixedSize(24, 24);
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        QLinearGradient gradient(0.0, height(), 0.0, 0.0);
+        gradient.setColorAt(0.0, QColor("#8b7bff"));
+        gradient.setColorAt(0.5, QColor("#e255b4"));
+        gradient.setColorAt(1.0, QColor("#ffb547"));
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(gradient);
+        const auto scale = static_cast<double>(width()) / 32.0;
+        const std::array<QRectF, 5> bars{
+            QRectF(3.0 * scale, 8.0 * scale, 3.6 * scale, 16.0 * scale),
+            QRectF(8.6 * scale, 14.0 * scale, 3.6 * scale, 10.0 * scale),
+            QRectF(14.2 * scale, 4.0 * scale, 3.6 * scale, 24.0 * scale),
+            QRectF(19.8 * scale, 12.0 * scale, 3.6 * scale, 12.0 * scale),
+            QRectF(25.4 * scale, 7.0 * scale, 3.6 * scale, 18.0 * scale)
+        };
+        const double radius = 1.8 * scale;
+        for (const auto& bar : bars) painter.drawRoundedRect(bar, radius, radius);
+    }
+};
 
 class TimelineCanvas final : public QWidget {
 public:
@@ -520,8 +552,9 @@ void DesktopMainWindow::buildInterface() {
         QSplitter::handle { background: rgba(255,255,255,.10); width: 1px; height: 1px; }
         QProgressBar { border: 0; background: #303035; border-radius: 2px; height: 5px; text-align: center; }
         QProgressBar::chunk { background: #35c9b8; border-radius: 2px; }
-        QProgressBar#LevelMeter { width: 8px; background: #232327; }
-        QProgressBar#LevelMeter::chunk { background: qlineargradient(x1:0,y1:1,x2:0,y2:0, stop:0 #35c9b8, stop:.68 #ffb547, stop:1 #ff4d5e); }
+        QProgressBar#LevelMeter { height: 7px; background: #232327; border: 0; border-radius: 2px; }
+        QProgressBar#LevelMeter::chunk { background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 #35c9b8, stop:.52 #35c9b8, stop:.76 #ffb547, stop:.90 #ff7a45, stop:1 #ff4d5e); border-radius: 2px; }
+        QDial { background: qradialgradient(cx:.35,cy:.30,r:1,stop:0 #46464d,stop:.70 #1c1c20); color: #ededf0; border: 1px solid rgba(255,255,255,.20); }
         QCheckBox { spacing: 7px; }
     )"));
 
@@ -577,8 +610,7 @@ void DesktopMainWindow::buildHeader(QWidget* parent) {
     auto* layout = new QHBoxLayout(parent);
     layout->setContentsMargins(14, 0, 8, 0);
     layout->setSpacing(12);
-    auto* logo = new QLabel(QStringLiteral("▏▎▌▍▏"), parent);
-    logo->setStyleSheet("color:#ffb547;font-size:19px;font-weight:700;letter-spacing:1px;");
+    auto* logo = new LogoMark(parent);
     layout->addWidget(logo);
     auto* brand = new QLabel(QStringLiteral("VM SOUND"), parent);
     brand->setObjectName("Brand");
@@ -649,23 +681,29 @@ void DesktopMainWindow::buildTransport(QWidget* parent) {
     row->setSpacing(12);
     auto* left = new QHBoxLayout;
     auto* start = makeButton(QStringLiteral("⏮"), false, parent);
-    start->setFixedSize(38, 36);
+    start->setFixedSize(42, 42);
+    start->setStyleSheet("border:0;background:transparent;border-radius:21px;color:#a4a4ad;font-size:17px;");
+    start->setToolTip(QStringLiteral("Ir ao início"));
     connect(start, &QPushButton::clicked, this, [this] { setPlayheadFrame(0U); });
     left->addWidget(start);
 
     play_button_ = makeButton(QStringLiteral("▶"), true, parent);
-    play_button_->setFixedSize(42, 36);
+    play_button_->setFixedSize(54, 54);
+    play_button_->setStyleSheet("border:0;border-radius:27px;background:#ffb547;color:#1b1306;font-size:22px;font-weight:700;");
+    play_button_->setToolTip(QStringLiteral("Tocar ou pausar"));
     connect(play_button_, &QPushButton::clicked, this, [this] { startOrPausePlayback(); });
     left->addWidget(play_button_);
 
     auto* stop = makeButton(QStringLiteral("■"), false, parent);
-    stop->setFixedSize(38, 36);
+    stop->setFixedSize(42, 42);
+    stop->setStyleSheet("border:0;background:transparent;border-radius:21px;color:#a4a4ad;font-size:16px;");
     connect(stop, &QPushButton::clicked, this, [this] { stopPlayback(); });
     left->addWidget(stop);
 
     record_button_ = makeButton(QStringLiteral("●"), false, parent);
     record_button_->setStyleSheet("color:#ff4d5e;font-size:19px;font-weight:700;");
-    record_button_->setFixedSize(38, 36);
+    record_button_->setFixedSize(42, 42);
+    record_button_->setStyleSheet("border:0;background:transparent;border-radius:21px;color:#ff4d5e;font-size:19px;font-weight:700;");
     connect(record_button_, &QPushButton::clicked, this, [this] {
         if (application_->is_recording()) stopRecording();
         else startRecording();
@@ -674,19 +712,32 @@ void DesktopMainWindow::buildTransport(QWidget* parent) {
     row->addLayout(left);
 
     auto* clock_box = new QVBoxLayout;
-    transport_clock_ = new QLabel("00:00.000 / 00:00.000", parent);
-    transport_clock_->setStyleSheet("font-family:'Segoe UI';font-size:17px;font-weight:650;");
+    clock_box->setSpacing(4);
+    auto* time_row = new QHBoxLayout;
+    time_row->setSpacing(10);
+    time_row->setAlignment(Qt::AlignCenter);
+    transport_clock_ = new QLabel("00:00.000", parent);
+    transport_clock_->setStyleSheet("font-family:'Segoe UI';font-size:38px;font-weight:650;letter-spacing:.3px;");
+    transport_total_ = new QLabel("/ 00:00.000", parent);
+    transport_total_->setStyleSheet("font-family:'Segoe UI';font-size:18px;color:#8a8a93;font-weight:400;");
+    time_row->addWidget(transport_clock_);
+    time_row->addWidget(transport_total_);
+    clock_box->addLayout(time_row);
     transport_state_ = new QLabel("120 BPM   •   48 kHz   •   Parado", parent);
     transport_state_->setObjectName("Muted");
-    clock_box->addWidget(transport_clock_);
+    transport_state_->setAlignment(Qt::AlignCenter);
     clock_box->addWidget(transport_state_);
     row->addLayout(clock_box, 1);
 
     auto* right = new QHBoxLayout;
+    right->setSpacing(12);
+    auto* meter_pair = new QVBoxLayout;
+    meter_pair->setSpacing(4);
     master_left_ = makeMeter(parent);
     master_right_ = makeMeter(parent);
-    right->addWidget(master_left_);
-    right->addWidget(master_right_);
+    meter_pair->addWidget(master_left_);
+    meter_pair->addWidget(master_right_);
+    right->addLayout(meter_pair);
     output_peak_ = new QLabel("Pico −∞ dB\nRMS −∞ dB", parent);
     output_peak_->setObjectName("Muted");
     right->addWidget(output_peak_);
@@ -842,8 +893,7 @@ QWidget* DesktopMainWindow::buildEditorPage() {
 
     mixer_panel_ = new QWidget(page);
     mixer_panel_->setObjectName("MixerPanel");
-    mixer_panel_->setMinimumHeight(250);
-    mixer_panel_->setMaximumHeight(340);
+    mixer_panel_->setFixedHeight(340);
     mixer_panel_->setStyleSheet("background:#121214;border-top:1px solid rgba(255,255,255,.20);");
     auto* mixer_layout = new QVBoxLayout(mixer_panel_);
     mixer_layout->setContentsMargins(12, 10, 12, 10);
@@ -863,7 +913,7 @@ QWidget* DesktopMainWindow::buildEditorPage() {
     for (const auto& track : snapshot.tracks) {
         auto* strip = new QFrame(mixer_content);
         strip->setObjectName("PanelCard");
-        strip->setFixedWidth(108);
+        strip->setFixedWidth(98);
         auto* strip_layout = new QVBoxLayout(strip);
         strip_layout->setContentsMargins(8, 10, 8, 8);
         strip_layout->setSpacing(6);
@@ -877,13 +927,19 @@ QWidget* DesktopMainWindow::buildEditorPage() {
         pan_label->setObjectName("Muted");
         pan_label->setAlignment(Qt::AlignCenter);
         strip_layout->addWidget(pan_label);
-        auto* pan = new QSlider(Qt::Horizontal, strip);
+        auto* pan = new QDial(strip);
         pan->setRange(-100, 100);
         pan->setValue(static_cast<int>(std::round(track.pan * 100.0F)));
-        strip_layout->addWidget(pan);
-        connect(pan, &QSlider::valueChanged, this, [this, id = track.id, pan_label](int value) {
-            setTrackPan(id, static_cast<float>(value) / 100.0F);
-            pan_label->setText(QString("Pan %1").arg(static_cast<double>(value) / 100.0, 0, 'f', 2));
+        pan->setNotchesVisible(false);
+        pan->setWrapping(false);
+        pan->setFixedSize(44, 44);
+        pan->setToolTip(QStringLiteral("Pan: ") + QString::number(track.pan, 'f', 2));
+        strip_layout->addWidget(pan, 0, Qt::AlignHCenter);
+        connect(pan, &QDial::valueChanged, this, [this, id = track.id, pan_label, pan](int value) {
+            const float pan_value = static_cast<float>(value) / 100.0F;
+            setTrackPan(id, pan_value);
+            pan_label->setText(QString("Pan %1").arg(static_cast<double>(pan_value), 0, 'f', 2));
+            pan->setToolTip(QStringLiteral("Pan: ") + QString::number(pan_value, 'f', 2));
         });
 
         auto* fader_row = new QHBoxLayout;
@@ -929,7 +985,7 @@ QWidget* DesktopMainWindow::buildEditorPage() {
 
     auto* master = new QFrame(mixer_content);
     master->setObjectName("PanelCard");
-    master->setFixedWidth(124);
+    master->setFixedWidth(150);
     auto* master_layout = new QVBoxLayout(master);
     master_layout->setContentsMargins(8, 10, 8, 8);
     master_layout->setSpacing(6);
@@ -942,13 +998,17 @@ QWidget* DesktopMainWindow::buildEditorPage() {
     master_pan->setAlignment(Qt::AlignCenter);
     master_pan->setObjectName("Muted");
     master_layout->addWidget(master_pan);
-    auto* master_pan_slider = new QSlider(Qt::Horizontal, master);
-    master_pan_slider->setRange(-100, 100);
-    master_pan_slider->setValue(static_cast<int>(application_->master_pan().value_or(0.0F) * 100.0F));
-    master_layout->addWidget(master_pan_slider);
-    connect(master_pan_slider, &QSlider::valueChanged, this, [this, master_pan](int value) {
-        setMasterPan(static_cast<float>(value) / 100.0F);
-        master_pan->setText(QString("Pan %1").arg(static_cast<double>(value) / 100.0, 0, 'f', 2));
+    auto* master_pan_dial = new QDial(master);
+    master_pan_dial->setRange(-100, 100);
+    master_pan_dial->setValue(static_cast<int>(application_->master_pan().value_or(0.0F) * 100.0F));
+    master_pan_dial->setNotchesVisible(false);
+    master_pan_dial->setWrapping(false);
+    master_pan_dial->setFixedSize(44, 44);
+    master_layout->addWidget(master_pan_dial, 0, Qt::AlignHCenter);
+    connect(master_pan_dial, &QDial::valueChanged, this, [this, master_pan](int value) {
+        const float pan_value = static_cast<float>(value) / 100.0F;
+        setMasterPan(pan_value);
+        master_pan->setText(QString("Pan %1").arg(static_cast<double>(pan_value), 0, 'f', 2));
     });
     auto* master_fader = new QSlider(Qt::Vertical, master);
     master_fader->setRange(-9000, 1200);
@@ -1989,8 +2049,11 @@ void DesktopMainWindow::refreshTransport() {
     const auto duration = projectDurationFrames(snapshot);
     const double sample_rate = std::max(1.0, static_cast<double>(snapshot.settings.sample_rate));
     transport_clock_->setText(
-        fmtTime(static_cast<double>(position) / sample_rate) +
-        " / " + fmtTime(static_cast<double>(duration) / sample_rate));
+        fmtTime(static_cast<double>(position) / sample_rate));
+    if (transport_total_) {
+        transport_total_->setText(
+            "/ " + fmtTime(static_cast<double>(duration) / sample_rate));
+    }
     bool playing = false;
     for (const auto& track : snapshot.tracks) {
         if (application_->track_playback_state(track.id) ==

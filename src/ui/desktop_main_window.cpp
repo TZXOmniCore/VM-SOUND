@@ -1,0 +1,1842 @@
+#include "ui/desktop_main_window.hpp"
+
+#include "audio/audio_types.hpp"
+#include "audio/stereo_compressor.hpp"
+#include "export/wav_project_exporter.hpp"
+#include "projects/project_store.hpp"
+
+#include <QCloseEvent>
+#include <QComboBox>
+#include <QDoubleSpinBox>
+#include <QFileDialog>
+#include <QFormLayout>
+#include <QFrame>
+#include <QGridLayout>
+#include <QGroupBox>
+#include <QHBoxLayout>
+#include <QHeaderView>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMessageBox>
+#include <QPainter>
+#include <QProgressBar>
+#include <QPushButton>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QSlider>
+#include <QSplitter>
+#include <QStackedWidget>
+#include <QTableWidget>
+#include <QToolButton>
+#include <QVBoxLayout>
+#include <QWidget>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <limits>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace vmsound::ui {
+namespace {
+
+constexpr auto kBg0 = "#0c0c0d";
+constexpr auto kBg1 = "#121214";
+constexpr auto kBg2 = "#1a1a1d";
+constexpr auto kBg3 = "#232327";
+constexpr auto kBg4 = "#303035";
+constexpr auto kLine = "rgba(255,255,255,0.10)";
+constexpr auto kLine2 = "rgba(255,255,255,0.20)";
+constexpr auto kText = "#ededf0";
+constexpr auto kMuted = "#a4a4ad";
+constexpr auto kAmber = "#ffb547";
+constexpr auto kCool = "#35c9b8";
+
+[[nodiscard]] QString qstr(const std::string& value) {
+    return QString::fromUtf8(value.data(), static_cast<qsizetype>(value.size()));
+}
+
+[[nodiscard]] std::string utf8(const QString& value) {
+    const auto bytes = value.toUtf8();
+    return std::string(bytes.constData(), static_cast<std::size_t>(bytes.size()));
+}
+
+[[nodiscard]] QString fmtTime(double seconds) {
+    if (!std::isfinite(seconds) || seconds < 0.0) seconds = 0.0;
+    const auto whole = static_cast<std::uint64_t>(seconds);
+    const auto hours = whole / 3600U;
+    const auto minutes = (whole / 60U) % 60U;
+    const auto secs = whole % 60U;
+    const auto millis = static_cast<unsigned>(std::fmod(seconds, 1.0) * 1000.0);
+    if (hours > 0U) {
+        return QString("%1:%2:%3.%4")
+            .arg(hours, 2, 10, QLatin1Char('0'))
+            .arg(minutes, 2, 10, QLatin1Char('0'))
+            .arg(secs, 2, 10, QLatin1Char('0'))
+            .arg(millis, 3, 10, QLatin1Char('0'));
+    }
+    return QString("%1:%2.%3")
+        .arg(minutes, 2, 10, QLatin1Char('0'))
+        .arg(secs, 2, 10, QLatin1Char('0'))
+        .arg(millis, 3, 10, QLatin1Char('0'));
+}
+
+[[nodiscard]] QString dbText(float value) {
+    if (!std::isfinite(value) || value <= -89.9F) return QStringLiteral("−∞ dB");
+    return QString("%1 dB").arg(value, 0, 'f', 1);
+}
+
+[[nodiscard]] float linearToDb(float value) {
+    if (!std::isfinite(value) || value <= 1.0e-9F) return -90.0F;
+    return 20.0F * std::log10(value);
+}
+
+[[nodiscard]] QWidget* makeHeading(
+    const QString& title, const QString& subtitle = QString()) {
+    auto* box = new QWidget;
+    auto* layout = new QVBoxLayout(box);
+    layout->setContentsMargins(34, 26, 34, 12);
+    layout->setSpacing(6);
+    auto* h = new QLabel(title);
+    h->setObjectName("PageTitle");
+    layout->addWidget(h);
+    if (!subtitle.isEmpty()) {
+        auto* p = new QLabel(subtitle);
+        p->setObjectName("PageSubtitle");
+        p->setWordWrap(true);
+        layout->addWidget(p);
+    }
+    return box;
+}
+
+[[nodiscard]] QFrame* makeCard(const QString& title) {
+    auto* card = new QFrame;
+    card->setObjectName("PanelCard");
+    auto* layout = new QVBoxLayout(card);
+    layout->setContentsMargins(18, 16, 18, 18);
+    layout->setSpacing(12);
+    auto* heading = new QLabel(title);
+    heading->setObjectName("SectionTitle");
+    layout->addWidget(heading);
+    return card;
+}
+
+[[nodiscard]] QPushButton* makeButton(
+    const QString& text, bool primary = false, QWidget* parent = nullptr) {
+    auto* button = new QPushButton(text, parent);
+    if (primary) button->setProperty("primary", true);
+    button->setCursor(Qt::PointingHandCursor);
+    return button;
+}
+
+[[nodiscard]] QDoubleSpinBox* makeNumber(
+    double minimum, double maximum, double value, int decimals = 1,
+    const QString& suffix = QString()) {
+    auto* spin = new QDoubleSpinBox;
+    spin->setRange(minimum, maximum);
+    spin->setDecimals(decimals);
+    spin->setSingleStep(decimals == 0 ? 1.0 : 0.1);
+    spin->setValue(value);
+    spin->setSuffix(suffix);
+    spin->setKeyboardTracking(false);
+    return spin;
+}
+
+[[nodiscard]] QProgressBar* makeMeter(QWidget* parent = nullptr) {
+    auto* meter = new QProgressBar(parent);
+    meter->setRange(0, 1000);
+    meter->setValue(0);
+    meter->setTextVisible(false);
+    meter->setOrientation(Qt::Vertical);
+    meter->setFixedWidth(8);
+    meter->setObjectName("LevelMeter");
+    return meter;
+}
+
+class TimelineCanvas final : public QWidget {
+public:
+    explicit TimelineCanvas(QWidget* parent = nullptr) : QWidget(parent) {
+        setMouseTracking(true);
+        setMinimumSize(950, 210);
+        setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::MinimumExpanding);
+    }
+
+    void setProject(
+        projects::ProjectDocument project,
+        std::string selected_track,
+        std::uint64_t playhead) {
+        project_ = std::move(project);
+        selected_track_ = std::move(selected_track);
+        playhead_frame_ = playhead;
+        double duration = 8.0;
+        for (const auto& track : project_.tracks) {
+            for (const auto& region : track.regions) {
+                duration = std::max(duration,
+                    static_cast<double>(region.timeline_start_frame + region.length_frames) /
+                    static_cast<double>(project_.settings.sample_rate));
+            }
+        }
+        const auto width = static_cast<int>(std::min(
+            1'000'000.0, std::max(950.0, 236.0 + duration * pixels_per_second_ + 90.0)));
+        const auto height = std::max(210, 30 + static_cast<int>(project_.tracks.size()) * 100 + 12);
+        setMinimumSize(width, height);
+        update();
+    }
+
+    std::function<void(const std::string&)> onTrackSelected;
+    std::function<void(const std::string&, bool)> onMuteChanged;
+    std::function<void(const std::string&, bool)> onSoloChanged;
+    std::function<void(double)> onSeek;
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        painter.fillRect(rect(), QColor(kBg0));
+
+        constexpr int header_width = 236;
+        constexpr int ruler_height = 30;
+        constexpr int lane_height = 100;
+
+        painter.fillRect(QRect(0, 0, width(), ruler_height), QColor(kBg1));
+        painter.setPen(QColor(kLine2));
+        painter.drawLine(0, ruler_height - 1, width(), ruler_height - 1);
+        painter.fillRect(QRect(0, ruler_height, header_width, height()), QColor(kBg1));
+        painter.drawLine(header_width, 0, header_width, height());
+
+        const auto sample_rate = std::max<std::uint32_t>(8000U, project_.settings.sample_rate);
+        double duration = 8.0;
+        for (const auto& track : project_.tracks) {
+            for (const auto& region : track.regions) {
+                duration = std::max(duration,
+                    static_cast<double>(region.timeline_start_frame + region.length_frames) /
+                    static_cast<double>(sample_rate));
+            }
+        }
+        const int major_step = duration > 240.0 ? 30 : duration > 90.0 ? 15 : 5;
+        painter.setFont(QFont("Segoe UI", 9));
+        for (int second = 0; second <= static_cast<int>(duration) + major_step;
+             second += major_step) {
+            const int x = header_width + static_cast<int>(second * pixels_per_second_);
+            painter.setPen(QColor("#55555c"));
+            painter.drawLine(x, ruler_height - 9, x, height());
+            painter.setPen(QColor(kMuted));
+            painter.drawText(x + 5, 18, QString::number(second) + " s");
+        }
+
+        static const std::array<QColor, 8> track_colors{
+            QColor("#5ba8ff"), QColor("#35c9b8"), QColor("#b08cff"),
+            QColor("#ffb547"), QColor("#e276bd"), QColor("#79c4ef"),
+            QColor("#d08a63"), QColor("#a5c66a")
+        };
+
+        for (std::size_t index = 0; index < project_.tracks.size(); ++index) {
+            const auto& track = project_.tracks[index];
+            const int y = ruler_height + static_cast<int>(index) * lane_height;
+            const QColor color = track_colors[index % track_colors.size()];
+            painter.fillRect(QRect(0, y, width(), lane_height),
+                track.id == selected_track_ ? QColor("#111113") : QColor(kBg0));
+            painter.setPen(QColor(kLine));
+            painter.drawLine(0, y + lane_height - 1, width(), y + lane_height - 1);
+            painter.fillRect(QRect(0, y, 4, lane_height), color);
+            painter.setPen(QColor(kText));
+            painter.setFont(QFont("Segoe UI", 10, QFont::DemiBold));
+            painter.drawText(QRect(16, y + 13, 186, 22), Qt::AlignVCenter,
+                qstr(track.name));
+            painter.setFont(QFont("Segoe UI", 9));
+            painter.setPen(QColor(kMuted));
+            painter.drawText(16, y + 38,
+                QString("%1 dB").arg(track.gain_db, 0, 'f', 1));
+
+            const QRect mute_rect(154, y + 64, 28, 23);
+            const QRect solo_rect(188, y + 64, 28, 23);
+            painter.setPen(QColor(kLine2));
+            painter.setBrush(track.muted ? QColor("#49330d") : QColor(kBg0));
+            painter.drawRoundedRect(mute_rect, 3, 3);
+            painter.setBrush(track.solo ? QColor(kCool) : QColor(kBg0));
+            painter.drawRoundedRect(solo_rect, 3, 3);
+            painter.setPen(track.muted ? QColor(kAmber) : QColor(kMuted));
+            painter.drawText(mute_rect, Qt::AlignCenter, "M");
+            painter.setPen(track.solo ? QColor("#05251f") : QColor(kMuted));
+            painter.drawText(solo_rect, Qt::AlignCenter, "S");
+
+            for (const auto& region : track.regions) {
+                const double start_seconds =
+                    static_cast<double>(region.timeline_start_frame) / sample_rate;
+                const double length_seconds =
+                    static_cast<double>(region.length_frames) / sample_rate;
+                const int x = header_width + static_cast<int>(start_seconds * pixels_per_second_);
+                const int w = std::max(12, static_cast<int>(length_seconds * pixels_per_second_));
+                const QRect clip(x, y + 8, w, lane_height - 16);
+                painter.setPen(QPen(color.lighter(135), 1));
+                painter.setBrush(QColor(color.red(), color.green(), color.blue(), 38));
+                painter.drawRoundedRect(clip, 4, 4);
+                painter.setPen(color.lighter(135));
+                painter.setFont(QFont("Segoe UI", 9, QFont::DemiBold));
+                QString media_name = qstr(region.asset_id);
+                const auto asset = std::find_if(project_.assets.begin(), project_.assets.end(),
+                    [&region](const auto& item) { return item.id == region.asset_id; });
+                if (asset != project_.assets.end()) {
+                    media_name = QString::fromStdString(
+                        std::filesystem::path(asset->relative_path).filename().string());
+                }
+                painter.drawText(clip.adjusted(8, 3, -8, -3),
+                    Qt::AlignLeft | Qt::AlignTop, media_name);
+                painter.setPen(QColor(255, 255, 255, 70));
+                painter.drawLine(clip.left() + 7, clip.center().y(),
+                    clip.right() - 7, clip.center().y());
+            }
+        }
+
+        const double cursor_seconds = static_cast<double>(playhead_frame_) / sample_rate;
+        const int cursor_x = header_width +
+            static_cast<int>(cursor_seconds * pixels_per_second_);
+        painter.setPen(QPen(QColor("#fff1d6"), 2));
+        painter.drawLine(cursor_x, 0, cursor_x, height());
+        painter.setBrush(QColor("#fff1d6"));
+        painter.setPen(Qt::NoPen);
+        painter.drawPolygon(QPolygon{
+            QPoint(cursor_x - 6, 22), QPoint(cursor_x + 6, 22), QPoint(cursor_x, 30)
+        });
+    }
+
+    void mousePressEvent(QMouseEvent* event) override {
+        constexpr int header_width = 236;
+        constexpr int ruler_height = 30;
+        constexpr int lane_height = 100;
+        const int y = event->position().toPoint().y();
+        const int x = event->position().toPoint().x();
+        if (y < ruler_height && x >= header_width) {
+            if (onSeek) onSeek(static_cast<double>(x - header_width) / pixels_per_second_);
+            return;
+        }
+        if (y < ruler_height) return;
+        const int index = (y - ruler_height) / lane_height;
+        if (index < 0 || static_cast<std::size_t>(index) >= project_.tracks.size()) return;
+        const auto& track = project_.tracks[static_cast<std::size_t>(index)];
+        if (x < header_width) {
+            if (x >= 154 && x < 184 && onMuteChanged) {
+                onMuteChanged(track.id, !track.muted);
+                return;
+            }
+            if (x >= 188 && x < 220 && onSoloChanged) {
+                onSoloChanged(track.id, !track.solo);
+                return;
+            }
+        }
+        if (onTrackSelected) onTrackSelected(track.id);
+        if (x >= header_width && onSeek) {
+            onSeek(static_cast<double>(x - header_width) / pixels_per_second_);
+        }
+    }
+
+private:
+    projects::ProjectDocument project_;
+    std::string selected_track_;
+    std::uint64_t playhead_frame_{0U};
+    double pixels_per_second_{72.0};
+};
+
+} // namespace
+
+DesktopMainWindow::DesktopMainWindow(
+    std::unique_ptr<app::AudioApplication> application,
+    std::filesystem::path project_path,
+    bool capture_available,
+    QWidget* parent)
+    : QMainWindow(parent),
+      application_(std::move(application)),
+      project_path_(std::move(project_path)),
+      capture_available_(capture_available) {
+    setWindowTitle(QStringLiteral("VM SOUND — 0.1.5"));
+    setMinimumSize(1120, 640);
+    resize(1500, 940);
+    setDockOptions(QMainWindow::AllowTabbedDocks | QMainWindow::AllowNestedDocks);
+    buildInterface();
+    refreshViews();
+    refresh_timer_.setInterval(100);
+    connect(&refresh_timer_, &QTimer::timeout, this, [this] {
+        refreshTransport();
+        updateTimeline();
+    });
+    refresh_timer_.start();
+}
+
+DesktopMainWindow::~DesktopMainWindow() {
+    refresh_timer_.stop();
+    if (application_) {
+        if (application_->is_recording()) (void)application_->stop_audio_recording();
+        (void)application_->stop();
+    }
+}
+
+void DesktopMainWindow::buildInterface() {
+    setStyleSheet(QStringLiteral(R"(
+        QMainWindow, QWidget {
+            background: #0c0c0d;
+            color: #ededf0;
+            font-family: "Segoe UI";
+            font-size: 13px;
+        }
+        QWidget#Header { background: #0c0c0d; border-bottom: 1px solid rgba(255,255,255,.10); }
+        QWidget#Navigation { background: #121214; border-right: 1px solid rgba(255,255,255,.10); }
+        QWidget#Inspector { background: #121214; border-left: 1px solid rgba(255,255,255,.10); }
+        QWidget#Transport { background: #121214; border-top: 1px solid rgba(255,255,255,.10); }
+        QLabel#Brand { font-size: 14px; font-weight: 700; letter-spacing: 2px; }
+        QLabel#PageTitle { font-size: 26px; font-weight: 650; color: #ededf0; }
+        QLabel#PageSubtitle { color: #a4a4ad; font-size: 13px; }
+        QLabel#SectionTitle { font-size: 15px; font-weight: 650; }
+        QLabel#Muted { color: #a4a4ad; }
+        QLabel#Value { color: #ededf0; font-weight: 600; }
+        QLabel#Version { color: #ffb547; border: 1px solid rgba(255,181,71,.35); border-radius: 9px; padding: 2px 8px; }
+        QFrame#PanelCard, QFrame#InspectorCard {
+            background: #121214; border: 1px solid rgba(255,255,255,.10); border-radius: 5px;
+        }
+        QPushButton {
+            background: #232327; color: #ededf0; border: 1px solid rgba(255,255,255,.20);
+            border-radius: 4px; padding: 7px 13px; min-height: 18px;
+        }
+        QPushButton:hover { background: #303035; }
+        QPushButton:pressed { padding-top: 8px; padding-bottom: 6px; }
+        QPushButton:disabled { color: #6c6c73; background: #171719; }
+        QPushButton[primary="true"] { background: #ffb547; color: #1b1306; border-color: #ffb547; font-weight: 650; }
+        QPushButton[primary="true"]:hover { background: #ffc468; }
+        QPushButton[nav="true"] {
+            background: transparent; border: 0; border-radius: 0; color: #a4a4ad;
+            min-height: 58px; padding: 5px 2px; font-size: 11px;
+        }
+        QPushButton[nav="true"]:checked { color: #ededf0; background: #1a1a1d; border-left: 3px solid #ffb547; }
+        QLineEdit, QDoubleSpinBox, QSpinBox, QComboBox {
+            background: #0c0c0d; color: #ededf0; border: 1px solid rgba(255,255,255,.18);
+            border-radius: 3px; padding: 5px 7px; min-height: 20px;
+        }
+        QComboBox::drop-down { border: 0; width: 22px; }
+        QComboBox QAbstractItemView { background: #1a1a1d; selection-background-color: #49330d; }
+        QSlider::groove:horizontal { height: 4px; background: #303035; border-radius: 2px; }
+        QSlider::sub-page:horizontal { background: #ffb547; border-radius: 2px; }
+        QSlider::handle:horizontal { width: 12px; margin: -5px 0; border-radius: 6px; background: #ededf0; }
+        QSlider::groove:vertical { width: 5px; background: #303035; border-radius: 2px; }
+        QSlider::sub-page:vertical { background: #ffb547; }
+        QSlider::add-page:vertical { background: #303035; }
+        QSlider::handle:vertical { height: 13px; margin: 0 -5px; border-radius: 6px; background: #ededf0; }
+        QTableWidget { background: #121214; alternate-background-color: #1a1a1d; gridline-color: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.10); }
+        QHeaderView::section { background: #1a1a1d; color: #a4a4ad; border: 0; border-bottom: 1px solid rgba(255,255,255,.12); padding: 7px; }
+        QScrollBar:vertical, QScrollBar:horizontal { background: #121214; width: 11px; height: 11px; margin: 0; }
+        QScrollBar::handle:vertical, QScrollBar::handle:horizontal { background: #303035; border-radius: 4px; min-height: 26px; min-width: 26px; }
+        QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
+        QSplitter::handle { background: rgba(255,255,255,.10); width: 1px; height: 1px; }
+        QProgressBar { border: 0; background: #303035; border-radius: 2px; height: 5px; text-align: center; }
+        QProgressBar::chunk { background: #35c9b8; border-radius: 2px; }
+        QProgressBar#LevelMeter { width: 8px; background: #232327; }
+        QProgressBar#LevelMeter::chunk { background: qlineargradient(x1:0,y1:1,x2:0,y2:0, stop:0 #35c9b8, stop:.68 #ffb547, stop:1 #ff4d5e); }
+        QCheckBox { spacing: 7px; }
+    )"));
+
+    root_ = new QWidget(this);
+    auto* root_layout = new QVBoxLayout(root_);
+    root_layout->setContentsMargins(0, 0, 0, 0);
+    root_layout->setSpacing(0);
+
+    header_ = new QWidget(root_);
+    header_->setObjectName("Header");
+    header_->setFixedHeight(38);
+    buildHeader(header_);
+    root_layout->addWidget(header_);
+
+    auto* workspace = new QSplitter(Qt::Horizontal, root_);
+    workspace->setHandleWidth(1);
+
+    navigation_ = new QWidget(workspace);
+    navigation_->setObjectName("Navigation");
+    navigation_->setMinimumWidth(78);
+    navigation_->setMaximumWidth(82);
+    buildNavigation(navigation_);
+    workspace->addWidget(navigation_);
+
+    pages_ = new QStackedWidget(workspace);
+    pages_->setMinimumWidth(420);
+    workspace->addWidget(pages_);
+
+    inspector_ = new QWidget(workspace);
+    inspector_->setObjectName("Inspector");
+    inspector_->setMinimumWidth(260);
+    inspector_->setMaximumWidth(420);
+    workspace->addWidget(inspector_);
+
+    workspace->setStretchFactor(0, 0);
+    workspace->setStretchFactor(1, 1);
+    workspace->setStretchFactor(2, 0);
+    workspace->setSizes({80, 1116, 304});
+    root_layout->addWidget(workspace, 1);
+
+    transport_ = new QWidget(root_);
+    transport_->setObjectName("Transport");
+    transport_->setFixedHeight(88);
+    buildTransport(transport_);
+    root_layout->addWidget(transport_);
+
+    setCentralWidget(root_);
+    buildInspector();
+    buildPages();
+}
+
+void DesktopMainWindow::buildHeader(QWidget* parent) {
+    auto* layout = new QHBoxLayout(parent);
+    layout->setContentsMargins(14, 0, 8, 0);
+    layout->setSpacing(12);
+    auto* logo = new QLabel(QStringLiteral("▏▎▌▍▏"), parent);
+    logo->setStyleSheet("color:#ffb547;font-size:19px;font-weight:700;letter-spacing:1px;");
+    layout->addWidget(logo);
+    auto* brand = new QLabel(QStringLiteral("VM SOUND"), parent);
+    brand->setObjectName("Brand");
+    layout->addWidget(brand);
+    layout->addStretch(1);
+    project_title_ = new QLabel(parent);
+    project_title_->setObjectName("Muted");
+    layout->addWidget(project_title_, 0, Qt::AlignCenter);
+    auto* version = new QLabel(QStringLiteral("0.1.5"), parent);
+    version->setObjectName("Version");
+    layout->addWidget(version);
+    inspector_toggle_ = new QToolButton(parent);
+    inspector_toggle_->setText(QStringLiteral("▥"));
+    inspector_toggle_->setToolTip(QStringLiteral("Mostrar ou ocultar propriedades"));
+    inspector_toggle_->setCheckable(true);
+    inspector_toggle_->setChecked(true);
+    inspector_toggle_->setFixedSize(34, 30);
+    connect(inspector_toggle_, &QToolButton::toggled, this, [this](bool visible) {
+        inspector_->setVisible(visible);
+    });
+    layout->addWidget(inspector_toggle_);
+}
+
+void DesktopMainWindow::buildNavigation(QWidget* parent) {
+    auto* layout = new QVBoxLayout(parent);
+    layout->setContentsMargins(0, 8, 0, 8);
+    layout->setSpacing(3);
+    const std::array<QString, 6> labels{
+        QStringLiteral("Projeto"), QStringLiteral("Editor"), QStringLiteral("Mídia"),
+        QStringLiteral("Efeitos"), QStringLiteral("Exportar"), QStringLiteral("Motor")
+    };
+    const std::array<QString, 6> icons{
+        QStringLiteral("⌂"), QStringLiteral("▤"), QStringLiteral("▧"),
+        QStringLiteral("◈"), QStringLiteral("⇧"), QStringLiteral("⚙")
+    };
+    for (std::size_t index = 0; index < labels.size(); ++index) {
+        auto* button = new QToolButton(parent);
+        button->setProperty("nav", true);
+        button->setCheckable(true);
+        button->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+        button->setIconSize(QSize(22, 22));
+        button->setText(icons[index] + "\n" + labels[index]);
+        button->setMinimumHeight(66);
+        button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        nav_buttons_[index] = button;
+        layout->addWidget(button);
+        connect(button, &QToolButton::clicked, this, [this, index] {
+            navigate(static_cast<Page>(index));
+        });
+    }
+    layout->addStretch(1);
+    nav_buttons_[0]->setChecked(true);
+}
+
+void DesktopMainWindow::buildTransport(QWidget* parent) {
+    auto* outer = new QVBoxLayout(parent);
+    outer->setContentsMargins(12, 8, 14, 8);
+    outer->setSpacing(5);
+
+    auto* progress = new QProgressBar(parent);
+    progress->setObjectName("TransportProgress");
+    progress->setRange(0, 1000);
+    progress->setValue(0);
+    progress->setFixedHeight(3);
+    outer->addWidget(progress);
+
+    auto* row = new QHBoxLayout;
+    row->setSpacing(12);
+    auto* left = new QHBoxLayout;
+    auto* start = makeButton(QStringLiteral("⏮"), false, parent);
+    start->setFixedSize(38, 36);
+    connect(start, &QPushButton::clicked, this, [this] { setPlayheadFrame(0U); });
+    left->addWidget(start);
+
+    play_button_ = makeButton(QStringLiteral("▶"), true, parent);
+    play_button_->setFixedSize(42, 36);
+    connect(play_button_, &QPushButton::clicked, this, [this] { startOrPausePlayback(); });
+    left->addWidget(play_button_);
+
+    auto* stop = makeButton(QStringLiteral("■"), false, parent);
+    stop->setFixedSize(38, 36);
+    connect(stop, &QPushButton::clicked, this, [this] { stopPlayback(); });
+    left->addWidget(stop);
+
+    record_button_ = makeButton(QStringLiteral("●"), false, parent);
+    record_button_->setStyleSheet("color:#ff4d5e;font-size:19px;font-weight:700;");
+    record_button_->setFixedSize(38, 36);
+    connect(record_button_, &QPushButton::clicked, this, [this] {
+        if (application_->is_recording()) stopRecording();
+        else startRecording();
+    });
+    left->addWidget(record_button_);
+    row->addLayout(left);
+
+    auto* clock_box = new QVBoxLayout;
+    transport_clock_ = new QLabel("00:00.000 / 00:00.000", parent);
+    transport_clock_->setStyleSheet("font-family:'Segoe UI';font-size:17px;font-weight:650;");
+    transport_state_ = new QLabel("120 BPM   •   48 kHz   •   Parado", parent);
+    transport_state_->setObjectName("Muted");
+    clock_box->addWidget(transport_clock_);
+    clock_box->addWidget(transport_state_);
+    row->addLayout(clock_box, 1);
+
+    auto* right = new QHBoxLayout;
+    master_left_ = makeMeter(parent);
+    master_right_ = makeMeter(parent);
+    right->addWidget(master_left_);
+    right->addWidget(master_right_);
+    output_peak_ = new QLabel("Pico −∞ dB\nRMS −∞ dB", parent);
+    output_peak_->setObjectName("Muted");
+    right->addWidget(output_peak_);
+    row->addLayout(right);
+    outer->addLayout(row);
+}
+
+void DesktopMainWindow::buildPages() {
+    while (pages_->count() > 0) {
+        auto* old = pages_->widget(0);
+        pages_->removeWidget(old);
+        old->deleteLater();
+    }
+    pages_->addWidget(buildProjectPage());
+    pages_->addWidget(buildEditorPage());
+    pages_->addWidget(buildMediaPage());
+    pages_->addWidget(buildEffectsPage());
+    pages_->addWidget(buildExportPage());
+    pages_->addWidget(buildEnginePage());
+    navigate(Page::Project);
+}
+
+QWidget* DesktopMainWindow::buildProjectPage() {
+    auto* page = new QWidget;
+    auto* outer = new QVBoxLayout(page);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->setSpacing(0);
+    outer->addWidget(makeHeading(
+        QStringLiteral("Seu estúdio. Sua música."),
+        QStringLiteral("Abra uma sessão, importe áudio e trabalhe em uma interface de produção dedicada ao Windows.")));
+
+    auto* scroll = new QScrollArea;
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    auto* content = new QWidget;
+    auto* layout = new QVBoxLayout(content);
+    layout->setContentsMargins(34, 10, 34, 34);
+    layout->setSpacing(18);
+
+    auto* hero = makeCard(QStringLiteral("Comece um projeto"));
+    auto* hero_layout = static_cast<QVBoxLayout*>(hero->layout());
+    auto* title = new QLabel(QStringLiteral("Tudo pronto para produzir."), hero);
+    title->setStyleSheet("font-size:28px;font-weight:650;");
+    auto* note = new QLabel(QStringLiteral(
+        "Importe uma música para editar, organize suas faixas e use o motor de áudio nativo para reproduzir, gravar e exportar."));
+    note->setObjectName("Muted");
+    note->setWordWrap(true);
+    hero_layout->addWidget(title);
+    hero_layout->addWidget(note);
+    auto* actions = new QHBoxLayout;
+    auto* open = makeButton(QStringLiteral("Abrir projeto ou música"));
+    auto* fresh = makeButton(QStringLiteral("Novo projeto"));
+    auto* save = makeButton(QStringLiteral("Salvar projeto"));
+    auto* edit = makeButton(QStringLiteral("Ir para o editor"), true);
+    actions->addWidget(open);
+    actions->addWidget(fresh);
+    actions->addWidget(save);
+    actions->addWidget(edit);
+    actions->addStretch(1);
+    hero_layout->addLayout(actions);
+    connect(open, &QPushButton::clicked, this, [this] { openProject(); });
+    connect(fresh, &QPushButton::clicked, this, [this] { newProject(); });
+    connect(save, &QPushButton::clicked, this, [this] { saveProject(); });
+    connect(edit, &QPushButton::clicked, this, [this] { navigate(Page::Editor); });
+    layout->addWidget(hero);
+
+    auto* columns = new QHBoxLayout;
+    auto* systems = makeCard(QStringLiteral("Sistemas integrados"));
+    auto* system_layout = static_cast<QVBoxLayout*>(systems->layout());
+    const std::array<QString, 4> bullets{
+        QStringLiteral("Motor WASAPI para reprodução e gravação no Windows."),
+        QStringLiteral("Mixer multipista com ganho, pan, mute, solo e medidores."),
+        QStringLiteral("EQ paramétrico de 8 bandas e compressor por faixa."),
+        QStringLiteral("Importação de mídia, persistência de projetos e exportação WAV.")
+    };
+    for (const auto& bullet : bullets) {
+        auto* label = new QLabel("•  " + bullet);
+        label->setObjectName("Muted");
+        label->setWordWrap(true);
+        system_layout->addWidget(label);
+    }
+    auto* session = makeCard(QStringLiteral("Sessão atual"));
+    auto* session_layout = static_cast<QVBoxLayout*>(session->layout());
+    auto* project_name = new QLabel;
+    project_name->setObjectName("Value");
+    auto* project_stats = new QLabel;
+    project_stats->setObjectName("Muted");
+    project_stats->setWordWrap(true);
+    session_layout->addWidget(project_name);
+    session_layout->addWidget(project_stats);
+    const auto snapshot = projectSnapshot();
+    project_name->setText(qstr(snapshot.name));
+    project_stats->setText(QString("%1 faixa(s)  •  %2 mídia(s)  •  %3 Hz  •  %4 BPM")
+        .arg(snapshot.tracks.size())
+        .arg(snapshot.assets.size())
+        .arg(snapshot.settings.sample_rate)
+        .arg(snapshot.settings.tempo_bpm, 0, 'f', 0));
+    columns->addWidget(systems, 1);
+    columns->addWidget(session, 1);
+    layout->addLayout(columns);
+    layout->addStretch(1);
+    scroll->setWidget(content);
+    outer->addWidget(scroll, 1);
+    return page;
+}
+
+QWidget* DesktopMainWindow::buildEditorPage() {
+    auto* page = new QWidget;
+    auto* outer = new QVBoxLayout(page);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->setSpacing(0);
+
+    auto* toolbar = new QWidget(page);
+    toolbar->setStyleSheet("background:#121214;border-bottom:1px solid rgba(255,255,255,.10);");
+    toolbar->setFixedHeight(46);
+    auto* row = new QHBoxLayout(toolbar);
+    row->setContentsMargins(14, 0, 14, 0);
+    row->setSpacing(8);
+    auto* add = makeButton(QStringLiteral("+  Adicionar faixa"), false, toolbar);
+    auto* import = makeButton(QStringLiteral("Importar áudio"), false, toolbar);
+    row->addWidget(add);
+    row->addWidget(import);
+    row->addStretch(1);
+    auto* zoom_out = makeButton(QStringLiteral("−"), false, toolbar);
+    auto* zoom_fit = makeButton(QStringLiteral("Ajustar"), false, toolbar);
+    auto* zoom_in = makeButton(QStringLiteral("+"), false, toolbar);
+    row->addWidget(zoom_out);
+    row->addWidget(zoom_fit);
+    row->addWidget(zoom_in);
+    mixer_toggle_ = makeButton(QStringLiteral("Mixer  ▾"), false, toolbar);
+    row->addWidget(mixer_toggle_);
+    connect(add, &QPushButton::clicked, this, [this] { addTrack(); });
+    connect(import, &QPushButton::clicked, this, [this] { importAudio(); });
+    connect(zoom_out, &QPushButton::clicked, this, [this] {
+        if (timeline_) timeline_->setMinimumWidth(std::max(950, timeline_->minimumWidth() * 4 / 5));
+    });
+    connect(zoom_in, &QPushButton::clicked, this, [this] {
+        if (timeline_) timeline_->setMinimumWidth(std::min(1'000'000, timeline_->minimumWidth() * 5 / 4));
+    });
+    connect(zoom_fit, &QPushButton::clicked, this, [this] { updateTimeline(); });
+    outer->addWidget(toolbar);
+
+    auto* timeline_scroll = new QScrollArea(page);
+    timeline_scroll->setObjectName("TimelineScroll");
+    timeline_scroll->setFrameShape(QFrame::NoFrame);
+    timeline_scroll->setWidgetResizable(false);
+    timeline_ = new TimelineCanvas;
+    timeline_scroll->setWidget(timeline_);
+    outer->addWidget(timeline_scroll, 1);
+
+    mixer_panel_ = new QWidget(page);
+    mixer_panel_->setObjectName("MixerPanel");
+    mixer_panel_->setMinimumHeight(250);
+    mixer_panel_->setMaximumHeight(340);
+    mixer_panel_->setStyleSheet("background:#121214;border-top:1px solid rgba(255,255,255,.20);");
+    auto* mixer_layout = new QVBoxLayout(mixer_panel_);
+    mixer_layout->setContentsMargins(12, 10, 12, 10);
+    mixer_layout->setSpacing(7);
+    auto* mixer_title = new QLabel(QStringLiteral("MIXER"), mixer_panel_);
+    mixer_title->setStyleSheet("color:#a4a4ad;font-size:11px;font-weight:700;letter-spacing:1.2px;");
+    mixer_layout->addWidget(mixer_title);
+    auto* mixer_scroll = new QScrollArea(mixer_panel_);
+    mixer_scroll->setFrameShape(QFrame::NoFrame);
+    mixer_scroll->setWidgetResizable(false);
+    auto* mixer_content = new QWidget;
+    auto* strips = new QHBoxLayout(mixer_content);
+    strips->setContentsMargins(0, 2, 0, 2);
+    strips->setSpacing(6);
+
+    const auto snapshot = projectSnapshot();
+    for (const auto& track : snapshot.tracks) {
+        auto* strip = new QFrame(mixer_content);
+        strip->setObjectName("PanelCard");
+        strip->setFixedWidth(108);
+        auto* strip_layout = new QVBoxLayout(strip);
+        strip_layout->setContentsMargins(8, 10, 8, 8);
+        strip_layout->setSpacing(6);
+        auto* name = new QLabel(qstr(track.name), strip);
+        name->setAlignment(Qt::AlignCenter);
+        name->setStyleSheet("font-weight:650;");
+        name->setToolTip(qstr(track.name));
+        strip_layout->addWidget(name);
+
+        auto* pan_label = new QLabel(QString("Pan %1").arg(track.pan, 0, 'f', 2), strip);
+        pan_label->setObjectName("Muted");
+        pan_label->setAlignment(Qt::AlignCenter);
+        strip_layout->addWidget(pan_label);
+        auto* pan = new QSlider(Qt::Horizontal, strip);
+        pan->setRange(-100, 100);
+        pan->setValue(static_cast<int>(std::round(track.pan * 100.0F)));
+        strip_layout->addWidget(pan);
+        connect(pan, &QSlider::valueChanged, this, [this, id = track.id, pan_label](int value) {
+            setTrackPan(id, static_cast<float>(value) / 100.0F);
+            pan_label->setText(QString("Pan %1").arg(static_cast<double>(value) / 100.0, 0, 'f', 2));
+        });
+
+        auto* fader_row = new QHBoxLayout;
+        auto* fader = new QSlider(Qt::Vertical, strip);
+        fader->setRange(-9000, 1200);
+        fader->setValue(static_cast<int>(std::round(track.gain_db * 100.0F)));
+        fader->setMinimumHeight(112);
+        auto* gain = new QLabel(dbText(track.gain_db), strip);
+        gain->setAlignment(Qt::AlignCenter);
+        fader_row->addStretch(1);
+        fader_row->addWidget(fader);
+        fader_row->addWidget(gain);
+        fader_row->addStretch(1);
+        strip_layout->addLayout(fader_row, 1);
+        connect(fader, &QSlider::valueChanged, this, [this, id = track.id, gain](int value) {
+            setTrackGain(id, static_cast<float>(value) / 100.0F);
+            gain->setText(dbText(static_cast<float>(value) / 100.0F));
+        });
+        connect(fader, &QSlider::sliderReleased, this, [this] { saveProject(); });
+
+        auto* buttons = new QHBoxLayout;
+        auto* mute = makeButton(track.muted ? "M  ON" : "M", false, strip);
+        auto* solo = makeButton(track.solo ? "S  ON" : "S", false, strip);
+        mute->setCheckable(true);
+        solo->setCheckable(true);
+        mute->setChecked(track.muted);
+        solo->setChecked(track.solo);
+        buttons->addWidget(mute);
+        buttons->addWidget(solo);
+        strip_layout->addLayout(buttons);
+        connect(mute, &QPushButton::toggled, this, [this, id = track.id, mute](bool value) {
+            setTrackMute(id, value);
+            mute->setText(value ? "M  ON" : "M");
+            saveProject();
+        });
+        connect(solo, &QPushButton::toggled, this, [this, id = track.id, solo](bool value) {
+            setTrackSolo(id, value);
+            solo->setText(value ? "S  ON" : "S");
+            saveProject();
+        });
+        strips->addWidget(strip);
+    }
+
+    auto* master = new QFrame(mixer_content);
+    master->setObjectName("PanelCard");
+    master->setFixedWidth(124);
+    auto* master_layout = new QVBoxLayout(master);
+    master_layout->setContentsMargins(8, 10, 8, 8);
+    master_layout->setSpacing(6);
+    auto* master_name = new QLabel(QStringLiteral("SAÍDA PRINCIPAL"), master);
+    master_name->setAlignment(Qt::AlignCenter);
+    master_name->setStyleSheet("font-weight:700;font-size:10px;color:#ffb547;");
+    master_layout->addWidget(master_name);
+    const auto master_gain = application_->master_gain_db().value_or(0.0F);
+    auto* master_pan = new QLabel(QString("Pan %1").arg(application_->master_pan().value_or(0.0F), 0, 'f', 2), master);
+    master_pan->setAlignment(Qt::AlignCenter);
+    master_pan->setObjectName("Muted");
+    master_layout->addWidget(master_pan);
+    auto* master_pan_slider = new QSlider(Qt::Horizontal, master);
+    master_pan_slider->setRange(-100, 100);
+    master_pan_slider->setValue(static_cast<int>(application_->master_pan().value_or(0.0F) * 100.0F));
+    master_layout->addWidget(master_pan_slider);
+    connect(master_pan_slider, &QSlider::valueChanged, this, [this, master_pan](int value) {
+        setMasterPan(static_cast<float>(value) / 100.0F);
+        master_pan->setText(QString("Pan %1").arg(static_cast<double>(value) / 100.0, 0, 'f', 2));
+    });
+    auto* master_fader = new QSlider(Qt::Vertical, master);
+    master_fader->setRange(-9000, 1200);
+    master_fader->setValue(static_cast<int>(master_gain * 100.0F));
+    master_fader->setMinimumHeight(112);
+    master_layout->addWidget(master_fader, 1, Qt::AlignHCenter);
+    connect(master_fader, &QSlider::valueChanged, this, [this](int value) {
+        setMasterGain(static_cast<float>(value) / 100.0F);
+    });
+    connect(master_fader, &QSlider::sliderReleased, this, [this] { saveProject(); });
+    auto* master_mute = makeButton(application_->master_muted().value_or(false) ? "M  ON" : "M", false, master);
+    master_mute->setCheckable(true);
+    master_mute->setChecked(application_->master_muted().value_or(false));
+    master_layout->addWidget(master_mute);
+    connect(master_mute, &QPushButton::toggled, this, [this, master_mute](bool value) {
+        setMasterMute(value);
+        master_mute->setText(value ? "M  ON" : "M");
+        saveProject();
+    });
+
+    strips->addWidget(master);
+    strips->addStretch(1);
+    mixer_content->setLayout(strips);
+    mixer_content->adjustSize();
+    mixer_scroll->setWidget(mixer_content);
+    mixer_layout->addWidget(mixer_scroll, 1);
+    outer->addWidget(mixer_panel_);
+    mixer_panel_->setVisible(mixer_visible_);
+    connect(mixer_toggle_, &QPushButton::clicked, this, [this] {
+        mixer_visible_ = !mixer_visible_;
+        mixer_panel_->setVisible(mixer_visible_);
+        mixer_toggle_->setText(mixer_visible_ ? "Mixer  ▾" : "Mixer  ▴");
+    });
+
+    timeline_->onTrackSelected = [this](const std::string& id) {
+        selectTrack(id);
+    };
+    timeline_->onMuteChanged = [this](const std::string& id, bool value) {
+        setTrackMute(id, value);
+        saveProject();
+        updateTimeline();
+    };
+    timeline_->onSoloChanged = [this](const std::string& id, bool value) {
+        setTrackSolo(id, value);
+        saveProject();
+        updateTimeline();
+    };
+    timeline_->onSeek = [this](double seconds) {
+        const auto snapshot = projectSnapshot();
+        setPlayheadFrame(static_cast<std::uint64_t>(
+            std::max(0.0, seconds) * snapshot.settings.sample_rate));
+    };
+
+    updateTimeline();
+    return page;
+}
+
+QWidget* DesktopMainWindow::buildMediaPage() {
+    auto* page = new QWidget;
+    auto* outer = new QVBoxLayout(page);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->setSpacing(0);
+    outer->addWidget(makeHeading(
+        QStringLiteral("Biblioteca de mídia"),
+        QStringLiteral("Os arquivos originais permanecem nos formatos em que foram importados. O projeto guarda as referências e os dados de edição.")));
+
+    auto* actions = new QHBoxLayout;
+    actions->setContentsMargins(34, 0, 34, 12);
+    auto* import = makeButton(QStringLiteral("Importar áudio"), true);
+    actions->addWidget(import);
+    actions->addStretch(1);
+    outer->addLayout(actions);
+    connect(import, &QPushButton::clicked, this, [this] { importAudio(); });
+
+    auto* table = new QTableWidget(page);
+    table->setColumnCount(5);
+    table->setHorizontalHeaderLabels({
+        QStringLiteral("Arquivo"), QStringLiteral("Caminho no projeto"),
+        QStringLiteral("Duração"), QStringLiteral("Canais"), QStringLiteral("Taxa original")
+    });
+    table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+    table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+    table->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
+    table->horizontalHeader()->setSectionResizeMode(4, QHeaderView::ResizeToContents);
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    const auto snapshot = projectSnapshot();
+    table->setRowCount(static_cast<int>(snapshot.assets.size()));
+    for (std::size_t index = 0; index < snapshot.assets.size(); ++index) {
+        const auto& asset = snapshot.assets[index];
+        const auto filename = std::filesystem::path(asset.relative_path).filename().string();
+        table->setItem(static_cast<int>(index), 0, new QTableWidgetItem(qstr(filename)));
+        table->setItem(static_cast<int>(index), 1, new QTableWidgetItem(qstr(asset.relative_path)));
+        table->setItem(static_cast<int>(index), 2, new QTableWidgetItem(fmtTime(asset.duration_seconds)));
+        table->setItem(static_cast<int>(index), 3, new QTableWidgetItem(
+            asset.channels == 1U ? "Mono" : asset.channels == 2U ? "Estéreo" : QString::number(asset.channels)));
+        table->setItem(static_cast<int>(index), 4, new QTableWidgetItem(QString("%1 Hz").arg(asset.source_sample_rate)));
+    }
+    outer->addWidget(table, 1);
+    return page;
+}
+
+QWidget* DesktopMainWindow::buildEffectsPage() {
+    auto* page = new QWidget;
+    auto* outer = new QVBoxLayout(page);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->setSpacing(0);
+    outer->addWidget(makeHeading(
+        QStringLiteral("Efeitos"),
+        QStringLiteral("Equalizador paramétrico de 8 bandas e compressor processados pelo motor de áudio C++.")));
+
+    const auto snapshot = projectSnapshot();
+    auto* controls = new QWidget(page);
+    auto* controls_layout = new QHBoxLayout(controls);
+    controls_layout->setContentsMargins(34, 0, 34, 12);
+    auto* track_select = new QComboBox(controls);
+    track_select->setMinimumWidth(240);
+    for (const auto& track : snapshot.tracks) track_select->addItem(qstr(track.name), qstr(track.id));
+    int selected_index = track_select->findData(qstr(selected_track_id_));
+    if (selected_index < 0 && track_select->count() > 0) selected_index = 0;
+    if (selected_index >= 0) track_select->setCurrentIndex(selected_index);
+    controls_layout->addWidget(new QLabel(QStringLiteral("Faixa"), controls));
+    controls_layout->addWidget(track_select);
+    controls_layout->addStretch(1);
+    outer->addWidget(controls);
+    if (snapshot.tracks.empty()) {
+        auto* empty = new QLabel(QStringLiteral("Adicione uma faixa no Editor para configurar o EQ e o compressor."));
+        empty->setObjectName("Muted");
+        empty->setAlignment(Qt::AlignCenter);
+        outer->addWidget(empty, 1);
+        return page;
+    }
+
+    const auto selected_id = utf8(track_select->currentData().toString());
+    const auto track_it = std::find_if(snapshot.tracks.begin(), snapshot.tracks.end(),
+        [&selected_id](const auto& track) { return track.id == selected_id; });
+    const auto& selected = track_it != snapshot.tracks.end() ? *track_it : snapshot.tracks.front();
+    auto* scroll = new QScrollArea(page);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    auto* content = new QWidget;
+    auto* grid = new QGridLayout(content);
+    grid->setContentsMargins(34, 4, 34, 24);
+    grid->setSpacing(16);
+
+    auto* eq = makeCard(QStringLiteral("Equalizador paramétrico"));
+    auto* eq_layout = static_cast<QVBoxLayout*>(eq->layout());
+    auto* eq_note = new QLabel(QStringLiteral("8 bandas • 20 Hz a 20 kHz • ganho de −24 a +24 dB • Q de 0,1 a 18"));
+    eq_note->setObjectName("Muted");
+    eq_layout->addWidget(eq_note);
+    auto* eq_table = new QTableWidget(8, 4, eq);
+    eq_table->setHorizontalHeaderLabels({
+        QStringLiteral("Ativa"), QStringLiteral("Frequência (Hz)"),
+        QStringLiteral("Ganho (dB)"), QStringLiteral("Q")
+    });
+    eq_table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    eq_table->verticalHeader()->setVisible(false);
+    eq_table->setFixedHeight(8 * 38 + 36);
+    for (std::size_t index = 0; index < selected.equalizer_bands.size(); ++index) {
+        const auto& band = selected.equalizer_bands[index];
+        auto* enabled = new QCheckBox(eq_table);
+        enabled->setChecked(band.enabled);
+        enabled->setTristate(false);
+        eq_table->setCellWidget(static_cast<int>(index), 0, enabled);
+        auto* frequency = makeNumber(20.0, 20000.0, band.frequency_hz, 1, " Hz");
+        auto* gain = makeNumber(-24.0, 24.0, band.gain_db, 1, " dB");
+        auto* q = makeNumber(0.1, 18.0, band.q, 2);
+        eq_table->setCellWidget(static_cast<int>(index), 1, frequency);
+        eq_table->setCellWidget(static_cast<int>(index), 2, gain);
+        eq_table->setCellWidget(static_cast<int>(index), 3, q);
+        auto commit_band = [this, id = selected.id, index, enabled, frequency, gain, q] {
+            const audio::ParametricEqBandSettings settings{
+                enabled->isChecked(),
+                static_cast<float>(frequency->value()),
+                static_cast<float>(gain->value()),
+                static_cast<float>(q->value())
+            };
+            const auto changed = application_->set_track_equalizer_band(id, index, settings);
+            if (!changed) showFailure(QStringLiteral("Equalizador"), changed.error().message);
+            else saveProject();
+        };
+        connect(enabled, &QCheckBox::toggled, this, [commit_band](bool) { commit_band(); });
+        connect(frequency, &QDoubleSpinBox::editingFinished, this, commit_band);
+        connect(gain, &QDoubleSpinBox::editingFinished, this, commit_band);
+        connect(q, &QDoubleSpinBox::editingFinished, this, commit_band);
+    }
+    eq_layout->addWidget(eq_table);
+
+    auto* compressor = makeCard(QStringLiteral("Compressor"));
+    auto* comp_layout = static_cast<QVBoxLayout*>(compressor->layout());
+    auto* enabled = new QCheckBox(QStringLiteral("Ativar compressor"), compressor);
+    enabled->setChecked(selected.compressor.enabled);
+    comp_layout->addWidget(enabled);
+    auto* threshold = makeNumber(-60.0, 0.0, selected.compressor.threshold_db, 1, " dB");
+    auto* ratio = makeNumber(1.0, 20.0, selected.compressor.ratio, 1, ":1");
+    auto* attack = makeNumber(0.1, 200.0, selected.compressor.attack_ms, 1, " ms");
+    auto* release = makeNumber(5.0, 2000.0, selected.compressor.release_ms, 1, " ms");
+    auto* knee = makeNumber(0.0, 24.0, selected.compressor.knee_db, 1, " dB");
+    auto* makeup = makeNumber(-24.0, 24.0, selected.compressor.makeup_gain_db, 1, " dB");
+    auto* form = new QFormLayout;
+    form->addRow(QStringLiteral("Threshold"), threshold);
+    form->addRow(QStringLiteral("Ratio"), ratio);
+    form->addRow(QStringLiteral("Attack"), attack);
+    form->addRow(QStringLiteral("Release"), release);
+    form->addRow(QStringLiteral("Knee"), knee);
+    form->addRow(QStringLiteral("Makeup gain"), makeup);
+    comp_layout->addLayout(form);
+    auto commit_compressor = [this, id = selected.id, enabled, threshold, ratio, attack, release, knee, makeup] {
+        const audio::CompressorSettings settings{
+            enabled->isChecked(),
+            static_cast<float>(threshold->value()),
+            static_cast<float>(ratio->value()),
+            static_cast<float>(attack->value()),
+            static_cast<float>(release->value()),
+            static_cast<float>(knee->value()),
+            static_cast<float>(makeup->value())
+        };
+        const auto changed = application_->set_track_compressor_settings(id, settings);
+        if (!changed) showFailure(QStringLiteral("Compressor"), changed.error().message);
+        else saveProject();
+    };
+    connect(enabled, &QCheckBox::toggled, this, [commit_compressor](bool) { commit_compressor(); });
+    for (auto* spin : {threshold, ratio, attack, release, knee, makeup}) {
+        connect(spin, &QDoubleSpinBox::editingFinished, this, commit_compressor);
+    }
+
+    grid->addWidget(eq, 0, 0, 1, 2);
+    grid->addWidget(compressor, 0, 2, 1, 1);
+    grid->setColumnStretch(0, 2);
+    grid->setColumnStretch(1, 0);
+    grid->setColumnStretch(2, 1);
+    scroll->setWidget(content);
+    outer->addWidget(scroll, 1);
+
+    connect(track_select, &QComboBox::currentIndexChanged, this, [this](int index) {
+        if (index < 0) return;
+        selected_track_id_ = utf8(qobject_cast<QComboBox*>(sender())->itemData(index).toString());
+        refreshViews();
+        navigate(Page::Effects);
+    });
+    return page;
+}
+
+QWidget* DesktopMainWindow::buildExportPage() {
+    auto* page = new QWidget;
+    auto* outer = new QVBoxLayout(page);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->setSpacing(0);
+    outer->addWidget(makeHeading(
+        QStringLiteral("Exportar áudio"),
+        QStringLiteral("Renderize a sessão pelo exportador C++ do VM SOUND, sem depender do navegador.")));
+
+    auto* content = new QWidget;
+    auto* layout = new QHBoxLayout(content);
+    layout->setContentsMargins(34, 6, 34, 34);
+    layout->setSpacing(18);
+    auto* file_card = makeCard(QStringLiteral("Arquivo de saída"));
+    auto* file_layout = static_cast<QVBoxLayout*>(file_card->layout());
+    auto* name = new QLineEdit(QStringLiteral("VM-SOUND-Export"));
+    auto* format = new QComboBox;
+    format->addItem(QStringLiteral("PCM 16 bits"), "pcm16");
+    format->addItem(QStringLiteral("PCM 24 bits (padrão)"), "pcm24");
+    format->addItem(QStringLiteral("PCM 32 bits"), "pcm32");
+    format->addItem(QStringLiteral("Float32"), "f32");
+    file_layout->addWidget(new QLabel(QStringLiteral("Nome do arquivo")));
+    file_layout->addWidget(name);
+    file_layout->addWidget(new QLabel(QStringLiteral("Formato")));
+    file_layout->addWidget(format);
+    file_layout->addWidget(new QLabel(QStringLiteral("Canais: Estéreo   •   Taxa: a do projeto")));
+    auto* export_button = makeButton(QStringLiteral("Exportar WAV"), true);
+    file_layout->addWidget(export_button);
+    file_layout->addStretch(1);
+    connect(export_button, &QPushButton::clicked, this, [this, name, format] {
+        exportWav();
+    });
+
+    auto* report = makeCard(QStringLiteral("Detalhes da sessão"));
+    auto* report_layout = static_cast<QVBoxLayout*>(report->layout());
+    const auto snapshot = projectSnapshot();
+    std::uint64_t frames = projectDurationFrames(snapshot);
+    const double seconds = static_cast<double>(frames) / snapshot.settings.sample_rate;
+    auto* stats = new QLabel(QString("%1 faixa(s)\n%2 mídia(s)\nDuração estimada: %3\nTaxa: %4 Hz")
+        .arg(snapshot.tracks.size())
+        .arg(snapshot.assets.size())
+        .arg(fmtTime(seconds))
+        .arg(snapshot.settings.sample_rate), report);
+    stats->setObjectName("Muted");
+    report_layout->addWidget(stats);
+    report_layout->addStretch(1);
+    layout->addWidget(file_card, 1);
+    layout->addWidget(report, 1);
+    outer->addWidget(content, 1);
+    return page;
+}
+
+QWidget* DesktopMainWindow::buildEnginePage() {
+    auto* page = new QWidget;
+    auto* outer = new QVBoxLayout(page);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->setSpacing(0);
+    outer->addWidget(makeHeading(
+        QStringLiteral("Motor de áudio"),
+        QStringLiteral("Diagnóstico da conexão com o dispositivo de saída e a entrada WASAPI.")));
+    auto* content = new QWidget;
+    auto* layout = new QVBoxLayout(content);
+    layout->setContentsMargins(34, 10, 34, 34);
+    auto* card = makeCard(QStringLiteral("Estado atual"));
+    auto* card_layout = static_cast<QVBoxLayout*>(card->layout());
+    auto* state = new QLabel;
+    state->setObjectName("Value");
+    auto* capture = new QLabel;
+    capture->setObjectName("Muted");
+    auto* config = new QLabel;
+    config->setObjectName("Muted");
+    card_layout->addWidget(state);
+    card_layout->addWidget(capture);
+    card_layout->addWidget(config);
+    const auto snapshot = projectSnapshot();
+    state->setText(application_->audio_state() == audio::AudioEngineState::Running
+        ? QStringLiteral("Motor WASAPI: em execução")
+        : QStringLiteral("Motor WASAPI: parado"));
+    capture->setText(capture_available_
+        ? QStringLiteral("Entrada de captura detectada")
+        : QStringLiteral("Nenhuma entrada de captura disponível"));
+    config->setText(QString("Projeto: %1 Hz  •  2 canais de saída  •  buffer solicitado: 512 quadros")
+        .arg(snapshot.settings.sample_rate));
+    layout->addWidget(card);
+    layout->addStretch(1);
+    outer->addWidget(content, 1);
+    return page;
+}
+
+void DesktopMainWindow::buildInspector() {
+    auto* layout = new QVBoxLayout(inspector_);
+    layout->setContentsMargins(14, 16, 14, 14);
+    layout->setSpacing(12);
+    refreshInspector();
+}
+
+void DesktopMainWindow::refreshInspector() {
+    if (!inspector_ || !inspector_->layout()) return;
+    auto* layout = static_cast<QVBoxLayout*>(inspector_->layout());
+    while (auto* item = layout->takeAt(0)) {
+        if (item->widget()) item->widget()->deleteLater();
+        delete item;
+    }
+    auto* heading = new QLabel(QStringLiteral("PROPRIEDADES"), inspector_);
+    heading->setStyleSheet("color:#a4a4ad;font-size:11px;font-weight:700;letter-spacing:1px;");
+    layout->addWidget(heading);
+
+    const auto snapshot = projectSnapshot();
+    const auto track = std::find_if(snapshot.tracks.begin(), snapshot.tracks.end(),
+        [this](const auto& item) { return item.id == selected_track_id_; });
+    if (track != snapshot.tracks.end()) {
+        auto* card = makeCard(qstr(track->name));
+        auto* form = new QFormLayout;
+        auto* gain = makeNumber(-90.0, 12.0, track->gain_db, 1, " dB");
+        auto* pan = makeNumber(-1.0, 1.0, track->pan, 2);
+        form->addRow(QStringLiteral("Ganho"), gain);
+        form->addRow(QStringLiteral("Pan"), pan);
+        static_cast<QVBoxLayout*>(card->layout())->addLayout(form);
+        auto* toggles = new QHBoxLayout;
+        auto* mute = new QCheckBox(QStringLiteral("Mute"));
+        auto* solo = new QCheckBox(QStringLiteral("Solo"));
+        mute->setChecked(track->muted);
+        solo->setChecked(track->solo);
+        toggles->addWidget(mute);
+        toggles->addWidget(solo);
+        static_cast<QVBoxLayout*>(card->layout())->addLayout(toggles);
+        layout->addWidget(card);
+        connect(gain, &QDoubleSpinBox::editingFinished, this, [this, id = track->id, gain] {
+            setTrackGain(id, static_cast<float>(gain->value()));
+            saveProject();
+        });
+        connect(pan, &QDoubleSpinBox::editingFinished, this, [this, id = track->id, pan] {
+            setTrackPan(id, static_cast<float>(pan->value()));
+            saveProject();
+        });
+        connect(mute, &QCheckBox::toggled, this, [this, id = track->id](bool value) {
+            setTrackMute(id, value);
+            saveProject();
+        });
+        connect(solo, &QCheckBox::toggled, this, [this, id = track->id](bool value) {
+            setTrackSolo(id, value);
+            saveProject();
+        });
+        auto* fx = makeButton(QStringLiteral("Abrir efeitos"));
+        static_cast<QVBoxLayout*>(card->layout())->addWidget(fx);
+        connect(fx, &QPushButton::clicked, this, [this] { navigate(Page::Effects); });
+        auto* media = new QLabel(QString("%1 região(ões) • %2 bandas EQ ativas • Compressor %3")
+            .arg(track->regions.size())
+            .arg(std::count_if(track->equalizer_bands.begin(), track->equalizer_bands.end(),
+                [](const auto& band) { return band.enabled; }))
+            .arg(track->compressor.enabled ? "ligado" : "desligado"));
+        media->setObjectName("Muted");
+        media->setWordWrap(true);
+        layout->addWidget(media);
+    } else {
+        auto* empty = new QLabel(QStringLiteral("Selecione uma faixa no Editor ou no Mixer para editar os parâmetros."));
+        empty->setObjectName("Muted");
+        empty->setWordWrap(true);
+        layout->addWidget(empty);
+    }
+
+    auto* project_card = makeCard(QStringLiteral("Projeto"));
+    auto* project_form = new QFormLayout;
+    auto* tempo = makeNumber(20.0, 400.0, snapshot.settings.tempo_bpm, 1, " BPM");
+    auto* sample_rate = new QLabel(QString("%1 Hz").arg(snapshot.settings.sample_rate));
+    sample_rate->setObjectName("Value");
+    project_form->addRow(QStringLiteral("Andamento"), tempo);
+    project_form->addRow(QStringLiteral("Taxa"), sample_rate);
+    project_form->addRow(QStringLiteral("Faixas"), new QLabel(QString::number(snapshot.tracks.size())));
+    static_cast<QVBoxLayout*>(project_card->layout())->addLayout(project_form);
+    layout->addWidget(project_card);
+    connect(tempo, &QDoubleSpinBox::editingFinished, this, [this, tempo] {
+        const auto changed = application_->set_project_tempo(tempo->value());
+        if (!changed) showFailure(QStringLiteral("Projeto"), changed.error().message);
+        else saveProject();
+    });
+    auto* import = makeButton(QStringLiteral("Importar áudio"));
+    layout->addWidget(import);
+    connect(import, &QPushButton::clicked, this, [this] { importAudio(); });
+    layout->addStretch(1);
+}
+
+void DesktopMainWindow::navigate(Page page) {
+    const int index = static_cast<int>(page);
+    if (index < 0 || index >= pages_->count()) return;
+    pages_->setCurrentIndex(index);
+    for (int i = 0; i < 6; ++i) nav_buttons_[i]->setChecked(i == index);
+}
+
+void DesktopMainWindow::refreshViews() {
+    if (!pages_) return;
+    const auto current = static_cast<Page>(std::max(0, pages_->currentIndex()));
+    buildPages();
+    buildInspector();
+    refreshTransport();
+    navigate(current);
+}
+
+projects::ProjectDocument DesktopMainWindow::projectSnapshot() const {
+    const auto result = application_->project_snapshot();
+    if (!result) throw std::runtime_error(result.error().message);
+    return result.value();
+}
+
+std::uint64_t DesktopMainWindow::projectDurationFrames(
+    const projects::ProjectDocument& project) const {
+    std::uint64_t duration = 0U;
+    for (const auto& track : project.tracks) {
+        for (const auto& region : track.regions) {
+            duration = std::max(duration, region.timeline_start_frame + region.length_frames);
+        }
+    }
+    return duration;
+}
+
+std::uint64_t DesktopMainWindow::currentPlayheadFrame() const {
+    if (!application_) return playhead_frame_;
+    if (application_->audio_state() != audio::AudioEngineState::Running) return playhead_frame_;
+    const auto snapshot = projectSnapshot();
+    std::uint64_t position = 0U;
+    for (const auto& track : snapshot.tracks) {
+        position = std::max(position,
+            application_->track_position_frames(track.id).value_or(0U));
+    }
+    return position;
+}
+
+void DesktopMainWindow::setPlayheadFrame(std::uint64_t frame) {
+    const auto snapshot = projectSnapshot();
+    playhead_frame_ = std::min(frame, projectDurationFrames(snapshot));
+    if (application_->audio_state() == audio::AudioEngineState::Running) {
+        for (const auto& track : snapshot.tracks) {
+            const auto duration = application_->track_duration_frames(track.id).value_or(0U);
+            if (duration == 0U) continue;
+            const auto result = application_->seek_track_to_frame(
+                track.id, std::min(playhead_frame_, duration));
+            if (!result) showFailure(QStringLiteral("Transporte"), result.error().message);
+        }
+    }
+    refreshTransport();
+    updateTimeline();
+}
+
+void DesktopMainWindow::showFailure(const QString& title, const std::string& message) const {
+    QMessageBox::critical(
+        const_cast<DesktopMainWindow*>(this), title,
+        qstr(message));
+}
+
+void DesktopMainWindow::saveProject() {
+    const auto saved = application_->save_project();
+    if (!saved) showFailure(QStringLiteral("Salvar projeto"), saved.error().message);
+}
+
+void DesktopMainWindow::saveProjectAs() {
+    auto name = QString::fromStdWString(project_path_.stem().wstring()) + ".vmsproj";
+    const auto file = QFileDialog::getSaveFileName(
+        this, QStringLiteral("Salvar projeto como"), name,
+        QStringLiteral("Projeto VM SOUND (*.vmsproj);;JSON (*.json)"));
+    if (file.isEmpty()) return;
+    auto target = std::filesystem::path(file.toStdWString());
+    auto snapshot = projectSnapshot();
+    auto saved = projects::ProjectStore::save(target, snapshot);
+    if (!saved) {
+        showFailure(QStringLiteral("Salvar projeto"), saved.error().message);
+        return;
+    }
+    const auto replaced = application_->replace_project(target);
+    if (!replaced) {
+        showFailure(QStringLiteral("Salvar projeto"), replaced.error().message);
+        return;
+    }
+    project_path_ = std::move(target);
+    refreshViews();
+}
+
+void DesktopMainWindow::openProject() {
+    const auto file = QFileDialog::getOpenFileName(
+        this, QStringLiteral("Abrir projeto ou áudio"), QString(),
+        QStringLiteral("Projetos VM SOUND (*.vmsproj *.json);;Áudio (*.wav *.mp3 *.flac *.aif *.aiff *.m4a *.aac *.wma *.ogg *.opus);;Todos os arquivos (*.*)"));
+    if (file.isEmpty()) return;
+    const auto path = std::filesystem::path(file.toStdWString());
+    const auto extension = path.extension().wstring();
+    if (extension == L".vmsproj" || extension == L".VMSPROJ" ||
+        extension == L".json" || extension == L".JSON") {
+        if (application_->is_recording()) {
+            QMessageBox::warning(this, QStringLiteral("Gravação ativa"),
+                QStringLiteral("Finalize a gravação antes de abrir outro projeto."));
+            return;
+        }
+        if (application_->audio_state() == audio::AudioEngineState::Running) {
+            const auto stopped = application_->stop();
+            if (!stopped) {
+                showFailure(QStringLiteral("Abrir projeto"), stopped.error().message);
+                return;
+            }
+        }
+        const auto opened = application_->replace_project(path);
+        if (!opened) {
+            showFailure(QStringLiteral("Abrir projeto"), opened.error().message);
+            return;
+        }
+        project_path_ = path;
+        selected_track_id_.clear();
+        playhead_frame_ = 0U;
+        refreshViews();
+        return;
+    }
+    importAudioPath(path);
+}
+
+void DesktopMainWindow::newProject() {
+    const auto file = QFileDialog::getSaveFileName(
+        this, QStringLiteral("Novo projeto VM SOUND"), QStringLiteral("Novo projeto.vmsproj"),
+        QStringLiteral("Projeto VM SOUND (*.vmsproj)"));
+    if (file.isEmpty()) return;
+    if (application_->is_recording()) {
+        QMessageBox::warning(this, QStringLiteral("Gravação ativa"),
+            QStringLiteral("Finalize a gravação antes de criar outro projeto."));
+        return;
+    }
+    if (application_->audio_state() == audio::AudioEngineState::Running) {
+        const auto stopped = application_->stop();
+        if (!stopped) {
+            showFailure(QStringLiteral("Novo projeto"), stopped.error().message);
+            return;
+        }
+    }
+    projects::ProjectDocument project;
+    project.id = "vmsound-" + std::to_string(
+        static_cast<std::uint64_t>(QDateTime::currentMSecsSinceEpoch()));
+    project.name = utf8(std::filesystem::path(file.toStdWString()).stem().wstring().empty()
+        ? QStringLiteral("Novo projeto")
+        : QString::fromStdWString(std::filesystem::path(file.toStdWString()).stem().wstring()));
+    project.settings.sample_rate = 48000U;
+    project.settings.tempo_bpm = 120.0;
+    projects::TrackDefinition track;
+    track.id = "track-1";
+    track.name = "Faixa 1";
+    project.tracks.push_back(std::move(track));
+    const auto path = std::filesystem::path(file.toStdWString());
+    const auto saved = projects::ProjectStore::save(path, project);
+    if (!saved) {
+        showFailure(QStringLiteral("Novo projeto"), saved.error().message);
+        return;
+    }
+    const auto replaced = application_->replace_project(path);
+    if (!replaced) {
+        showFailure(QStringLiteral("Novo projeto"), replaced.error().message);
+        return;
+    }
+    project_path_ = path;
+    selected_track_id_ = "track-1";
+    playhead_frame_ = 0U;
+    refreshViews();
+}
+
+void DesktopMainWindow::importAudio() {
+    const auto file = QFileDialog::getOpenFileName(
+        this, QStringLiteral("Importar áudio"), QString(),
+        QStringLiteral("Áudio suportado (*.wav *.mp3 *.flac *.aif *.aiff *.aifc *.m4a *.mp4 *.aac *.wma *.ogg *.oga *.opus *.caf);;Todos os arquivos (*.*)"));
+    if (!file.isEmpty()) importAudioPath(std::filesystem::path(file.toStdWString()));
+}
+
+void DesktopMainWindow::importAudioPath(const std::filesystem::path& source) {
+    if (application_->is_recording()) {
+        QMessageBox::warning(this, QStringLiteral("Gravação ativa"),
+            QStringLiteral("Finalize a gravação antes de importar outra mídia."));
+        return;
+    }
+    const bool was_running = application_->audio_state() == audio::AudioEngineState::Running;
+    if (was_running) {
+        playhead_frame_ = currentPlayheadFrame();
+        const auto stopped = application_->stop();
+        if (!stopped) {
+            showFailure(QStringLiteral("Importar áudio"), stopped.error().message);
+            return;
+        }
+    }
+    const auto imported = application_->import_audio_asset(source);
+    if (!imported) {
+        if (was_running) (void)application_->start();
+        showFailure(QStringLiteral("Importar áudio"), imported.error().message);
+        return;
+    }
+    auto snapshot = projectSnapshot();
+    if (snapshot.tracks.empty()) {
+        projects::TrackDefinition track;
+        track.id = "track-" + std::to_string(++next_track_id_);
+        track.name = utf8(QString::fromStdWString(source.stem().wstring()));
+        if (track.name.empty()) track.name = "Áudio importado";
+        const auto added = application_->add_track(std::move(track));
+        if (!added) {
+            showFailure(QStringLiteral("Importar áudio"), added.error().message);
+            return;
+        }
+        snapshot = projectSnapshot();
+    }
+    auto target = std::find_if(snapshot.tracks.begin(), snapshot.tracks.end(),
+        [this](const auto& item) { return item.id == selected_track_id_; });
+    if (target == snapshot.tracks.end()) target = snapshot.tracks.begin();
+
+    projects::ClipRegionDefinition region;
+    region.id = "region-import-" + std::to_string(next_region_id_++);
+    region.asset_id = imported.value().id;
+    region.timeline_start_frame = playhead_frame_;
+    region.source_start_frame = 0U;
+    region.length_frames = std::max<std::uint64_t>(1U,
+        static_cast<std::uint64_t>(std::floor(
+            imported.value().duration_seconds * snapshot.settings.sample_rate + 1.0e-9)));
+    const auto added_region = application_->add_timeline_region(target->id, region);
+    if (!added_region) {
+        showFailure(QStringLiteral("Importar áudio"), added_region.error().message);
+        return;
+    }
+    selected_track_id_ = target->id;
+    const auto saved = application_->save_project();
+    if (!saved) showFailure(QStringLiteral("Salvar projeto"), saved.error().message);
+    if (was_running) {
+        const auto started = application_->start();
+        if (!started) showFailure(QStringLiteral("Motor de áudio"), started.error().message);
+    }
+    refreshViews();
+    navigate(Page::Editor);
+}
+
+void DesktopMainWindow::addTrack() {
+    if (application_->is_recording()) {
+        QMessageBox::warning(this, QStringLiteral("Gravação ativa"),
+            QStringLiteral("Finalize a gravação antes de adicionar uma faixa."));
+        return;
+    }
+    const bool was_running = application_->audio_state() == audio::AudioEngineState::Running;
+    if (was_running) {
+        playhead_frame_ = currentPlayheadFrame();
+        const auto stopped = application_->stop();
+        if (!stopped) {
+            showFailure(QStringLiteral("Adicionar faixa"), stopped.error().message);
+            return;
+        }
+    }
+    auto snapshot = projectSnapshot();
+    projects::TrackDefinition track;
+    track.id = "track-" + std::to_string(++next_track_id_);
+    track.name = "Faixa " + std::to_string(snapshot.tracks.size() + 1U);
+    const auto added = application_->add_track(std::move(track));
+    if (!added) {
+        showFailure(QStringLiteral("Adicionar faixa"), added.error().message);
+        return;
+    }
+    selected_track_id_ = "track-" + std::to_string(next_track_id_);
+    saveProject();
+    if (was_running) (void)application_->start();
+    refreshViews();
+    navigate(Page::Editor);
+}
+
+void DesktopMainWindow::selectTrack(const std::string& track_id) {
+    selected_track_id_ = track_id;
+    refreshInspector();
+    updateTimeline();
+}
+
+void DesktopMainWindow::startOrPausePlayback() {
+    const auto snapshot = projectSnapshot();
+    const bool running = application_->audio_state() == audio::AudioEngineState::Running;
+    bool any_playing = false;
+    for (const auto& track : snapshot.tracks) {
+        if (application_->track_playback_state(track.id) ==
+            audio::TimelinePlaybackState::Playing) {
+            any_playing = true;
+            break;
+        }
+    }
+    if (running && any_playing) {
+        for (const auto& track : snapshot.tracks) {
+            if (application_->track_playback_state(track.id) ==
+                audio::TimelinePlaybackState::Playing) {
+                const auto paused = application_->pause_track(track.id);
+                if (!paused) showFailure(QStringLiteral("Pausar"), paused.error().message);
+            }
+        }
+        playhead_frame_ = currentPlayheadFrame();
+        refreshTransport();
+        return;
+    }
+    startPlayback();
+}
+
+void DesktopMainWindow::startPlayback() {
+    const auto snapshot = projectSnapshot();
+    if (projectDurationFrames(snapshot) == 0U) {
+        QMessageBox::information(this, QStringLiteral("Reprodução"),
+            QStringLiteral("Importe um arquivo de áudio antes de iniciar a reprodução."));
+        return;
+    }
+    if (application_->audio_state() != audio::AudioEngineState::Running) {
+        const auto started = application_->start();
+        if (!started) {
+            showFailure(QStringLiteral("Motor de áudio"), started.error().message);
+            return;
+        }
+    }
+    bool started_track = false;
+    for (const auto& track : snapshot.tracks) {
+        const auto duration = application_->track_duration_frames(track.id).value_or(0U);
+        if (duration == 0U || playhead_frame_ >= duration) continue;
+        const auto seek = application_->seek_track_to_frame(
+            track.id, std::min(playhead_frame_, duration));
+        if (!seek) {
+            showFailure(QStringLiteral("Posição"), seek.error().message);
+            continue;
+        }
+        const auto result = application_->play_track(track.id);
+        if (result) started_track = true;
+        else if (result.error().code != core::ErrorCode::InvalidState) {
+            showFailure(QStringLiteral("Reprodução"), result.error().message);
+            return;
+        }
+    }
+    if (!started_track) {
+        QMessageBox::information(this, QStringLiteral("Reprodução"),
+            QStringLiteral("Não há áudio depois da posição atual."));
+    }
+    refreshTransport();
+}
+
+void DesktopMainWindow::stopPlayback() {
+    const auto snapshot = projectSnapshot();
+    for (const auto& track : snapshot.tracks) (void)application_->stop_track(track.id);
+    if (application_->audio_state() == audio::AudioEngineState::Running) {
+        const auto stopped = application_->stop();
+        if (!stopped) showFailure(QStringLiteral("Parar"), stopped.error().message);
+    }
+    playhead_frame_ = 0U;
+    refreshTransport();
+    updateTimeline();
+}
+
+void DesktopMainWindow::startRecording() {
+    if (!capture_available_) {
+        QMessageBox::warning(this, QStringLiteral("Gravação"),
+            QStringLiteral("Nenhuma entrada WASAPI foi detectada. Conecte um microfone ou interface de áudio e reinicie o VM SOUND."));
+        return;
+    }
+    if (application_->is_recording()) return;
+    auto snapshot = projectSnapshot();
+    if (snapshot.tracks.empty()) {
+        addTrack();
+        snapshot = projectSnapshot();
+    }
+    if (selected_track_id_.empty()) selected_track_id_ = snapshot.tracks.front().id;
+    const auto found = std::find_if(snapshot.tracks.begin(), snapshot.tracks.end(),
+        [this](const auto& track) { return track.id == selected_track_id_; });
+    if (found == snapshot.tracks.end()) selected_track_id_ = snapshot.tracks.front().id;
+    recording_track_id_ = selected_track_id_;
+    recording_start_frame_ = currentPlayheadFrame();
+
+    if (application_->audio_state() != audio::AudioEngineState::Running) {
+        const auto started = application_->start();
+        if (!started) {
+            showFailure(QStringLiteral("Motor de áudio"), started.error().message);
+            return;
+        }
+    }
+    const auto monitor = application_->set_track_input_monitor(recording_track_id_, true, 0U, 0U);
+    if (!monitor) {
+        showFailure(QStringLiteral("Monitoramento"), monitor.error().message);
+        return;
+    }
+
+    auto base = project_path_.parent_path().parent_path() / "Recordings";
+    std::error_code error;
+    std::filesystem::create_directories(base, error);
+    if (error) {
+        (void)application_->set_track_input_monitor(recording_track_id_, false);
+        showFailure(QStringLiteral("Gravação"), error.message());
+        return;
+    }
+    const auto tick = static_cast<std::uint64_t>(QDateTime::currentMSecsSinceEpoch());
+    recording_path_ = base / ("Take-" + std::to_string(tick) + ".wav");
+    const auto recording = application_->start_audio_recording(recording_path_);
+    if (!recording) {
+        (void)application_->set_track_input_monitor(recording_track_id_, false);
+        showFailure(QStringLiteral("Gravação"), recording.error().message);
+        return;
+    }
+    record_button_->setText(QStringLiteral("■"));
+    record_button_->setStyleSheet("color:#ff4d5e;font-size:16px;font-weight:700;");
+    refreshTransport();
+}
+
+void DesktopMainWindow::stopRecording() {
+    if (!application_->is_recording()) return;
+    const std::string region_id = "recording-" + std::to_string(++recording_sequence_);
+    const auto stopped = application_->stop_audio_recording_to_track(
+        recording_track_id_, region_id, recording_start_frame_);
+    (void)application_->set_track_input_monitor(recording_track_id_, false);
+    if (!stopped) {
+        showFailure(QStringLiteral("Finalizar gravação"), stopped.error().message);
+    } else {
+        const auto saved = application_->save_project();
+        if (!saved) showFailure(QStringLiteral("Salvar gravação"), saved.error().message);
+        const auto region = application_->track_region(recording_track_id_, region_id);
+        if (region) playhead_frame_ = region->timeline_start_frame + region->length_frames;
+    }
+    recording_path_.clear();
+    recording_track_id_.clear();
+    record_button_->setText(QStringLiteral("●"));
+    record_button_->setStyleSheet("color:#ff4d5e;font-size:19px;font-weight:700;");
+    refreshViews();
+}
+
+void DesktopMainWindow::exportWav() {
+    const auto file = QFileDialog::getSaveFileName(
+        this, QStringLiteral("Exportar WAV"), QStringLiteral("VM-SOUND-Export.wav"),
+        QStringLiteral("WAV (*.wav)"));
+    if (file.isEmpty()) return;
+    exporting::WavExportOptions options;
+    const auto exported = application_->export_project_wav(
+        std::filesystem::path(file.toStdWString()), options);
+    if (!exported) {
+        showFailure(QStringLiteral("Exportar WAV"), exported.error().message);
+        return;
+    }
+    QMessageBox::information(this, QStringLiteral("Exportação concluída"),
+        QString("Arquivo salvo em:\n%1\n\n%2 quadros • %3 Hz")
+            .arg(file)
+            .arg(exported.value().frame_count)
+            .arg(exported.value().sample_rate));
+}
+
+void DesktopMainWindow::setTrackGain(const std::string& track_id, float value) {
+    const auto result = application_->set_track_gain_db(track_id, value);
+    if (!result) showFailure(QStringLiteral("Ganho"), result.error().message);
+}
+
+void DesktopMainWindow::setTrackPan(const std::string& track_id, float value) {
+    const auto result = application_->set_track_pan(track_id, value);
+    if (!result) showFailure(QStringLiteral("Pan"), result.error().message);
+}
+
+void DesktopMainWindow::setTrackMute(const std::string& track_id, bool value) {
+    const auto result = application_->set_track_muted(track_id, value);
+    if (!result) showFailure(QStringLiteral("Mute"), result.error().message);
+}
+
+void DesktopMainWindow::setTrackSolo(const std::string& track_id, bool value) {
+    const auto result = application_->set_track_solo(track_id, value);
+    if (!result) showFailure(QStringLiteral("Solo"), result.error().message);
+}
+
+void DesktopMainWindow::setMasterGain(float value) {
+    const auto result = application_->set_master_gain_db(value);
+    if (!result) showFailure(QStringLiteral("Ganho master"), result.error().message);
+}
+
+void DesktopMainWindow::setMasterPan(float value) {
+    const auto result = application_->set_master_pan(value);
+    if (!result) showFailure(QStringLiteral("Pan master"), result.error().message);
+}
+
+void DesktopMainWindow::setMasterMute(bool value) {
+    const auto result = application_->set_master_muted(value);
+    if (!result) showFailure(QStringLiteral("Mute master"), result.error().message);
+}
+
+void DesktopMainWindow::updateTimeline() {
+    if (!timeline_ || !pages_) return;
+    const auto snapshot = projectSnapshot();
+    timeline_->setProject(snapshot, selected_track_id_, currentPlayheadFrame());
+}
+
+void DesktopMainWindow::refreshTransport() {
+    if (!application_ || !transport_clock_) return;
+    const auto snapshot = projectSnapshot();
+    const auto position = currentPlayheadFrame();
+    const auto duration = projectDurationFrames(snapshot);
+    const double sample_rate = std::max(1U, snapshot.settings.sample_rate);
+    transport_clock_->setText(
+        fmtTime(static_cast<double>(position) / sample_rate) +
+        " / " + fmtTime(static_cast<double>(duration) / sample_rate));
+    const bool playing = application_->audio_state() == audio::AudioEngineState::Running;
+    const QString state = application_->is_recording() ? QStringLiteral("Gravando")
+        : playing ? QStringLiteral("Motor ativo")
+        : QStringLiteral("Parado");
+    transport_state_->setText(QString("%1 BPM   •   %2 kHz   •   %3")
+        .arg(snapshot.settings.tempo_bpm, 0, 'f', 0)
+        .arg(snapshot.settings.sample_rate / 1000.0, 0, 'f', 1)
+        .arg(state));
+    play_button_->setText(playing ? QStringLiteral("Ⅱ") : QStringLiteral("▶"));
+    record_button_->setText(application_->is_recording() ? QStringLiteral("■") : QStringLiteral("●"));
+    record_button_->setEnabled(capture_available_ || application_->is_recording());
+
+    const float peak = application_->master_peak_level().value_or(0.0F);
+    const float rms = application_->master_rms_level().value_or(0.0F);
+    const auto peak_db = linearToDb(peak);
+    const auto rms_db = linearToDb(rms);
+    master_left_->setValue(static_cast<int>(std::clamp((peak_db + 60.0F) / 60.0F, 0.0F, 1.0F) * 1000.0F));
+    master_right_->setValue(master_left_->value());
+    output_peak_->setText(QString("Pico %1\nRMS %2").arg(dbText(peak_db), dbText(rms_db)));
+}
+
+void DesktopMainWindow::closeSafely() {
+    if (closing_) return;
+    if (application_->is_recording()) {
+        const auto decision = QMessageBox::question(this,
+            QStringLiteral("Gravação em andamento"),
+            QStringLiteral("Existe uma gravação em andamento. Deseja finalizá-la e salvar o take antes de fechar?"),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+        if (decision != QMessageBox::Yes) return;
+        stopRecording();
+        if (application_->is_recording()) return;
+    }
+    const auto saved = application_->save_project();
+    if (!saved) {
+        showFailure(QStringLiteral("Fechar VM SOUND"), saved.error().message);
+        return;
+    }
+    const auto stopped = application_->stop();
+    if (!stopped) {
+        showFailure(QStringLiteral("Fechar VM SOUND"), stopped.error().message);
+        return;
+    }
+    closing_ = true;
+    close();
+}
+
+void DesktopMainWindow::closeEvent(QCloseEvent* event) {
+    if (closing_) {
+        event->accept();
+        return;
+    }
+    event->ignore();
+    closeSafely();
+}
+
+} // namespace vmsound::ui

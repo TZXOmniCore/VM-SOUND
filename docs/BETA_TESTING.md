@@ -42,7 +42,7 @@ O instalador leva as bibliotecas gráficas Qt necessárias dentro da pasta do ap
 
 ## Onde ficam os dados
 
-O aplicativo nativo e suas bibliotecas ficam na pasta de instalação. A pasta `ui/` do repositório é somente uma referência visual e não é carregada pelo executável. Projetos, perfil WebView2 e gravações ficam em `%LOCALAPPDATA%\VM SOUND`. O desinstalador remove o aplicativo e os atalhos, mas preserva esses dados de usuário.
+O aplicativo nativo e suas bibliotecas ficam na pasta de instalação. A pasta `ui/` do repositório é somente uma referência visual e não é carregada pelo executável. Projetos, preferências e gravações ficam em `%LOCALAPPDATA%\VM SOUND`. O desinstalador remove o aplicativo e os atalhos, mas preserva esses dados de usuário.
 
 
 ## Interface nativa C++ — migração da versão 0.1.5

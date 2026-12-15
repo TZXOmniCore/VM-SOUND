@@ -814,16 +814,21 @@ struct PosixProjectDestination final {
     // supported Windows runners with ERROR_INVALID_PARAMETER. The native
     // NtSetInformationFile path accepts the documented relative-directory
     // form and keeps the validated directory handle as the rename anchor.
-    struct NativeFileRenameInformation final {
-        BOOLEAN replace_if_exists;
+    struct NativeFileRenameInformationEx final {
+        ULONG flags;
         HANDLE root_directory;
         ULONG file_name_length;
         WCHAR file_name[1];
     };
 
-    constexpr ULONG kFileRenameInformation = 10U;
+    // FileRenameInformationEx (65) with POSIX replacement semantics permits
+    // replacing an existing destination while readers still hold handles to
+    // the old file. Their handles continue to reference the old file object.
+    constexpr ULONG kFileRenameInformationEx = 65U;
+    constexpr ULONG kFileRenameReplaceIfExists = 0x00000001U;
+    constexpr ULONG kFileRenamePosixSemantics = 0x00000002U;
     const auto filename_bytes = parent.filename.size() * sizeof(wchar_t);
-    constexpr auto name_offset = offsetof(NativeFileRenameInformation, file_name);
+    constexpr auto name_offset = offsetof(NativeFileRenameInformationEx, file_name);
     if (filename_bytes > std::numeric_limits<ULONG>::max() ||
         filename_bytes > std::numeric_limits<std::size_t>::max() - name_offset) {
         (void)temporary.close();
@@ -835,8 +840,9 @@ struct PosixProjectDestination final {
     const auto rename_buffer_size = name_offset + filename_bytes;
     std::vector<std::byte> rename_buffer(rename_buffer_size, std::byte{0});
     auto* rename_information =
-        reinterpret_cast<NativeFileRenameInformation*>(rename_buffer.data());
-    rename_information->replace_if_exists = TRUE;
+        reinterpret_cast<NativeFileRenameInformationEx*>(rename_buffer.data());
+    rename_information->flags =
+        kFileRenameReplaceIfExists | kFileRenamePosixSemantics;
     rename_information->root_directory = parent.directory.get();
     rename_information->file_name_length = static_cast<ULONG>(filename_bytes);
     std::memcpy(rename_information->file_name, parent.filename.data(), filename_bytes);
@@ -855,7 +861,7 @@ struct PosixProjectDestination final {
         &io_status,
         rename_information,
         static_cast<ULONG>(rename_buffer.size()),
-        kFileRenameInformation);
+        kFileRenameInformationEx);
     if (rename_status < 0) {
         (void)temporary.close();
         return Result<void>::failure(

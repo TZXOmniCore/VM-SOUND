@@ -63,8 +63,8 @@ jobs:
           ) | Set-Content -Path (Join-Path $stage "README-BETA.txt") -Encoding UTF8
           @(
             "",
-            "Current beta scope: native WASAPI playback, mono/stereo timeline tracks, multitrack mixer, per-track EQ and compressor, WAV/AIFF import, WASAPI recording and WAV export.",
-            "Known limitations: no native waveform painting in the timeline yet; AI separation, Voice Lab, spatial/surround and advanced mastering are not included.",
+            "Current beta scope: native WASAPI playback, mono/stereo timeline tracks, multitrack mixer, per-track EQ and compressor, WAV/AIFF/MP3/AAC/M4A/WMA/FLAC import through installed Windows Media Foundation codecs, WASAPI recording and WAV export.",
+            "Known limitations: import currently targets mono/stereo; some codecs depend on installed Windows Media Foundation components. Native waveform painting, AI separation, Voice Lab, spatial/surround and advanced mastering are not included.",
             "Use a Windows audio endpoint. The first release requires Microsoft Edge WebView2 Evergreen Runtime.",
             "Projects, imported media and recordings are stored separately under LocalAppData and are not removed by the uninstaller."
           ) | Add-Content -Path (Join-Path $stage "README-BETA.txt") -Encoding UTF8

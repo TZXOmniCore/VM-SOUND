@@ -1,17 +1,29 @@
-# VM SOUND 0.1.5 — interface desktop
+# VM SOUND 0.1.5 — referência visual HTML
 
-A pasta `ui` contém a interface real do aplicativo Windows. O executável C++
-hospeda `index.html` em Microsoft Edge WebView2 por meio do host virtual local
-`https://vmsound.local/`. Não existe uma segunda janela HTML, uma aba de navegador
-ou um runtime Node.js separado.
+A pasta `ui/` contém a versão HTML/CSS/JavaScript usada como **referência visual e protótipo histórico** do VM SOUND. Ela não é carregada pelo aplicativo Windows distribuído na beta 0.1.5.
 
-## Estrutura
+A interface de produção foi reconstruída em C++ com Qt Widgets. O executável não inicia WebView2, não carrega `index.html` e não depende de navegador ou Node.js.
+
+## Interface de produção
+
+Os arquivos da interface nativa estão em:
+
+```text
+src/ui/
+├── native_main.cpp             # entrada do aplicativo Windows nativo
+├── desktop_main_window.hpp     # declaração da janela e dos controles
+└── desktop_main_window.cpp     # composição visual, páginas e interações
+```
+
+O target `vmsound` é criado pelo CMake e vinculado a `Qt6::Widgets`. A janela usa componentes de desktop: janela principal, botões, campos numéricos, tabelas, sliders, painéis, páginas e áreas roláveis. A timeline é desenhada em C++ e apresenta regiões e waveform.
+
+## O que a referência HTML contém
 
 ```text
 ui/
-├── index.html       # shell visual e pontos de montagem da aplicação
+├── index.html
 ├── css/
-│   └── app.css      # tema, grade, componentes e layout do editor
+│   └── app.css
 └── js/
     ├── 00-util.js
     ├── 10-project-model.js
@@ -26,31 +38,19 @@ ui/
     └── 90-native-bridge.js
 ```
 
-## Responsabilidades
+- `index.html`: estrutura original que serviu de referência para cabeçalho, navegação, área central, inspetor e transporte.
+- `css/app.css`: dimensões, cores, hierarquia visual, timeline, mixer, transporte e estilos dos painéis.
+- `js/60-views.js` e os arquivos de tela: especificação de conteúdo e comportamento visual que orientou a reconstrução nativa.
+- Os scripts de prévia permanecem apenas como parte do protótipo; não são dependências do executável nativo.
 
-- `index.html`: mantém o layout principal original em HTML — barra superior,
-  navegação lateral, área central, inspetor e transporte. Os botões reais de
-  minimizar, maximizar e fechar pertencem à moldura nativa do Windows; a página
-  não desenha uma segunda cópia.
-- `css/app.css`: fonte única de estilos, dimensões e componentes visuais.
-- `js/00-util.js`: utilitários, formatação e SVGs inline.
-- `js/10-project-model.js`: modelo e validação do documento de projeto.
-- `js/20-demo-audio.js` e `js/30-preview-audio.js`: modo de demonstração do
-  navegador, não usado para processamento de áudio no executável instalado.
-- `js/40-meters-waveform.js` e `js/50-controls.js`: medidores e controles visuais.
-- `js/60-views.js`, `js/62-view-fx.js` e `js/64-view-export.js`: telas do projeto,
-  editor, mixer, mídia, efeitos e exportação.
-- `js/70-actions.js`: ações de UI e modo de prévia.
-- `js/90-native-bridge.js`: ponte de comandos para o motor C++ nativo. No app
-  instalado, projeto, transporte, importação, gravação e exportação passam pelo C++.
+## Regras de manutenção
 
-## Integração e empacotamento
+- Não voltar a conectar `ui/index.html` ao executável de produção.
+- Não copiar `ui/` para o diretório de instalação.
+- Alterações na interface instalada devem ser feitas em `src/ui/desktop_main_window.cpp` e `src/ui/desktop_main_window.hpp`.
+- Ao alterar a interface nativa, preserve o vínculo com a API C++ de `AudioApplication`; não substitua operações reais de projeto, áudio ou exportação por simulações em JavaScript.
+- A pasta HTML pode ser consultada para comparar conteúdo, dimensões, cores e hierarquia visual, mas não é a implementação executada pelo usuário.
 
-O host em `src/app/windows_main.cpp` registra a pasta `ui` como um virtual-host
-WebView2 e navega para `https://vmsound.local/index.html`. O CMake copia a pasta
-`ui` ao lado de `vmsound.exe`; o instalador NSIS inclui esses recursos junto do
-executável. Portanto, o HTML/CSS/JS é a interface do aplicativo, não um site
-externo. Não é necessário instalar Node.js.
+## Dependências e distribuição
 
-Não mover `index.html`, `css/` ou `js/` sem atualizar a cópia de pós-build, o
-mapeamento virtual do WebView2 e as regras de empacotamento.
+O target Windows usa Qt 6.12.1 por ligação dinâmica. O workflow executa `windeployqt` para copiar as DLLs e o plugin de plataforma necessários, e o instalador NSIS inclui os avisos de terceiros. Consulte `third_party/licenses/Qt-THIRD-PARTY-NOTICE.txt` e `third_party/licenses/Qt-LGPL-3.0.txt`; as obrigações LGPLv3 continuam aplicáveis à distribuição das bibliotecas Qt.

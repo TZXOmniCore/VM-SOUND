@@ -34,6 +34,9 @@ jobs:
           target: desktop
           arch: win64_msvc2022_64
           cache: true
+          # Qt 6.11+ publishes Updates.xml per architecture. Pin aqtinstall
+          # commit containing the repository-layout fix (miurahr/aqtinstall#1000).
+          aqtsource: 'git+https://github.com/miurahr/aqtinstall.git@076e1659807d0b362a3ed684d54c2e9c775eb9c7'
       - name: Configure
         run: cmake -S . -B build -A x64 -DVMSOUND_BUILD_TESTS=ON
       - name: Build foundation

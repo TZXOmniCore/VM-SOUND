@@ -2187,7 +2187,7 @@ bool DesktopMainWindow::withStoppedAudioEngine(
     struct ResumeTrack final {
         std::string id;
         std::uint64_t position{0U};
-        bool was_playing{false};
+        audio::TimelinePlaybackState state{audio::TimelinePlaybackState::Stopped};
     };
 
     const auto snapshot = projectSnapshot();
@@ -2201,8 +2201,8 @@ bool DesktopMainWindow::withStoppedAudioEngine(
             resume_tracks.push_back({
                 track.id,
                 application_->track_position_frames(track.id).value_or(0U),
-                application_->track_playback_state(track.id) ==
-                    audio::TimelinePlaybackState::Playing
+                application_->track_playback_state(track.id).value_or(
+                    audio::TimelinePlaybackState::Stopped)
             });
             const auto stopped_track = application_->stop_track(track.id);
             if (!stopped_track) {
@@ -2243,7 +2243,10 @@ bool DesktopMainWindow::withStoppedAudioEngine(
             showFailure(QStringLiteral("Retomar motor de áudio"), started.error().message);
         } else {
             for (const auto& track : resume_tracks) {
-                if (!track.was_playing) continue;
+                if (track.state != audio::TimelinePlaybackState::Playing &&
+                    track.state != audio::TimelinePlaybackState::Paused) {
+                    continue;
+                }
                 const auto duration = application_->track_duration_frames(track.id).value_or(0U);
                 if (duration == 0U || track.position >= duration) continue;
                 const auto seek = application_->seek_track_to_frame(
@@ -2255,6 +2258,13 @@ bool DesktopMainWindow::withStoppedAudioEngine(
                 const auto playing = application_->play_track(track.id);
                 if (!playing) {
                     showFailure(QStringLiteral("Retomar reprodução"), playing.error().message);
+                    continue;
+                }
+                if (track.state == audio::TimelinePlaybackState::Paused) {
+                    const auto paused = application_->pause_track(track.id);
+                    if (!paused) {
+                        showFailure(QStringLiteral("Restaurar pausa"), paused.error().message);
+                    }
                 }
             }
         }

@@ -12,6 +12,7 @@
 #include "projects/project_codec.hpp"
 #include "projects/project_store.hpp"
 
+#include <cwctype>
 #include <Windows.h>
 #include <commdlg.h>
 #include <ShlObj.h>
@@ -106,8 +107,19 @@ constexpr UINT kWindowMinHeight = 640U;
     OPENFILENAMEW dialog{};
     dialog.lStructSize = sizeof(dialog);
     dialog.hwndOwner = nullptr;
-    dialog.lpstrFilter =
-        L"Projeto VM SOUND (*.vmsproj)\0*.vmsproj\0Todos os arquivos (*.*)\0*.*\0\0";
+    if (save_dialog) {
+        dialog.lpstrFilter =
+            L"Projeto VM SOUND (*.vmsproj)\\0*.vmsproj\\0"
+            L"Todos os arquivos (*.*)\\0*.*\\0"
+            L"\\0";
+    } else {
+        dialog.lpstrFilter =
+            L"Projetos VM SOUND (*.vmsproj;*.json)\\0*.vmsproj;*.json\\0"
+            L"Áudio suportado (*.wav;*.mp3;*.flac;*.aif;*.aiff;*.m4a;*.mp4;*.aac;*.wma;*.asf;*.ogg;*.oga;*.opus;*.caf)\\0"
+            L"*.wav;*.mp3;*.flac;*.aif;*.aiff;*.aifc;*.m4a;*.mp4;*.aac;*.wma;*.asf;*.ogg;*.oga;*.opus;*.caf\\0"
+            L"Todos os arquivos (*.*)\\0*.*\\0"
+            L"\\0";
+    }
     dialog.lpstrFile = filename.data();
     dialog.nMaxFile = static_cast<DWORD>(filename.size());
     dialog.lpstrDefExt = L"vmsproj";
@@ -721,7 +733,18 @@ private:
             const auto selected = choose_project_file(false);
             if (selected.empty()) return {{"cancelled", true}};
             playhead_frame_ = 0U;
-            open_project(selected);
+            std::wstring selected_extension = std::filesystem::path(selected).extension().native();
+            std::transform(
+                selected_extension.begin(), selected_extension.end(), selected_extension.begin(),
+                [](wchar_t value) { return static_cast<wchar_t>(std::towlower(value)); });
+            if (selected_extension == L".vmsproj" || selected_extension == L".json") {
+                open_project(selected);
+            } else {
+                // Opening a song should create/import media into the current
+                // editable session; the audio file itself is never treated as
+                // a VM SOUND project document.
+                import_audio(selected, std::string{}, std::uint64_t{0U});
+            }
             return project_state();
         }
         if (command == "importAudio") {

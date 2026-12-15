@@ -68,77 +68,72 @@ async function openProject(file) {
 
 /* ---------- importação de áudio (prévia do navegador) ---------- */
 async function importAudio(file, targetId) {
-  const link = S.linkAsset; S.linkAsset = null;
+  if (!file) return;
   if (file.size > 512 * 1024 * 1024) {
-    toast('Esse arquivo passa do limite de 512 MB por arquivo.', 'err');
+    toast("Esse arquivo passa do limite de 512 MB por arquivo.", "err");
     return;
   }
   try {
-    const bytes = await file.arrayBuffer();
-    const context = ensureCtx();
-    const decoded = await context.decodeAudioData(bytes.slice(0));
-    if (decoded.numberOfChannels < 1 || decoded.numberOfChannels > 2) {
-      toast('A prévia do navegador trabalha com áudio mono ou estéreo. O arquivo tem ' +
-        decoded.numberOfChannels + ' canais.', 'err');
-      return;
+    const ab = await file.arrayBuffer();
+    const c = ensureCtx();
+    const dec = await c.decodeAudioData(ab.slice(0));
+    if (!dec.numberOfChannels || !dec.length || !dec.sampleRate) {
+      throw new Error("O decodificador não encontrou amostras de áudio válidas.");
     }
-
-    const sampleRate = decoded.sampleRate;
-    const channels = decoded.numberOfChannels;
-    const metadata = { sr: sampleRate, ch: channels };
-    const left = decoded.getChannelData(0);
-    const right = channels > 1 ? decoded.getChannelData(1) : left;
+    const channels = dec.numberOfChannels;
+    const left = dec.getChannelData(0);
+    const right = channels > 1 ? dec.getChannelData(1) : left;
     const media = makeMedia(
-      file.name, left, right, sampleRate, 'import', channels, sampleRate);
-    if (link) return linkMedia(link, media, metadata, file.name);
+      file.name, left, right, dec.sampleRate, "import", channels, dec.sampleRate);
 
-    const title = file.name.replace(/\.[^.]+$/, '').slice(0, 60);
-    let target = targetId && track(targetId);
-    if (!target) target = addTrack(title || file.name.slice(0, 60));
-    if (!target) return;
+    const link = S.importLink;
+    if (link) return linkMedia(link, media, {
+      ch: channels, sr: dec.sampleRate
+    }, file.name);
 
-    const previousAssets = target.regions.map(region => region.asset_id);
-    target.regions = [];
-    const assetId = uniqueId('asset', id => !!asset(id));
-    const safeName = file.name.replace(/[\\/:*?"<>|]/g, '_');
+    let t = targetId && track(targetId);
+    const baseName = file.name.replace(/\\.[^.]+$/, "").slice(0, 60) || "Áudio importado";
+    if (!t) t = addTrack(baseName);
+    if (!t) return;
+
+    const old = t.regions.map(r => r.asset_id);
+    const aid = "asset-" + uid();
+    const cleanName = file.name.replace(/[\\\\/:*?"<>|]/g, "_");
+    S.media[aid] = media;
     S.project.assets.push({
-      id: assetId,
-      relative_path: 'media/' + safeName,
-      source_sample_rate: sampleRate,
+      id: aid,
+      relative_path: "media/" + cleanName,
+      source_sample_rate: dec.sampleRate,
       channels,
       duration_seconds: media.duration
     });
-    S.media[assetId] = media;
-    target.regions.push(regionDef(
-      assetId, 0, 0, Math.floor(media.duration * projSr() + 1e-9)));
-    previousAssets.forEach(id => {
-      if (!S.project.tracks.some(trackItem =>
-          trackItem.regions.some(region => region.asset_id === id))) {
-        S.project.assets = S.project.assets.filter(assetItem => assetItem.id !== id);
+    t.regions = [{
+      id: "region-" + uid(),
+      asset_id: aid,
+      timeline_start_frame: S.cursorFrame || 0,
+      source_start_frame: 0,
+      length_frames: Math.max(1, Math.round(media.duration * S.project.sample_rate)),
+      gain_db: 0,
+      fade_in_frames: 0,
+      fade_out_frames: 0
+    }];
+    old.forEach(id => {
+      if (!S.project.tracks.some(x => x.regions.some(r => r.asset_id === id))) {
+        S.project.assets = S.project.assets.filter(a => a.id !== id);
         delete S.media[id];
       }
     });
-    S.sel = target.id;
-    S.selRegion = target.regions[0].id;
-    renderHome();
-    buildTimeline();
-    buildMixer();
-    renderMedia();
-    renderInspector();
-    fitIfAuto();
-    applyAudio();
-    restartIfPlaying();
-    toast('“' + file.name + '” importado em ' + target.name + '.');
-    if (!reduced && S.view === 'editor') requestAnimationFrame(ignite);
-  } catch (error) {
-    toast(
-      'A prévia do navegador não conseguiu decodificar este áudio. ' +
-      'No aplicativo instalado, a leitura é feita pelos decodificadores nativos do Windows.',
-      'err');
+    S.sel = t.id;
+    S.selRegion = t.regions[0].id;
+    renderHome(); buildTimeline(); buildMixer(); renderMedia(); renderInspector();
+    fitIfAuto(); applyAudio(); restartIfPlaying();
+    toast(`“${file.name}” importado em ${t.name}.`);
+    if (!reduced && S.view === "editor") requestAnimationFrame(ignite);
+  } catch (e) {
+    toast(`Não consegui decodificar “${file.name}”. O formato pode não ser suportado por este navegador ou o arquivo pode estar corrompido.`, "err");
   }
 }
-/* Vincular: o arquivo precisa bater com o registro da mídia no projeto (taxa, canais, duração),
-   como o carregador de mídia do motor confere. */
+
 function linkMedia(aid, media, fmt, fname) {
   const a = asset(aid); if (!a) return;
   if (fmt.sr !== a.source_sample_rate || fmt.ch !== a.channels) { toast(`“${fname}” não bate com o projeto: o projeto espera ${nf0.format(a.source_sample_rate)} Hz e ${a.channels} ${a.channels === 1 ? 'canal' : 'canais'}, o arquivo tem ${nf0.format(fmt.sr)} Hz e ${fmt.ch} ${fmt.ch === 1 ? 'canal' : 'canais'}.`, 'err'); return; }

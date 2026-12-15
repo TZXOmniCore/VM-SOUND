@@ -528,10 +528,13 @@ void AudioGraphProcessor::process(const AudioProcessContext& context) noexcept {
                 track.output_channels[0], track.output_channels[1],
                 static_cast<std::uint32_t>(block_frames));
 
+            const bool monitor_is_mono =
+                monitor_left == kDisabledMonitorChannel ||
+                monitor_left == monitor_right;
             mixer_inputs[track_index] = {
                 track.output_channels[0],
                 track.output_channels[1],
-                false
+                track.processor->is_mono_output() && monitor_is_mono
             };
         }
 

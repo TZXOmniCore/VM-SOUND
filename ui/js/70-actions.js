@@ -132,6 +132,22 @@ function wire() {
 /* =========================================================================
    Início
    ========================================================================= */
-buildRail(); wire(); $('#outTxt').innerHTML = 'Saída do navegador<br>(prévia)';
-renderEngine(); loadDemo(false); goView('editor'); setState('stopped');
+buildRail(); wire();
+renderEngine();
+if (window.__VM_NATIVE) {
+  // Do not synthesize preview audio inside the desktop app. The native bridge
+  // replaces this transient empty document with AudioApplication's project.
+  S.project = newProjectDoc('native-bootstrap', 'Conectando ao motor nativo');
+  S.media = {};
+  S.hue = {};
+  refreshAll();
+  $('#outTxt').textContent = 'Conectando ao motor C++ • WASAPI';
+  goView('editor');
+  setState('stopped');
+} else {
+  $('#outTxt').innerHTML = 'Saída do navegador<br>(prévia)';
+  loadDemo(false);
+  goView('editor');
+  setState('stopped');
+}
 window.__vm = { S, play: startPlayback, stop: stopPlayback, seek, go: goView, validateProject, decodeProject, encodeProject };

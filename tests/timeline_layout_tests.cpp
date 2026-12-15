@@ -221,7 +221,7 @@ TEST_CASE("Timeline layout excludes regions outside the viewport and empty hit a
             make_region("visible", 300U, 100U)
         })
     };
-    const auto layout = build_timeline_layout(tracks, request());
+    const auto layout = build_timeline_layout(tracks, request(100U, 1100U));
     REQUIRE(layout);
     REQUIRE(layout.value().regions.size() == 1U);
     const auto miss = hit_test_timeline_region(layout.value(), 900.0F, 60.0F, 4.0F);

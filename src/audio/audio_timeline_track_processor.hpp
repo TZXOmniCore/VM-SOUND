@@ -74,6 +74,7 @@ public:
         return position_frames_.load(std::memory_order_acquire);
     }
     [[nodiscard]] bool is_prepared() const noexcept { return prepared_; }
+    [[nodiscard]] bool is_mono_output() const noexcept override;
     [[nodiscard]] bool is_playing() const noexcept {
         return state_.load(std::memory_order_acquire) == TimelinePlaybackState::Playing;
     }
@@ -122,6 +123,7 @@ private:
     std::uint64_t applied_seek_sequence_{0U}; // Audio-thread-only.
     double timeline_cursor_frames_{0.0}; // Audio-thread-only.
     std::atomic<TimelinePlaybackState> state_{TimelinePlaybackState::Stopped};
+    bool mono_output_{true}; // Derived on the control thread; true for an empty/silent track.
     bool prepared_{false}; // Immutable while callback delivery is active.
 };
 

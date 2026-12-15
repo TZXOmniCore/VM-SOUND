@@ -29,7 +29,7 @@ namespace {
 [[nodiscard]] AudioDeviceConfig stereo_config(
     std::uint32_t block_size = 16U,
     double sample_rate = 48000.0) {
-    return AudioDeviceConfig{sample_rate, block_size, 0U, 2U};
+    return AudioDeviceConfig{sample_rate, block_size < 16U ? 16U : block_size, 0U, 2U};
 }
 
 } // namespace
@@ -174,9 +174,11 @@ TEST_CASE("Timeline track can be hosted in AudioGraphProcessor and reaches the m
     std::array<float*, 2U> outputs{left.data(), right.data()};
     graph.process({nullptr, outputs.data(), 0U, 2U, 4U, 48000.0});
 
+    constexpr float centre_pan_gain = 0.7071067811865475F;
     for (std::size_t frame = 0U; frame < clip->frame_count; ++frame) {
-        REQUIRE(left[frame] == clip->interleaved_samples[frame]);
-        REQUIRE(right[frame] == clip->interleaved_samples[frame]);
+        const float expected = clip->interleaved_samples[frame] * centre_pan_gain;
+        REQUIRE(std::fabs(left[frame] - expected) < 1.0e-6F);
+        REQUIRE(std::fabs(right[frame] - expected) < 1.0e-6F);
     }
     graph.release();
     REQUIRE_FALSE(timeline_view->is_prepared());

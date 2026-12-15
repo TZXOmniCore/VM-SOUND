@@ -43,15 +43,15 @@ function renderHome() {
       <button class="btn" id="hNew">${svg(ICON.plus)}Novo projeto vazio</button><button class="btn ghost" id="hSave">${svg(ICON.save)}Salvar projeto</button></div>
     <div class="ribbon" id="ribbon" style="margin-left:-34px;margin-right:-34px"><canvas></canvas><div class="ph" id="ribPh"></div></div>
   </div>
-  <div class="home-cols"><div><h2>O que o motor já tem no código</h2><ul>
+  <div class="home-cols"><div><h2>O que o motor já oferece</h2><ul>
     <li><b>Projeto em JSON, esquema 6</b>, com migração dos esquemas 1 a 5 e salvamento seguro do arquivo.</li>
     <li><b>Até 32 faixas estéreo</b> com ganho, pan, mudo, solo e medidores de pico e RMS, mais a saída principal.</li>
     <li><b>Regiões na linha do tempo</b> (até 64 por faixa) com ganho e fades lineares.</li>
     <li><b>Leitura de WAV e AIFF</b>, saída no Windows (WASAPI) e exportação de WAV sem abrir a placa de som.</li>
     <li class="warn">Tudo isso está integrado, mas ainda sem build do Windows aprovado. <button class="linkbtn" id="hEng">Ver o estado do motor</button></li></ul></div>
-    <div><h2>O que esta prévia mostra</h2><ul><li>Faixas, regiões, ganho, pan, mudo e solo com os limites do projeto.</li><li>A saída principal com ganho, pan e mudo.</li>
-    <li>Abrir e salvar projetos no formato do motor, com os valores de EQ e compressor preservados.</li><li>Importar WAV e tocar no navegador. O EQ e o compressor ainda não afetam o som.</li>
-    <li>Tudo que o motor ainda não tem fica marcado como “em breve”.</li></ul></div></div></div>`;
+    <div><h2>Controles conectados ao motor nativo</h2><ul><li>Faixas, regiões, ganho, pan, mudo e solo são enviados ao projeto C++.</li><li>Transporte, gravação WASAPI, importação WAV/AIFF e exportação WAV são executados no motor nativo.</li>
+    <li>EQ paramétrico e compressor por faixa são aplicados pelo grafo de áudio C++.</li><li>Projetos e mídias são carregados e salvos pelo serviço nativo.</li>
+    <li>Separação por IA, áudio espacial e masterização avançada ainda não estão disponíveis nesta beta.</li></ul></div></div></div>`;
   $('#hGo').onclick = () => goView('editor'); $('#hDemo').onclick = () => loadDemo(true); $('#hOpen').onclick = () => $('#fileJson').click();
   $('#hNew').onclick = newProject; $('#hSave').onclick = saveProject; $('#hEng').onclick = () => goView('engine');
 }
@@ -120,13 +120,13 @@ function tryRegion(r, patch) {
 function fitFades(n) { n.fade_in_frames = Math.min(n.fade_in_frames, n.length_frames); n.fade_out_frames = Math.min(n.fade_out_frames, n.length_frames - n.fade_in_frames); return n; }
 function fillRegion(c, t, r) {
   const a = asset(r.asset_id), m = S.media[r.asset_id], w = Math.max(2, Math.round(regLen(r) * S.pps));
-  c.className = 'region' + (m ? '' : ' missing') + (S.selRegion === r.id ? ' sel' : '') + (c.classList.contains('ignite') ? ' ignite' : '') + (c.classList.contains('drag') ? ' drag' : '');
+  c.className = 'region' + (m ? '' : window.__VM_NATIVE ? ' native' : ' missing') + (S.selRegion === r.id ? ' sel' : '') + (c.classList.contains('ignite') ? ' ignite' : '') + (c.classList.contains('drag') ? ' drag' : '');
   c.style.left = Math.round(regStart(r) * S.pps) + 'px'; c.style.width = w + 'px';
   const nm = a ? a.relative_path.split('/').pop() : r.asset_id;
-  c.title = (m ? `${nm}, de ${fmtTime(regStart(r))} a ${fmtTime(regEnd(r))}` : `${nm}: o arquivo de áudio não está carregado nesta prévia. Use Vincular arquivo na aba Mídia.`) + '. Arraste para mover; arraste as bordas para cortar.';
+  c.title = (m ? `${nm}, de ${fmtTime(regStart(r))} a ${fmtTime(regEnd(r))}` : window.__VM_NATIVE ? `${nm}: áudio carregado pelo motor nativo; forma de onda não exibida nesta beta.` : `${nm}: o arquivo de áudio não está carregado nesta prévia. Use Vincular arquivo na aba Mídia.`) + '. Arraste para mover; arraste as bordas para cortar.';
   c.setAttribute('aria-label', `Região ${nm} na faixa ${t.name}, início ${fmtTime(regStart(r))}, duração ${fmtSec(regLen(r))}. Setas movem a região.`);
   c.innerHTML = `<span class="cn">${esc(nm)}${m && m.kind === 'demo' ? ' (demonstração)' : ''}${r.gain_db ? `<i class="rg">${dbLbl(r.gain_db)}</i>` : ''}</span>` +
-    (m ? '<canvas></canvas>' : '<span class="miss">Mídia não carregada</span>') +
+    (m ? '<canvas></canvas>' : window.__VM_NATIVE ? '<span class="miss">Áudio no motor • forma de onda indisponível nesta beta</span>' : '<span class="miss">Mídia não carregada</span>') +
     (r.fade_in_frames ? `<span class="fade in" style="width:${r.fade_in_frames / projSr() * S.pps}px"></span>` : '') + (r.fade_out_frames ? `<span class="fade out" style="width:${r.fade_out_frames / projSr() * S.pps}px"></span>` : '') +
     '<span class="rh l" aria-hidden="true"></span><span class="rh r" aria-hidden="true"></span>';
   if (m) { const B = m.peaks.B, i0 = Math.min(m.peaks.n - 1, Math.floor(regSrcStart(r) * m.sr / B)), n = Math.max(1, Math.min(m.peaks.n - i0, Math.ceil(regLen(r) * m.sr / B))); const cv = $('canvas', c), cw = Math.max(2, w - 2); drawWave(cv, { n, pk: m.peaks.pk.subarray(i0, i0 + n), rms: m.peaks.rms.subarray(i0, i0 + n) }, Math.min(cw, 8000), (c.clientHeight || 84) - 2, S.hue[t.id]); cv.style.width = cw + 'px'; }
@@ -152,7 +152,7 @@ function bindRegion(c, t, r) {
       }
       if (!tryRegion(r, n)) fillRegion(c, t, r);
     };
-    const end = () => { c.onpointermove = null; c.onpointerup = null; c.onpointercancel = null; c.classList.remove('drag'); fitIfAuto(); renderInspector(); renderHome(); restartIfPlaying(); };
+    const end = () => { c.onpointermove = null; c.onpointerup = null; c.onpointercancel = null; c.classList.remove('drag'); fitIfAuto(); renderInspector(); renderHome(); applyAudio(); restartIfPlaying(); };
     c.onpointerup = end; c.onpointercancel = end;
   });
   c.addEventListener('keydown', e => {
@@ -236,7 +236,7 @@ function renderInspector() {
       <div class="pr"><span>EQ paramétrico</span><span class="v">${bands} de ${LIMITS.eqBands} bandas ativas</span></div>
       <div class="pr"><span>Compressor</span><span class="v">${t.compressor.enabled ? 'Ligado' : 'Desligado'}</span></div>
       <div class="pr"><span></span><button class="btn" id="inFx">${svg(ICON.fx)}Abrir Efeitos</button></div>
-      <p class="note">Na prévia o EQ soa por filtros do navegador. O compressor guarda os valores, mas o som não passa por ele.</p></div>`;
+      <p class="note">${window.__VM_NATIVE ? 'EQ paramétrico de 8 bandas e compressor são processados pelo motor C++ nesta beta.' : 'Na prévia o EQ soa por filtros do navegador. O compressor guarda os valores, mas o som não passa por ele.'}</p></div>`;
     const lbl = rgAsset ? 'Mídia da região' : 'Mídia da faixa', a0 = rgAsset || (t.regions[0] && asset(t.regions[0].asset_id)), m0 = a0 && S.media[a0.id];
     h += `<div class="ip"><h3>${lbl}</h3>${a0 ? `<div class="pr"><span>Arquivo</span><span class="v" title="${esc(a0.relative_path)}">${esc(shortName(a0.relative_path.split('/').pop(), 22))}</span></div><div class="pr"><span>Duração</span><span class="v">${fmtDur(a0.duration_seconds)}</span></div><div class="pr"><span>Canais</span><span class="v">${a0.channels === 1 ? 'Mono' : a0.channels === 2 ? 'Estéreo' : a0.channels + ' canais'}</span></div><div class="pr"><span>Taxa original</span><span class="v">${nf0.format(a0.source_sample_rate)} Hz</span></div>${m0 && m0.kind === 'demo' ? '<p class="note">Áudio de demonstração, gerado no navegador.</p>' : m0 ? '' : '<p class="note">Arquivo ainda não carregado nesta prévia.</p>'}` : '<p class="note">Esta faixa ainda não tem áudio.</p>'}
     <div class="pr"><span></span><button class="btn" id="inImp">${svg(ICON.wav)}${a0 ? 'Trocar WAV' : 'Importar WAV'}</button></div></div>`;
@@ -257,14 +257,14 @@ function renderInspector() {
     $('#inImp').onclick = () => openWavPicker(t.id); $('#inFx').onclick = () => goView('fx');
     if (rg) wireRegionFields(t, rg);
   }
-  const b = $('#inBpm'); b.onchange = () => { const v = numIn(b.value), er = $('#pjErr'); if (!inR(v, LIMITS.tempoMin, LIMITS.tempoMax)) { b.setAttribute('aria-invalid', 'true'); er.textContent = 'O andamento do projeto precisa ficar entre 20 e 400 BPM.'; return; } b.removeAttribute('aria-invalid'); er.textContent = ''; S.project.settings.tempo_bpm = v; $('#clkBpm').textContent = nf0.format(v) + ' BPM'; renderWave(); };
+  const b = $('#inBpm'); b.onchange = () => { const v = numIn(b.value), er = $('#pjErr'); if (!inR(v, LIMITS.tempoMin, LIMITS.tempoMax)) { b.setAttribute('aria-invalid', 'true'); er.textContent = 'O andamento do projeto precisa ficar entre 20 e 400 BPM.'; return; } b.removeAttribute('aria-invalid'); er.textContent = ''; S.project.settings.tempo_bpm = v; $('#clkBpm').textContent = nf0.format(v) + ' BPM'; renderWave(); applyAudio(); };
 }
 const shortName = (s, n) => s.length > n ? s.slice(0, n - 2) + '…' : s;
 function wireRegionFields(t, rg) {
   const g = $('#rgGain'), fi = $('#rgFi'), fo = $('#rgFo'), er = $('#rgErr');
   const bad = (el, msg) => { el.setAttribute('aria-invalid', 'true'); er.textContent = msg; };
   const ok = () => { [g, fi, fo, $('#rgStart'), $('#rgLen')].forEach(e => e.removeAttribute('aria-invalid')); er.textContent = ''; };
-  const apply = () => { fitIfAuto(); renderInspector(); renderHome(); restartIfPlaying(); };
+  const apply = () => { fitIfAuto(); renderInspector(); renderHome(); applyAudio(); restartIfPlaying(); };
   const st = $('#rgStart'), ln = $('#rgLen');
   st.onchange = () => { const v = numIn(st.value); if (!Number.isFinite(v) || v < 0 || v > MAX_VIEW_S) return bad(st, 'O início precisa ficar entre 0 e 86.400 s (24 h), que é o que esta tela mostra.'); const e = tryRegion(rg, { timeline_start_frame: Math.round(v * projSr()) }); if (e) return bad(st, e); ok(); apply(); };
   ln.onchange = () => { const v = numIn(ln.value); if (!Number.isFinite(v) || v <= 0 || v > MAX_VIEW_S) return bad(ln, 'A duração precisa ficar entre 0 e 86.400 s (24 h), que é o que esta tela mostra.'); const e = tryRegion(rg, fitFades({ length_frames: Math.round(v * projSr()), fade_in_frames: rg.fade_in_frames, fade_out_frames: rg.fade_out_frames })); if (e) return bad(ln, e); ok(); apply(); };
@@ -292,11 +292,14 @@ function markSel() {
 function renderMedia() {
   const p = S.project; const rows = p.assets.map(a => {
     const m = S.media[a.id], users = p.tracks.filter(t => t.regions.some(r => r.asset_id === a.id)), hue = users[0] && S.hue[users[0].id];
-    const st = m ? `<span class="tag ok">${m.kind === 'demo' ? 'Demonstração' : 'Carregado'}</span>` : `<span class="tag wait">Falta vincular</span> <button class="btn ghost lnk" data-aid="${esc(a.id)}">Vincular arquivo</button>`;
+    const st = window.__VM_NATIVE
+      ? `<span class="tag ok">Carregado pelo motor</span>`
+      : m ? `<span class="tag ok">${m.kind === 'demo' ? 'Demonstração' : 'Carregado'}</span>`
+      : `<span class="tag wait">Falta vincular</span> <button class="btn ghost lnk" data-aid="${esc(a.id)}">Vincular arquivo</button>`;
     return `<tr style="--c:${hue || 'var(--bg4)'}"><td><span class="chip"></span>${esc(a.relative_path)}</td><td>${users.length ? esc(users.map(t => t.name).join(', ')) : 'Nenhuma faixa'}</td><td>${fmtDur(a.duration_seconds)}</td><td>${a.channels === 1 ? 'Mono' : a.channels === 2 ? 'Estéreo' : a.channels + ' canais'}</td><td>${nf0.format(a.source_sample_rate)} Hz</td><td>${st}</td></tr>`;
   });
   $('#v-media').innerHTML = `<div class="vh"><h1>Mídia</h1><p>Arquivos de áudio do projeto. O motor lê WAV (PCM de 8, 16, 24 e 32 bits, ou Float32) e AIFF sem compressão, mono ou estéreo.</p></div>
-  <div class="dropzone" id="dz">${svg(ICON.wav)}<div><b>Arraste um WAV para cá</b><br><span>Ele vira uma nova faixa com uma região. Esta prévia ainda não abre AIFF.</span></div><span style="flex:1"></span><button class="btn pri" id="mImp">Importar WAV</button></div>
+  <div class="dropzone" id="dz">${svg(ICON.wav)}<div><b>Importe um arquivo de áudio</b><br><span>WAV e AIFF serão copiados para a pasta de mídia e decodificados pelo motor nativo.</span></div><span style="flex:1"></span><button class="btn pri" id="mImp">Importar WAV</button></div>
   <div class="scroll pad">${rows.length ? `<table class="tbl"><thead><tr><th>Arquivo</th><th>Usado em</th><th>Duração</th><th>Canais</th><th>Taxa</th><th>Situação</th></tr></thead><tbody>${rows.join('')}</tbody></table>` : '<p class="note" style="padding-top:22px">Nenhuma mídia no projeto ainda.</p>'}</div>`;
   $('#mImp').onclick = () => openWavPicker(null);
   $$('#v-media .lnk').forEach(b => b.onclick = () => { S.linkAsset = b.dataset.aid; S.importTarget = null; $('#fileWav').click(); });

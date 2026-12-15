@@ -51,6 +51,12 @@ svg.i{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.6;stro
 .tbtn{width:44px;display:grid;place-items:center;color:var(--tx2);transition:background .15s,color .15s}
 .tbtn:hover:not(:disabled){background:var(--bg2);color:var(--tx)}
 .tbtn[aria-pressed=true]{color:var(--amber)}
+.vm-rec svg{width:17px;height:17px;fill:#ff4d5e;stroke:#ff4d5e}
+.region.native{border-style:solid}
+.region.native .miss{color:var(--tx2);background:linear-gradient(90deg,rgba(91,168,255,.09),rgba(91,168,255,.025));}
+.vm-rec.recording{color:#ff4d5e;background:rgba(255,77,94,.12);box-shadow:inset 0 0 0 1px rgba(255,77,94,.4)}
+.vm-rec.recording svg{animation:vm-record-pulse 1s ease-in-out infinite alternate}
+@keyframes vm-record-pulse{from{opacity:1}to{opacity:.4}}
 .tbtn:disabled{color:#4c4c53}
 .tbtn svg{width:16px;height:16px}
 

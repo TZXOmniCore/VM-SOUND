@@ -13,7 +13,7 @@ const X = { fmt: 'pcm24', name: '', busy: false, cancel: false, frac: 0, done: n
 function exportPlan() {
   const p = S.project, sr = p.settings.sample_rate, dur = duration(), frames = Math.ceil(dur * sr);
   let loaded = 0, missing = 0;
-  p.tracks.forEach(t => t.regions.forEach(r => S.media[r.asset_id] ? loaded++ : missing++));
+  p.tracks.forEach(t => t.regions.forEach(r => window.__VM_NATIVE || S.media[r.asset_id] ? loaded++ : missing++));
   return { sr, dur, frames, loaded, missing };
 }
 function safeName(s) { return (String(s).normalize('NFC').replace(/[^\p{L}\p{N} ._-]/gu, '').replace(/\s+/g, ' ').trim().replace(/^\.+/, '') || 'exportacao'); }
@@ -21,7 +21,7 @@ function safeName(s) { return (String(s).normalize('NFC').replace(/[^\p{L}\p{N} 
 function renderExport() {
   const v = $('#v-export'), p = S.project, pl = exportPlan(), f = XF.find(x => x[0] === X.fmt);
   if (!X.name) X.name = safeName(p.name);
-  const bytes = 44 + pl.frames * 2 * f[2], tooLong = pl.dur > EXPORT_MAX_S;
+  const bytes = 44 + pl.frames * 2 * f[2], tooLong = !window.__VM_NATIVE && pl.dur > EXPORT_MAX_S;
   const can = pl.loaded > 0 && pl.frames > 0 && !tooLong && !X.busy;
   v.innerHTML = `<div class="vh"><h1>Exportar áudio</h1><p>Mixa o projeto em um arquivo WAV estéreo, com o ganho das regiões, fades, EQ, faixas e saída principal.</p></div>
   <div class="scroll"><div class="xp-grid">
@@ -32,7 +32,7 @@ function renderExport() {
       <div class="pr"><span>Taxa de amostragem</span><span class="v">${nf0.format(pl.sr)} Hz (a do projeto)</span></div>
       <div class="pr"><span>Duração</span><span class="v">${pl.frames ? fmtDur(pl.dur) : '—'}</span></div>
       <div class="pr"><span>Tamanho estimado</span><span class="v">${pl.frames ? (bytes / 1048576 >= 1 ? nf1.format(bytes / 1048576) + ' MB' : nf1.format(bytes / 1024) + ' KB') : '—'}</span></div>
-      <div class="xact"><button class="btn pri" id="xGo" ${can ? '' : 'disabled'}>${svg(ICON.export)}Exportar WAV</button><button class="btn" id="xCancel" ${X.busy ? '' : 'disabled'}>Cancelar</button></div>
+      <div class="xact"><button class="btn pri" id="xGo" ${can ? '' : 'disabled'}>${svg(ICON.export)}Exportar WAV</button><button class="btn" id="xCancel" ${X.busy || window.__VM_NATIVE ? 'disabled' : ''}>Cancelar</button></div>
       <div class="err" id="xErr" role="alert">${esc(X.err || (!p.tracks.length ? '' : pl.loaded ? '' : 'Nenhuma região tem áudio carregado. Abra a demonstração, importe um WAV ou vincule as mídias na tela Mídia.') || (tooLong ? `Esta prévia exporta até ${EXPORT_MAX_S / 60} minutos por arquivo. O projeto tem ${fmtDur(pl.dur)}.` : ''))}</div>
       ${pl.missing && pl.loaded ? `<p class="note warnt">${pl.missing} região(ões) sem áudio carregado ficam em silêncio no arquivo.</p>` : ''}
     </section>
@@ -41,7 +41,7 @@ function renderExport() {
       <div class="pr"><span>Quadros renderizados</span><span class="v" id="xFr">${nf0.format(Math.round(X.frac * pl.frames))} de ${nf0.format(pl.frames)}</span></div>
       <div class="pr"><span>Andamento</span><span class="v" id="xPct">${nf1.format(X.frac * 100)}%</span></div>
       <div id="xRes">${X.done ? `<div class="pr"><span>Último arquivo</span><span class="v">${esc(X.done.name)}</span></div><div class="pr"><span>Tamanho</span><span class="v">${nf1.format(X.done.size / 1048576)} MB</span></div><div class="pr"><span>Quadros</span><span class="v">${nf0.format(X.done.frames)}</span></div><div class="pr"><span>Pico</span><span class="v">${fmtDb(20 * Math.log10(X.done.peak || 1e-9))} dBFS</span></div>` : '<p class="note">Nenhuma exportação feita nesta sessão.</p>'}</div>
-      <p class="note">Prévia: a mixagem é feita pelo navegador e o arquivo é baixado. O EQ usa filtros do navegador e o compressor não é aplicado, então o resultado pode diferir do exportador do motor. A exportação real é do WavProjectExporter (C++), ainda sem teste aprovado.</p>
+      <p class="note">${window.__VM_NATIVE ? 'A exportação é feita pelo WavProjectExporter em C++, usando a configuração de áudio e os processadores ativos do projeto.' : 'Prévia: a mixagem é feita pelo navegador e o arquivo é baixado. O EQ usa filtros do navegador e o compressor não é aplicado.'}</p>
     </section></div></div>`;
   $('#xCancel').onclick = () => { X.cancel = true; if (X.abort) X.abort(); };
   if (X.busy) return;

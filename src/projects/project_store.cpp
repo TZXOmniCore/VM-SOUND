@@ -236,6 +236,23 @@ using NtCreateFileRoutine = NTSTATUS (NTAPI*)(
     return routine;
 }
 
+using NtSetInformationFileRoutine = NTSTATUS (NTAPI*)(
+    HANDLE,
+    PIO_STATUS_BLOCK,
+    PVOID,
+    ULONG,
+    ULONG);
+
+[[nodiscard]] NtSetInformationFileRoutine get_nt_set_information_file() noexcept {
+    static const auto routine = []() noexcept -> NtSetInformationFileRoutine {
+        const HMODULE module = GetModuleHandleW(L"ntdll.dll");
+        if (module == nullptr) return nullptr;
+        return reinterpret_cast<NtSetInformationFileRoutine>(
+            GetProcAddress(module, "NtSetInformationFile"));
+    }();
+    return routine;
+}
+
 [[nodiscard]] std::string nt_status_text(NTSTATUS status) {
     return "NTSTATUS " + std::to_string(static_cast<unsigned long>(status));
 }
@@ -392,14 +409,12 @@ private:
         0x0020U /* FILE_TRAVERSE */ |
         0x0080U /* FILE_READ_ATTRIBUTES */ |
         SYNCHRONIZE;
-    constexpr ACCESS_MASK kDirectoryCreateAccess =
-        MAXIMUM_ALLOWED | kDirectoryReadAccess;
-    // Existing ancestors may be traversable but not writable (for example,
-    // C:\\Users). MAXIMUM_ALLOWED preserves the caller's actual grants on
-    // each opened object; creating an entry still requires the real parent ACL.
-    const ACCESS_MASK directory_access = create_missing_directories
-        ? kDirectoryCreateAccess
-        : kDirectoryReadAccess;
+    // Keep retained directory handles read/traverse-only. During
+    // FileRenameInformation, the kernel opens RootDirectory relatively with
+    // FILE_WRITE_DATA | SYNCHRONIZE. Holding MAXIMUM_ALLOWED on this handle
+    // conflicts with that open and returns STATUS_SHARING_VIOLATION.
+    // NtCreateFile still enforces the directory ACL when creating child entries.
+    constexpr ACCESS_MASK directory_access = kDirectoryReadAccess;
     constexpr ULONG kFileOpen = 0x00000001U;
     constexpr ULONG kFileOpenIf = 0x00000003U;
     constexpr ULONG kDirectoryFile = 0x00000001U;
@@ -755,7 +770,7 @@ struct PosixProjectDestination final {
         temporary_name,
         GENERIC_WRITE | DELETE | SYNCHRONIZE,
         FILE_ATTRIBUTE_TEMPORARY,
-        FILE_SHARE_READ,
+        FILE_SHARE_READ | FILE_SHARE_DELETE,
         kFileCreate,
         kNonDirectoryFile | kSynchronousIoNonAlert | kFileWriteThrough);
     if (!temporary_result) {
@@ -794,28 +809,65 @@ struct PosixProjectDestination final {
                 std::to_string(error));
     }
 
-    const auto filename_bytes = parent.filename.size() * sizeof(wchar_t);
-    const auto rename_buffer_size = offsetof(FILE_RENAME_INFO, FileName) + filename_bytes;
-    std::vector<std::byte> rename_buffer(rename_buffer_size);
-    auto* rename_information =
-        reinterpret_cast<FILE_RENAME_INFO*>(rename_buffer.data());
-    rename_information->ReplaceIfExists = TRUE;
-    // Resolve the destination leaf against the same validated directory
-    // handle used to create the temporary file.
-    rename_information->RootDirectory = parent.directory.get();
-    rename_information->FileNameLength = static_cast<DWORD>(filename_bytes);
-    std::memcpy(rename_information->FileName, parent.filename.data(), filename_bytes);
+    // Rename relative to the already validated parent-directory handle.
+    // SetFileInformationByHandle rejects every non-null RootDirectory on
+    // supported Windows runners with ERROR_INVALID_PARAMETER. The native
+    // NtSetInformationFile path accepts the documented relative-directory
+    // form and keeps the validated directory handle as the rename anchor.
+    struct NativeFileRenameInformationEx final {
+        ULONG flags;
+        HANDLE root_directory;
+        ULONG file_name_length;
+        WCHAR file_name[1];
+    };
 
-    if (SetFileInformationByHandle(
-            temporary.get(),
-            FileRenameInfo,
-            rename_information,
-            static_cast<DWORD>(rename_buffer.size())) == 0) {
-        const DWORD error = GetLastError();
+    // FileRenameInformationEx (65) with POSIX replacement semantics permits
+    // replacing an existing destination while readers still hold handles to
+    // the old file. Their handles continue to reference the old file object.
+    constexpr ULONG kFileRenameInformationEx = 65U;
+    constexpr ULONG kFileRenameReplaceIfExists = 0x00000001U;
+    constexpr ULONG kFileRenamePosixSemantics = 0x00000002U;
+    const auto filename_bytes = parent.filename.size() * sizeof(wchar_t);
+    constexpr auto name_offset = offsetof(NativeFileRenameInformationEx, file_name);
+    if (filename_bytes > std::numeric_limits<ULONG>::max() ||
+        filename_bytes > std::numeric_limits<std::size_t>::max() - name_offset) {
         (void)temporary.close();
         return Result<void>::failure(
-            ErrorCode::Io, "Unable to atomically replace project file. Win32 error: " +
-                std::to_string(error));
+            ErrorCode::Validation,
+            "Windows project destination name exceeds the supported rename buffer size.");
+    }
+
+    const auto rename_buffer_size = name_offset + filename_bytes;
+    std::vector<std::byte> rename_buffer(rename_buffer_size, std::byte{0});
+    auto* rename_information =
+        reinterpret_cast<NativeFileRenameInformationEx*>(rename_buffer.data());
+    rename_information->flags =
+        kFileRenameReplaceIfExists | kFileRenamePosixSemantics;
+    rename_information->root_directory = parent.directory.get();
+    rename_information->file_name_length = static_cast<ULONG>(filename_bytes);
+    std::memcpy(rename_information->file_name, parent.filename.data(), filename_bytes);
+
+    const auto set_information = get_nt_set_information_file();
+    if (set_information == nullptr) {
+        (void)temporary.close();
+        return Result<void>::failure(
+            ErrorCode::Internal,
+            "NtSetInformationFile is unavailable in the Windows native API.");
+    }
+
+    IO_STATUS_BLOCK io_status{};
+    const NTSTATUS rename_status = set_information(
+        temporary.get(),
+        &io_status,
+        rename_information,
+        static_cast<ULONG>(rename_buffer.size()),
+        kFileRenameInformationEx);
+    if (rename_status < 0) {
+        (void)temporary.close();
+        return Result<void>::failure(
+            ErrorCode::Io,
+            "Unable to atomically replace project file. NtSetInformationFile "
+            "FileRenameInformation failed with " + nt_status_text(rename_status));
     }
 
     // The handle was opened with FILE_WRITE_THROUGH. On NTFS this requests

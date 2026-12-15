@@ -51,7 +51,7 @@ const regStart = r => r.timeline_start_frame / projSr();           // segundos n
 const regLen = r => r.length_frames / projSr();
 const regEnd = r => regStart(r) + regLen(r);
 const regSrcStart = r => { const a = asset(r.asset_id); return a && a.source_sample_rate ? r.source_start_frame / a.source_sample_rate : 0; };
-const duration = () => { let d = 0; S.project.tracks.forEach(t => t.regions.forEach(r => { if (S.media[r.asset_id]) d = Math.max(d, regEnd(r)); })); return d; };
+const duration = () => { if (window.__VM_NATIVE) return projectEnd(); let d = 0; S.project.tracks.forEach(t => t.regions.forEach(r => { if (S.media[r.asset_id]) d = Math.max(d, regEnd(r)); })); return d; };
 const projectEnd = () => { let d = 0; S.project.tracks.forEach(t => t.regions.forEach(r => { d = Math.max(d, regEnd(r)); })); return d; };
 
 /* ---------- validação (espelha ProjectCodec::validate) ---------- */

@@ -463,16 +463,17 @@ protected:
         const int index = (y - ruler_height) / lane_height;
         if (index < 0 || static_cast<std::size_t>(index) >= project_.tracks.size()) return;
         const auto& track = project_.tracks[static_cast<std::size_t>(index)];
+        const std::string track_id = track.id;
         if (x < header_width) {
             if (x >= 154 && x < 184 && onMuteChanged) {
-                onMuteChanged(track.id, !track.muted);
+                onMuteChanged(track_id, !track.muted);
                 return;
             }
             if (x >= 188 && x < 220 && onSoloChanged) {
-                onSoloChanged(track.id, !track.solo);
+                onSoloChanged(track_id, !track.solo);
                 return;
             }
-            if (onTrackSelected) onTrackSelected(track.id);
+            if (onTrackSelected) onTrackSelected(track_id);
             return;
         }
 
@@ -480,13 +481,15 @@ protected:
         const auto clicked_frame = static_cast<std::uint64_t>(std::max(
             0.0, std::floor(static_cast<double>(x - header_width) /
                 pixels_per_second_ * static_cast<double>(sample_rate))));
-        const projects::ClipRegionDefinition* hit_region = nullptr;
+        projects::ClipRegionDefinition hit_region{};
+        bool has_hit_region = false;
         int hit_left = 0;
         int hit_right = 0;
         for (const auto& region : track.regions) {
             const auto end_frame = region.timeline_start_frame + region.length_frames;
             if (clicked_frame < region.timeline_start_frame || clicked_frame >= end_frame) continue;
-            hit_region = &region;
+            hit_region = region;
+            has_hit_region = true;
             hit_left = header_width + static_cast<int>(
                 static_cast<double>(region.timeline_start_frame) /
                 static_cast<double>(sample_rate) * pixels_per_second_);
@@ -496,12 +499,11 @@ protected:
             break;
         }
 
-        if (onTrackSelected) onTrackSelected(track.id);
-        if (hit_region != nullptr) {
-            if (onRegionSelected) onRegionSelected(track.id, hit_region->id);
-            drag_original_ = *hit_region;
-            drag_track_id_ = track.id;
-            drag_region_id_ = hit_region->id;
+        if (has_hit_region) {
+            if (onRegionSelected) onRegionSelected(track_id, hit_region.id);
+            drag_original_ = hit_region;
+            drag_track_id_ = track_id;
+            drag_region_id_ = hit_region.id;
             drag_origin_x_ = x;
             if (std::abs(x - hit_left) <= 8) drag_mode_ = DragMode::TrimLeft;
             else if (std::abs(hit_right - x) <= 8) drag_mode_ = DragMode::TrimRight;
@@ -514,6 +516,7 @@ protected:
             return;
         }
 
+        if (onTrackSelected) onTrackSelected(track_id);
         if (onSeek) {
             onSeek(static_cast<double>(x - header_width) / pixels_per_second_);
         }
@@ -629,10 +632,20 @@ protected:
         if (region == track->regions.end()) return;
 
         const auto edited = *region;
-        if (onRegionChanged && onRegionChanged(drag_track_id_, drag_original_, edited)) {
-            drag_original_ = edited;
-        } else {
-            *region = drag_original_;
+        const bool accepted = onRegionChanged &&
+            onRegionChanged(drag_track_id_, drag_original_, edited);
+        if (!accepted) {
+            const auto current_track = std::find_if(
+                project_.tracks.begin(), project_.tracks.end(),
+                [this](const auto& item) { return item.id == drag_track_id_; });
+            if (current_track != project_.tracks.end()) {
+                const auto current_region = std::find_if(
+                    current_track->regions.begin(), current_track->regions.end(),
+                    [this](const auto& item) { return item.id == drag_region_id_; });
+                if (current_region != current_track->regions.end()) {
+                    *current_region = drag_original_;
+                }
+            }
             update();
         }
     }

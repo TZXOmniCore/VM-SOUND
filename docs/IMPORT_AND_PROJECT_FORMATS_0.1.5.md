@@ -12,12 +12,12 @@ A decodificação para PCM Float32 acontece em memória para permitir reproduç�
 |---|---|---|
 | WAV | Decoder nativo | RIFF/WAVE PCM 8/16/24/32-bit e IEEE Float32; WAV comprimido, RIFX e RF64 não estão cobertos pelo decoder nativo atual. |
 | AIFF | Decoder nativo | AIFF PCM sem compressão. |
-| MP3 | Windows Media Foundation | Depende do decoder MP3 do Windows, normalmente disponível no Windows 10/11. |
+| MP3 | Decoder embutido miniaudio; Media Foundation como fallback | Não depende da instalação de um codec MP3 separado quando o decoder embutido reconhece o stream. |
 | AAC / M4A / MP4 (áudio) | Windows Media Foundation | Depende do transform instalado; MP4 é tratado como contêiner e somente o stream de áudio é importado. |
 | WMA / ASF | Windows Media Foundation | Depende do transform instalado. |
-| FLAC / OGG / OGA / Opus / CAF / AIFF-C | Windows Media Foundation | A extensão é reconhecida, mas a abertura só funciona quando há um decoder compatível instalado no Windows. |
+| FLAC / OGG / OGA | Decoder embutido miniaudio; Media Foundation como fallback | Decodificação embutida, com fallback do Windows para variantes não reconhecidas. |\n| AAC / M4A / MP4 (áudio), WMA / ASF, Opus, CAF, AIFF-C | Windows Media Foundation | A extensão é reconhecida, mas a abertura só funciona quando há um decoder compatível instalado no Windows. |
 
-O seletor de arquivos inclui também a opção **Todos os arquivos**. Isso não significa que todo arquivo seja áudio: contêineres ou codecs sem decoder retornam uma mensagem explícita, sem inserção parcial na sessão.
+O seletor de arquivos inclui MP3, WAV, AIFF, FLAC, Ogg/Vorbis, AAC/M4A, WMA e Opus, além da opção **Todos os arquivos**. Isso não significa que todo arquivo seja áudio: contêineres ou codecs sem decoder retornam uma mensagem explícita, sem inserção parcial na sessão.
 
 ## Regras de importação
 

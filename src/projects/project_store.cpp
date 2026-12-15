@@ -409,14 +409,12 @@ private:
         0x0020U /* FILE_TRAVERSE */ |
         0x0080U /* FILE_READ_ATTRIBUTES */ |
         SYNCHRONIZE;
-    constexpr ACCESS_MASK kDirectoryCreateAccess =
-        MAXIMUM_ALLOWED | kDirectoryReadAccess;
-    // Existing ancestors may be traversable but not writable (for example,
-    // C:\\Users). MAXIMUM_ALLOWED preserves the caller's actual grants on
-    // each opened object; creating an entry still requires the real parent ACL.
-    const ACCESS_MASK directory_access = create_missing_directories
-        ? kDirectoryCreateAccess
-        : kDirectoryReadAccess;
+    // Keep retained directory handles read/traverse-only. During
+    // FileRenameInformation, the kernel opens RootDirectory relatively with
+    // FILE_WRITE_DATA | SYNCHRONIZE. Holding MAXIMUM_ALLOWED on this handle
+    // conflicts with that open and returns STATUS_SHARING_VIOLATION.
+    // NtCreateFile still enforces the directory ACL when creating child entries.
+    constexpr ACCESS_MASK directory_access = kDirectoryReadAccess;
     constexpr ULONG kFileOpen = 0x00000001U;
     constexpr ULONG kFileOpenIf = 0x00000003U;
     constexpr ULONG kDirectoryFile = 0x00000001U;

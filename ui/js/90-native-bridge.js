@@ -256,11 +256,18 @@ async function vmNativeNewProject() {
 async function vmNativeImportAudio(trackId = S.sel) {
   try {
     await vmNativeFlushSync();
-    const state = await vmNativeCall('importAudio');
+    const sampleRate = Number(S.project && S.project.settings && S.project.settings.sample_rate);
+    const timelineStartFrame = Number.isFinite(S.pos) && Number.isFinite(sampleRate) && sampleRate > 0
+      ? Math.max(0, Math.floor(S.pos * sampleRate))
+      : 0;
+    const state = await vmNativeCall('importAudio', {
+      track_id: typeof trackId === 'string' ? trackId : '',
+      timeline_start_frame: timelineStartFrame
+    });
     if (state && !state.cancelled) {
       vmNativeProjectState(state);
       setState('stopped');
-      toast('Áudio importado e adicionado à primeira faixa do projeto.');
+      toast('Áudio importado na faixa selecionada, na posição do cursor.');
     }
   } catch (error) {
     toast('Falha ao importar áudio: ' + error.message, 'err');

@@ -181,7 +181,9 @@ public:
 
     void fitZoom() {
         pixels_per_second_ = 72.0;
-        setProject(project_, selected_track_, playhead_frame_);
+        if (waveforms_ != nullptr) {
+            setProject(project_, selected_track_, playhead_frame_, *waveforms_);
+        }
     }
 
     void setProject(
@@ -492,11 +494,11 @@ void DesktopMainWindow::buildInterface() {
         QPushButton:disabled { color: #6c6c73; background: #171719; }
         QPushButton[primary="true"] { background: #ffb547; color: #1b1306; border-color: #ffb547; font-weight: 650; }
         QPushButton[primary="true"]:hover { background: #ffc468; }
-        QPushButton[nav="true"] {
+        QToolButton[nav="true"] {
             background: transparent; border: 0; border-radius: 0; color: #a4a4ad;
             min-height: 58px; padding: 5px 2px; font-size: 11px;
         }
-        QPushButton[nav="true"]:checked { color: #ededf0; background: #1a1a1d; border-left: 3px solid #ffb547; }
+        QToolButton[nav="true"]:checked { color: #ededf0; background: #1a1a1d; border-left: 3px solid #ffb547; }
         QLineEdit, QDoubleSpinBox, QSpinBox, QComboBox {
             background: #0c0c0d; color: #ededf0; border: 1px solid rgba(255,255,255,.18);
             border-radius: 3px; padding: 5px 7px; min-height: 20px;
@@ -1540,6 +1542,9 @@ void DesktopMainWindow::openProject() {
                 return;
             }
         }
+        application_->cancel_all_waveform_analyses();
+        waveform_requests_.clear();
+        waveform_cache_.clear();
         const auto opened = application_->replace_project(path);
         if (!opened) {
             showFailure(QStringLiteral("Abrir projeto"), opened.error().message);
@@ -1590,6 +1595,9 @@ void DesktopMainWindow::newProject() {
         showFailure(QStringLiteral("Novo projeto"), saved.error().message);
         return;
     }
+    application_->cancel_all_waveform_analyses();
+    waveform_requests_.clear();
+    waveform_cache_.clear();
     const auto replaced = application_->replace_project(path);
     if (!replaced) {
         showFailure(QStringLiteral("Novo projeto"), replaced.error().message);
@@ -1916,7 +1924,43 @@ void DesktopMainWindow::setMasterMute(bool value) {
 void DesktopMainWindow::updateTimeline() {
     if (!timeline_ || !pages_) return;
     const auto snapshot = projectSnapshot();
-    timeline_->setProject(snapshot, selected_track_id_, currentPlayheadFrame());
+    timeline_->setProject(
+        snapshot, selected_track_id_, currentPlayheadFrame(), waveform_cache_);
+}
+
+void DesktopMainWindow::requestMissingWaveforms() {
+    if (!application_) return;
+    const auto snapshot = projectSnapshot();
+    for (const auto& track : snapshot.tracks) {
+        for (const auto& region : track.regions) {
+            const auto& asset_id = region.asset_id;
+            if (asset_id.empty() || waveform_cache_.contains(asset_id) ||
+                waveform_requests_.contains(asset_id)) {
+                continue;
+            }
+            waveform_requests_.insert(asset_id);
+            const auto requested = application_->request_waveform_analysis(asset_id);
+            if (!requested) {
+                waveform_requests_.erase(asset_id);
+            }
+        }
+    }
+}
+
+void DesktopMainWindow::collectWaveformResults() {
+    if (!application_) return;
+    bool changed = false;
+    while (auto completion = application_->try_take_waveform_analysis()) {
+        if (completion->state == audio::WaveformAnalysisJobState::Completed &&
+            completion->waveform.has_value() && !completion->asset_id.empty()) {
+            waveform_cache_.insert_or_assign(
+                completion->asset_id, std::move(*completion->waveform));
+            changed = true;
+        } else if (!completion->asset_id.empty()) {
+            waveform_requests_.erase(completion->asset_id);
+        }
+    }
+    if (changed && timeline_) timeline_->update();
 }
 
 void DesktopMainWindow::refreshTransport() {

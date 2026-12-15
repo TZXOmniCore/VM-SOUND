@@ -6,6 +6,8 @@
 #include "projects/project_store.hpp"
 
 #include <QCloseEvent>
+#include <QCheckBox>
+#include <QAbstractSpinBox>
 #include <QAbstractItemView>
 #include <QDateTime>
 #include <QMouseEvent>
@@ -40,6 +42,7 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <limits>
 #include <stdexcept>
 #include <string>
@@ -47,7 +50,6 @@
 #include <vector>
 
 namespace vmsound::ui {
-namespace {
 
 constexpr auto kBg0 = "#0c0c0d";
 constexpr auto kBg1 = "#121214";
@@ -355,8 +357,6 @@ private:
     std::uint64_t playhead_frame_{0U};
     double pixels_per_second_{72.0};
 };
-
-} // namespace
 
 DesktopMainWindow::DesktopMainWindow(
     std::unique_ptr<app::AudioApplication> application,
@@ -1150,7 +1150,37 @@ QWidget* DesktopMainWindow::buildExportPage() {
     file_layout->addWidget(export_button);
     file_layout->addStretch(1);
     connect(export_button, &QPushButton::clicked, this, [this, name, format] {
-        exportWav();
+        const QString suggested = name->text().trimmed().isEmpty()
+            ? QStringLiteral("VM-SOUND-Export.wav")
+            : name->text().trimmed() + QStringLiteral(".wav");
+        const auto file = QFileDialog::getSaveFileName(
+            this, QStringLiteral("Exportar áudio"), suggested,
+            QStringLiteral("Áudio WAV (*.wav)"));
+        if (file.isEmpty()) return;
+
+        exporting::WavExportOptions options;
+        const auto selected_format = format->currentData().toString();
+        if (selected_format == "pcm16") {
+            options.sample_format = exporting::WavSampleFormat::Pcm16;
+        } else if (selected_format == "pcm32") {
+            options.sample_format = exporting::WavSampleFormat::Pcm32;
+        } else if (selected_format == "f32") {
+            options.sample_format = exporting::WavSampleFormat::Float32;
+        } else {
+            options.sample_format = exporting::WavSampleFormat::Pcm24;
+        }
+        const auto exported = application_->export_project_wav(
+            std::filesystem::path(file.toStdWString()), options);
+        if (!exported) {
+            showFailure(QStringLiteral("Exportar áudio"), exported.error().message);
+            return;
+        }
+        saveProject();
+        QMessageBox::information(this, QStringLiteral("Exportação concluída"),
+            QString("Arquivo salvo em:\\n%1\\n\\n%2 quadros • %3 Hz")
+                .arg(file)
+                .arg(static_cast<qulonglong>(exported.value().frame_count))
+                .arg(exported.value().sample_rate));
     });
 
     auto* report = makeCard(QStringLiteral("Detalhes da sessão"));
@@ -1320,6 +1350,18 @@ void DesktopMainWindow::refreshViews() {
     if (selected == snapshot.tracks.end()) {
         selected_track_id_ = snapshot.tracks.empty() ? std::string{} : snapshot.tracks.front().id;
     }
+    next_track_id_ = 0U;
+    for (const auto& track : snapshot.tracks) {
+        constexpr std::string_view prefix = "track-";
+        if (!std::string_view(track.id).starts_with(prefix)) continue;
+        const auto suffix = std::string_view(track.id).substr(prefix.size());
+        try {
+            const auto parsed = std::stoull(std::string(suffix));
+            next_track_id_ = std::max(next_track_id_, parsed);
+        } catch (...) {
+            // Non-numeric track identifiers are valid; ignore them for the sequence.
+        }
+    }
     buildPages();
     buildInspector();
     refreshTransport();
@@ -1459,9 +1501,10 @@ void DesktopMainWindow::newProject() {
     projects::ProjectDocument project;
     project.id = "vmsound-" + std::to_string(
         static_cast<std::uint64_t>(QDateTime::currentMSecsSinceEpoch()));
-    project.name = utf8(std::filesystem::path(file.toStdWString()).stem().wstring().empty()
-        ? QStringLiteral("Novo projeto")
-        : QString::fromStdWString(std::filesystem::path(file.toStdWString()).stem().wstring()));
+    const auto project_stem = std::filesystem::path(file.toStdWString()).stem().wstring();
+    project.name = project_stem.empty()
+        ? "Novo projeto"
+        : utf8(QString::fromStdWString(project_stem));
     project.settings.sample_rate = 48000U;
     project.settings.tempo_bpm = 120.0;
     projects::TrackDefinition track;
@@ -1481,6 +1524,8 @@ void DesktopMainWindow::newProject() {
     }
     project_path_ = path;
     selected_track_id_ = "track-1";
+    next_track_id_ = 1U;
+    next_region_id_ = 1U;
     playhead_frame_ = 0U;
     refreshViews();
 }
@@ -1810,10 +1855,20 @@ void DesktopMainWindow::refreshTransport() {
     transport_clock_->setText(
         fmtTime(static_cast<double>(position) / sample_rate) +
         " / " + fmtTime(static_cast<double>(duration) / sample_rate));
-    const bool playing = application_->audio_state() == audio::AudioEngineState::Running;
+    bool playing = false;
+    for (const auto& track : snapshot.tracks) {
+        if (application_->track_playback_state(track.id) ==
+            audio::TimelinePlaybackState::Playing) {
+            playing = true;
+            break;
+        }
+    }
+    if (project_title_) project_title_->setText(qstr(snapshot.name));
     const QString state = application_->is_recording() ? QStringLiteral("Gravando")
-        : playing ? QStringLiteral("Motor ativo")
-        : QStringLiteral("Parado");
+        : playing ? QStringLiteral("Reproduzindo")
+        : application_->audio_state() == audio::AudioEngineState::Running
+            ? QStringLiteral("Pausado")
+            : QStringLiteral("Parado");
     transport_state_->setText(QString("%1 BPM   •   %2 kHz   •   %3")
         .arg(snapshot.settings.tempo_bpm, 0, 'f', 0)
         .arg(snapshot.settings.sample_rate / 1000.0, 0, 'f', 1)

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(VMSound VERSION 0.1.0 DESCRIPTION "Windows-first DAW foundation" LANGUAGES CXX)
+project(VMSound VERSION 0.1.5 DESCRIPTION "Windows-first DAW foundation" LANGUAGES CXX)
 
 option(VMSOUND_BUILD_TESTS "Build VM SOUND automated tests" ON)
 

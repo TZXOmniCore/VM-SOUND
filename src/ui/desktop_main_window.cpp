@@ -418,11 +418,11 @@ protected:
                                     std::clamp(static_cast<double>(peak.maximum), -1.0, 1.0) * amplitude;
                                 const double bottom_y = center_y -
                                     std::clamp(static_cast<double>(peak.minimum), -1.0, 1.0) * amplitude;
-                                const int x = clip.left() + 6 + column;
+                                const int waveform_x = clip.left() + 6 + column;
                                 painter.drawLine(
-                                    x,
+                                    waveform_x,
                                     static_cast<int>(std::round(std::min(top_y, bottom_y))),
-                                    x,
+                                    waveform_x,
                                     static_cast<int>(std::round(std::max(top_y, bottom_y))));
                             }
                         }
@@ -1708,14 +1708,14 @@ void DesktopMainWindow::refreshInspector() {
             auto* region_form = new QFormLayout;
             auto* start = makeNumber(0.0, 86400.0, start_seconds, 3, " s");
             auto* length = makeNumber(0.005, available_seconds, length_seconds, 3, " s");
-            auto* gain = makeNumber(-90.0, 12.0, region_copy.gain_db, 1, " dB");
+            auto* region_gain = makeNumber(-90.0, 12.0, region_copy.gain_db, 1, " dB");
             auto* fade_in = makeNumber(
                 0.0, length_seconds, static_cast<double>(region_copy.fade_in_frames) / project_rate, 3, " s");
             auto* fade_out = makeNumber(
                 0.0, length_seconds, static_cast<double>(region_copy.fade_out_frames) / project_rate, 3, " s");
             region_form->addRow(QStringLiteral("Início na timeline"), start);
             region_form->addRow(QStringLiteral("Duração"), length);
-            region_form->addRow(QStringLiteral("Ganho do clip"), gain);
+            region_form->addRow(QStringLiteral("Ganho do clip"), region_gain);
             region_form->addRow(QStringLiteral("Fade-in"), fade_in);
             region_form->addRow(QStringLiteral("Fade-out"), fade_out);
             static_cast<QVBoxLayout*>(region_card->layout())->addLayout(region_form);
@@ -1735,7 +1735,7 @@ void DesktopMainWindow::refreshInspector() {
 
             const auto track_id = track->id;
             const auto commit_region_controls =
-                [this, track_id, region_copy, start, length, gain, fade_in, fade_out, project_rate] {
+                [this, track_id, region_copy, start, length, region_gain, fade_in, fade_out, project_rate] {
                     const double duration_seconds = length->value();
                     if (fade_in->value() + fade_out->value() > duration_seconds + 1.0e-6) {
                         QMessageBox::warning(
@@ -1749,7 +1749,7 @@ void DesktopMainWindow::refreshInspector() {
                     edited.length_frames = std::max<std::uint64_t>(
                         1U, static_cast<std::uint64_t>(
                             std::llround(duration_seconds * project_rate)));
-                    edited.gain_db = static_cast<float>(gain->value());
+                    edited.gain_db = static_cast<float>(region_gain->value());
                     edited.fade_in_frames = static_cast<std::uint64_t>(
                         std::llround(fade_in->value() * project_rate));
                     edited.fade_out_frames = static_cast<std::uint64_t>(
@@ -1758,7 +1758,7 @@ void DesktopMainWindow::refreshInspector() {
                 };
             connect(start, &QDoubleSpinBox::editingFinished, this, commit_region_controls);
             connect(length, &QDoubleSpinBox::editingFinished, this, commit_region_controls);
-            connect(gain, &QDoubleSpinBox::editingFinished, this, commit_region_controls);
+            connect(region_gain, &QDoubleSpinBox::editingFinished, this, commit_region_controls);
             connect(fade_in, &QDoubleSpinBox::editingFinished, this, commit_region_controls);
             connect(fade_out, &QDoubleSpinBox::editingFinished, this, commit_region_controls);
         }
@@ -2213,7 +2213,7 @@ bool DesktopMainWindow::withStoppedAudioEngine(
         if (application_->audio_state() != audio::AudioEngineState::Running) {
             showFailure(
                 QStringLiteral("Retomar reprodução"),
-                QStringLiteral("O motor de áudio não voltou ao estado de execução."));
+                QStringLiteral("O motor de áudio não voltou ao estado de execução.").toStdString());
             playhead_frame_ = previous_playhead;
             refreshViews();
             return false;

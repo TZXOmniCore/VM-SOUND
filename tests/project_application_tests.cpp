@@ -502,6 +502,13 @@ TEST_CASE("AudioApplication edits timeline regions transactionally and persists 
     REQUIRE(application->track_duration_frames("track-main") == 18U);
 
     REQUIRE(application->start());
+    const auto move_while_running = application->update_timeline_region(
+        "track-main", "region-second", 17U, 0U, 2U);
+    REQUIRE_FALSE(move_while_running);
+    REQUIRE(move_while_running.error().code == vmsound::core::ErrorCode::InvalidState);
+    REQUIRE(application->track_region("track-main", "region-second")
+                ->timeline_start_frame == 16U);
+
     const auto edit_while_running = application->add_timeline_region(
         "track-main",
         {"region-live", "asset-main", 20U, 0U, 1U});

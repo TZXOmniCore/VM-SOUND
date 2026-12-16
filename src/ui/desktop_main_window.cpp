@@ -2195,6 +2195,72 @@ bool DesktopMainWindow::withStoppedAudioEngine(
         application_->audio_state() == audio::AudioEngineState::Running;
     const auto previous_playhead = currentPlayheadFrame();
     std::vector<ResumeTrack> resume_tracks;
+
+    const auto restore_transport = [this, &resume_tracks, previous_playhead]() {
+        bool restored = true;
+        if (application_->audio_state() != audio::AudioEngineState::Running) {
+            const auto started = application_->start();
+            if (!started) {
+                showFailure(
+                    QStringLiteral("Retomar motor de áudio"),
+                    started.error().message);
+                playhead_frame_ = previous_playhead;
+                refreshViews();
+                return false;
+            }
+        }
+
+        if (application_->audio_state() != audio::AudioEngineState::Running) {
+            showFailure(
+                QStringLiteral("Retomar reprodução"),
+                QStringLiteral("O motor de áudio não voltou ao estado de execução."));
+            playhead_frame_ = previous_playhead;
+            refreshViews();
+            return false;
+        }
+
+        for (const auto& track : resume_tracks) {
+            if (track.state != audio::TimelinePlaybackState::Playing &&
+                track.state != audio::TimelinePlaybackState::Paused) {
+                continue;
+            }
+
+            const auto duration =
+                application_->track_duration_frames(track.id).value_or(0U);
+            if (duration == 0U || track.position >= duration) continue;
+
+            const auto seek = application_->seek_track_to_frame(
+                track.id, std::min(track.position, duration));
+            if (!seek) {
+                showFailure(
+                    QStringLiteral("Retomar reprodução"), seek.error().message);
+                restored = false;
+                continue;
+            }
+
+            const auto playing = application_->play_track(track.id);
+            if (!playing) {
+                showFailure(
+                    QStringLiteral("Retomar reprodução"), playing.error().message);
+                restored = false;
+                continue;
+            }
+
+            if (track.state == audio::TimelinePlaybackState::Paused) {
+                const auto paused = application_->pause_track(track.id);
+                if (!paused) {
+                    showFailure(
+                        QStringLiteral("Restaurar pausa"), paused.error().message);
+                    restored = false;
+                }
+            }
+        }
+
+        playhead_frame_ = previous_playhead;
+        refreshViews();
+        return restored;
+    };
+
     if (engine_was_running) {
         resume_tracks.reserve(snapshot.tracks.size());
         for (const auto& track : snapshot.tracks) {
@@ -2204,15 +2270,24 @@ bool DesktopMainWindow::withStoppedAudioEngine(
                 application_->track_playback_state(track.id).value_or(
                     audio::TimelinePlaybackState::Stopped)
             });
+
             const auto stopped_track = application_->stop_track(track.id);
             if (!stopped_track) {
-                showFailure(QStringLiteral("Editar região"), stopped_track.error().message);
+                showFailure(
+                    QStringLiteral("Editar região"), stopped_track.error().message);
+                // Some earlier tracks may already have been stopped. Restore
+                // every captured state before returning from this partial stop.
+                (void)restore_transport();
                 return false;
             }
         }
+
         const auto stopped = application_->stop();
         if (!stopped) {
             showFailure(QStringLiteral("Editar região"), stopped.error().message);
+            // A failed engine shutdown must not strand tracks in the stopped
+            // state when the backend is still able to run.
+            (void)restore_transport();
             return false;
         }
     }
@@ -2228,40 +2303,11 @@ bool DesktopMainWindow::withStoppedAudioEngine(
     }
 
     if (engine_was_running) {
-        const auto started = application_->start();
-        if (!started) {
-            showFailure(QStringLiteral("Retomar motor de áudio"), started.error().message);
-        } else {
-            for (const auto& track : resume_tracks) {
-                if (track.state != audio::TimelinePlaybackState::Playing &&
-                    track.state != audio::TimelinePlaybackState::Paused) {
-                    continue;
-                }
-                const auto duration = application_->track_duration_frames(track.id).value_or(0U);
-                if (duration == 0U || track.position >= duration) continue;
-                const auto seek = application_->seek_track_to_frame(
-                    track.id, std::min(track.position, duration));
-                if (!seek) {
-                    showFailure(QStringLiteral("Retomar reprodução"), seek.error().message);
-                    continue;
-                }
-                const auto playing = application_->play_track(track.id);
-                if (!playing) {
-                    showFailure(QStringLiteral("Retomar reprodução"), playing.error().message);
-                    continue;
-                }
-                if (track.state == audio::TimelinePlaybackState::Paused) {
-                    const auto paused = application_->pause_track(track.id);
-                    if (!paused) {
-                        showFailure(QStringLiteral("Restaurar pausa"), paused.error().message);
-                    }
-                }
-            }
-        }
+        (void)restore_transport();
+    } else {
+        playhead_frame_ = previous_playhead;
+        refreshViews();
     }
-
-    playhead_frame_ = previous_playhead;
-    refreshViews();
     return edited;
 }
 

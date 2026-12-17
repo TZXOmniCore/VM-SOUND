@@ -38,6 +38,7 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPainter>
+#include <QPainterPath>
 #include <QProgressBar>
 #include <QStyle>
 #include <QPushButton>
@@ -387,6 +388,247 @@ protected:
             painter.drawLine(x, center - half, x, center + half);
         }
     }
+};
+
+class EqResponseCanvas final : public QWidget {
+public:
+    explicit EqResponseCanvas(QWidget* parent = nullptr) : QWidget(parent) {
+        setMinimumHeight(190);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    }
+
+    void setData(
+        std::array<projects::ProjectEqualizerBandSettings,
+            projects::kProjectEqualizerBandCount> bands,
+        std::uint32_t sample_rate) {
+        bands_ = std::move(bands);
+        sample_rate_ = std::max(1U, sample_rate);
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent* event) override {
+        Q_UNUSED(event);
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        painter.fillRect(rect(), QColor("#121214"));
+
+        const QRectF plot(38.0, 12.0, std::max(1, width() - 52),
+            std::max(1, height() - 38));
+        const auto x = [&plot](double frequency) {
+            const double bounded = std::clamp(frequency, 20.0, 20000.0);
+            return plot.left() +
+                (std::log10(bounded) - std::log10(20.0)) / 3.0 * plot.width();
+        };
+        const auto y = [&plot](double decibels) {
+            return plot.top() +
+                (24.0 - std::clamp(decibels, -24.0, 24.0)) / 48.0 * plot.height();
+        };
+
+        painter.setFont(QFont(QStringLiteral("Segoe UI"), 8));
+        painter.setPen(QPen(QColor(255, 255, 255, 18), 1));
+        for (const double db : {-24.0, -12.0, 0.0, 12.0, 24.0}) {
+            painter.drawLine(QPointF(plot.left(), y(db)),
+                QPointF(plot.right(), y(db)));
+            painter.setPen(QColor("#8a8a93"));
+            painter.drawText(QRectF(0, y(db) - 8, 31, 16),
+                Qt::AlignRight | Qt::AlignVCenter,
+                db > 0.0 ? QString("+%1").arg(db, 0, 'f', 0)
+                    : QString::number(db, 'f', 0));
+            painter.setPen(QPen(QColor(255, 255, 255, 18), 1));
+        }
+
+        constexpr std::array<double, 10> frequencies{
+            20.0, 50.0, 100.0, 200.0, 500.0,
+            1000.0, 2000.0, 5000.0, 10000.0, 20000.0};
+        for (const double frequency : frequencies) {
+            const double px = x(frequency);
+            painter.drawLine(QPointF(px, plot.top()),
+                QPointF(px, plot.bottom()));
+            const QString label = frequency >= 1000.0
+                ? QString("%1k").arg(frequency / 1000.0, 0, 'f',
+                    frequency >= 10000.0 ? 0 : 0)
+                : QString::number(static_cast<int>(frequency));
+            painter.setPen(QColor("#8a8a93"));
+            painter.drawText(QRectF(px - 18, plot.bottom() + 4, 36, 14),
+                Qt::AlignHCenter | Qt::AlignVCenter, label);
+            painter.setPen(QPen(QColor(255, 255, 255, 18), 1));
+        }
+
+        painter.setPen(QPen(QColor(255, 255, 255, 80), 1));
+        painter.drawLine(QPointF(plot.left(), y(0.0)),
+            QPointF(plot.right(), y(0.0)));
+
+        const auto response_at = [this](double frequency) {
+            constexpr double pi = 3.14159265358979323846;
+            const double sample_rate = static_cast<double>(sample_rate_);
+            double total = 0.0;
+            for (const auto& band : bands_) {
+                if (!band.enabled || std::abs(band.gain_db) < 1.0e-6F) continue;
+                const double center = std::clamp(
+                    static_cast<double>(band.frequency_hz), 20.0,
+                    sample_rate * 0.45);
+                const double q = std::max(0.1, static_cast<double>(band.q));
+                const double amplitude = std::pow(
+                    10.0, static_cast<double>(band.gain_db) / 40.0);
+                const double w0 = 2.0 * pi * center / sample_rate;
+                const double alpha = std::sin(w0) / (2.0 * q);
+                const double cosine = std::cos(w0);
+                const double b0 = 1.0 + alpha * amplitude;
+                const double b1 = -2.0 * cosine;
+                const double b2 = 1.0 - alpha * amplitude;
+                const double a0 = 1.0 + alpha / amplitude;
+                const double a1 = -2.0 * cosine;
+                const double a2 = 1.0 - alpha / amplitude;
+                const double w = 2.0 * pi * frequency / sample_rate;
+                const double cw = std::cos(w), c2w = std::cos(2.0 * w);
+                const double sw = std::sin(w), s2w = std::sin(2.0 * w);
+                const double nr = b0 + b1 * cw + b2 * c2w;
+                const double ni = -b1 * sw - b2 * s2w;
+                const double dr = a0 + a1 * cw + a2 * c2w;
+                const double di = -a1 * sw - a2 * s2w;
+                const double numerator = nr * nr + ni * ni;
+                const double denominator = dr * dr + di * di;
+                if (denominator > 1.0e-18 && numerator > 1.0e-18) {
+                    total += 10.0 * std::log10(numerator / denominator);
+                }
+            }
+            return std::clamp(total, -24.0, 24.0);
+        };
+
+        constexpr int points = 240;
+        QPainterPath curve;
+        for (int index = 0; index <= points; ++index) {
+            const double fraction = static_cast<double>(index) / points;
+            const double frequency = 20.0 * std::pow(1000.0, fraction);
+            const QPointF point(x(frequency), y(response_at(frequency)));
+            if (index == 0) curve.moveTo(point);
+            else curve.lineTo(point);
+        }
+
+        QPainterPath area = curve;
+        area.lineTo(plot.right(), y(0.0));
+        area.lineTo(plot.left(), y(0.0));
+        area.closeSubpath();
+        painter.fillPath(area, QColor(255, 181, 71, 24));
+        painter.setPen(QPen(QColor("#ffb547"), 2.0));
+        painter.drawPath(curve);
+
+        const std::array<QColor, projects::kProjectEqualizerBandCount> colors{
+            QColor("#5ba8ff"), QColor("#35c9b8"), QColor("#a8db5a"),
+            QColor("#e8c26a"), QColor("#e07a5f"), QColor("#ff8fb1"),
+            QColor("#c58bff"), QColor("#7ad7f0")};
+        for (std::size_t index = 0; index < bands_.size(); ++index) {
+            const auto& band = bands_[index];
+            if (!band.enabled) continue;
+            const QPointF center(x(band.frequency_hz), y(band.gain_db));
+            painter.setBrush(colors[index]);
+            painter.setPen(QPen(QColor("#0c0c0d"), 2));
+            painter.drawEllipse(center, 4.5, 4.5);
+        }
+    }
+
+private:
+    std::array<projects::ProjectEqualizerBandSettings,
+        projects::kProjectEqualizerBandCount> bands_{};
+    std::uint32_t sample_rate_{48000U};
+};
+
+class CompressorCurveCanvas final : public QWidget {
+public:
+    explicit CompressorCurveCanvas(QWidget* parent = nullptr) : QWidget(parent) {
+        setMinimumHeight(190);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    }
+
+    void setSettings(projects::ProjectCompressorSettings settings) {
+        settings_ = settings;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent* event) override {
+        Q_UNUSED(event);
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        painter.fillRect(rect(), QColor("#121214"));
+
+        const QRectF plot(36.0, 12.0, std::max(1, width() - 48),
+            std::max(1, height() - 38));
+        const auto x = [&plot](double db) {
+            return plot.left() + (db + 60.0) / 60.0 * plot.width();
+        };
+        const auto y = [&plot](double db) {
+            return plot.top() +
+                (12.0 - std::clamp(db, -60.0, 12.0)) / 72.0 * plot.height();
+        };
+
+        painter.setFont(QFont(QStringLiteral("Segoe UI"), 8));
+        painter.setPen(QPen(QColor(255, 255, 255, 18), 1));
+        for (const double db : {-60.0, -40.0, -20.0, 0.0}) {
+            painter.drawLine(QPointF(x(db), plot.top()),
+                QPointF(x(db), plot.bottom()));
+            painter.setPen(QColor("#8a8a93"));
+            painter.drawText(QRectF(x(db) - 18, plot.bottom() + 4, 36, 14),
+                Qt::AlignHCenter | Qt::AlignVCenter,
+                db == 0.0 ? QStringLiteral("0") : QString::number(db, 'f', 0));
+            painter.setPen(QPen(QColor(255, 255, 255, 18), 1));
+        }
+        for (const double db : {-60.0, -40.0, -20.0, 0.0, 12.0}) {
+            painter.drawLine(QPointF(plot.left(), y(db)),
+                QPointF(plot.right(), y(db)));
+            painter.setPen(QColor("#8a8a93"));
+            painter.drawText(QRectF(0, y(db) - 8, 30, 16),
+                Qt::AlignRight | Qt::AlignVCenter,
+                db > 0.0 ? QString("+%1").arg(db, 0, 'f', 0)
+                    : QString::number(db, 'f', 0));
+            painter.setPen(QPen(QColor(255, 255, 255, 18), 1));
+        }
+
+        QPen unity_pen(QColor(255, 255, 255, 70), 1, Qt::DashLine);
+        painter.setPen(unity_pen);
+        painter.drawLine(QPointF(x(-60.0), y(-60.0)),
+            QPointF(x(0.0), y(0.0)));
+
+        const auto& c = settings_;
+        const double threshold = c.threshold_db;
+        const double ratio = std::max(1.0, static_cast<double>(c.ratio));
+        const double knee = std::max(0.0, static_cast<double>(c.knee_db));
+        const auto output = [&](double input) {
+            double result = input;
+            if (2.0 * (input - threshold) < -knee) {
+                result = input;
+            } else if (knee > 0.0 &&
+                2.0 * std::abs(input - threshold) <= knee) {
+                result = input + (1.0 / ratio - 1.0) *
+                    std::pow(input - threshold + knee / 2.0, 2.0) /
+                    (2.0 * knee);
+            } else {
+                result = threshold + (input - threshold) / ratio;
+            }
+            return result + static_cast<double>(c.makeup_gain_db);
+        };
+
+        QPainterPath curve;
+        for (int index = 0; index <= 180; ++index) {
+            const double input = -60.0 + 60.0 *
+                static_cast<double>(index) / 180.0;
+            const QPointF point(x(input), y(output(input)));
+            if (index == 0) curve.moveTo(point);
+            else curve.lineTo(point);
+        }
+        painter.setPen(QPen(c.enabled ? QColor("#ffb547") : QColor("#6c6c75"),
+            2.0));
+        painter.drawPath(curve);
+
+        QPen threshold_pen(QColor(255, 181, 71, 120), 1, Qt::DashLine);
+        painter.setPen(threshold_pen);
+        painter.drawLine(QPointF(x(threshold), plot.top()),
+            QPointF(x(threshold), plot.bottom()));
+    }
+
+private:
+    projects::ProjectCompressorSettings settings_{};
 };
 
 class TrackLevelMeter final : public QWidget {
@@ -1822,6 +2064,9 @@ QWidget* DesktopMainWindow::buildEffectsPage() {
     auto* eq_note = new QLabel(QStringLiteral("8 bandas • 20 Hz a 20 kHz • ganho de −24 a +24 dB • Q de 0,1 a 18"));
     eq_note->setObjectName("Muted");
     eq_layout->addWidget(eq_note);
+    auto* eq_curve = new EqResponseCanvas(eq);
+    eq_curve->setData(selected.equalizer_bands, snapshot.settings.sample_rate);
+    eq_layout->addWidget(eq_curve);
     auto* eq_table = new QTableWidget(8, 4, eq);
     eq_table->setHorizontalHeaderLabels({
         QStringLiteral("Ativa"), QStringLiteral("Frequência (Hz)"),
@@ -1842,7 +2087,9 @@ QWidget* DesktopMainWindow::buildEffectsPage() {
         eq_table->setCellWidget(static_cast<int>(index), 1, frequency);
         eq_table->setCellWidget(static_cast<int>(index), 2, gain);
         eq_table->setCellWidget(static_cast<int>(index), 3, q);
-        auto commit_band = [this, id = selected.id, index, enabled, frequency, gain, q] {
+        auto commit_band = [this, id = selected.id, index, enabled, frequency,
+            gain, q, eq_curve, bands = selected.equalizer_bands,
+            sample_rate = snapshot.settings.sample_rate]() mutable {
             const audio::ParametricEqBandSettings settings{
                 enabled->isChecked(),
                 static_cast<float>(frequency->value()),
@@ -1850,8 +2097,15 @@ QWidget* DesktopMainWindow::buildEffectsPage() {
                 static_cast<float>(q->value())
             };
             const auto changed = application_->set_track_equalizer_band(id, index, settings);
-            if (!changed) showFailure(QStringLiteral("Equalizador"), changed.error().message);
-            else saveProject();
+            if (!changed) {
+                showFailure(QStringLiteral("Equalizador"), changed.error().message);
+            } else {
+                bands[index] = {
+                    settings.enabled, settings.frequency_hz,
+                    settings.gain_db, settings.q};
+                eq_curve->setData(bands, sample_rate);
+                saveProject();
+            }
         };
         connect(enabled, &QCheckBox::toggled, this, [commit_band](bool) { commit_band(); });
         connect(frequency, &QDoubleSpinBox::editingFinished, this, commit_band);
@@ -1862,6 +2116,9 @@ QWidget* DesktopMainWindow::buildEffectsPage() {
 
     auto* compressor = makeCard(QStringLiteral("Compressor"));
     auto* comp_layout = static_cast<QVBoxLayout*>(compressor->layout());
+    auto* compressor_curve = new CompressorCurveCanvas(compressor);
+    compressor_curve->setSettings(selected.compressor);
+    comp_layout->addWidget(compressor_curve);
     auto* enabled = new QCheckBox(QStringLiteral("Ativar compressor"), compressor);
     enabled->setChecked(selected.compressor.enabled);
     comp_layout->addWidget(enabled);
@@ -1879,7 +2136,8 @@ QWidget* DesktopMainWindow::buildEffectsPage() {
     form->addRow(QStringLiteral("Knee"), knee);
     form->addRow(QStringLiteral("Makeup gain"), makeup);
     comp_layout->addLayout(form);
-    auto commit_compressor = [this, id = selected.id, enabled, threshold, ratio, attack, release, knee, makeup] {
+    auto commit_compressor = [this, id = selected.id, enabled, threshold,
+        ratio, attack, release, knee, makeup, compressor_curve] {
         const audio::CompressorSettings settings{
             enabled->isChecked(),
             static_cast<float>(threshold->value()),
@@ -1890,8 +2148,15 @@ QWidget* DesktopMainWindow::buildEffectsPage() {
             static_cast<float>(makeup->value())
         };
         const auto changed = application_->set_track_compressor_settings(id, settings);
-        if (!changed) showFailure(QStringLiteral("Compressor"), changed.error().message);
-        else saveProject();
+        if (!changed) {
+            showFailure(QStringLiteral("Compressor"), changed.error().message);
+        } else {
+            compressor_curve->setSettings({
+                settings.enabled, settings.threshold_db, settings.ratio,
+                settings.attack_ms, settings.release_ms, settings.knee_db,
+                settings.makeup_gain_db});
+            saveProject();
+        }
     };
     connect(enabled, &QCheckBox::toggled, this, [commit_compressor](bool) { commit_compressor(); });
     for (auto* spin : {threshold, ratio, attack, release, knee, makeup}) {

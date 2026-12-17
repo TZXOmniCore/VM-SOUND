@@ -942,7 +942,8 @@ void DesktopMainWindow::buildNavigation(QWidget* parent) {
         button->setCheckable(true);
         button->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
         button->setIconSize(QSize(22, 22));
-        button->setText(icons[index] + "\n" + labels[index]);
+        button->setIcon(makeNavigationIcon(index));
+        button->setText(labels[index]);
         button->setMinimumHeight(66);
         button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         nav_buttons_[index] = button;

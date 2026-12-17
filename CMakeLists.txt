@@ -75,6 +75,8 @@ if(WIN32)
         resources/vmsound.rc
         src/ui/desktop_main_window.cpp
         src/ui/desktop_main_window.hpp
+        src/ui/project_overview_ribbon.cpp
+        src/ui/project_overview_ribbon.hpp
     )
     target_link_libraries(vmsound PRIVATE
         VMSound::Core

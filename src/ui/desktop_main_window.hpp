@@ -31,6 +31,7 @@ class QCloseEvent;
 namespace vmsound::ui {
 
 class TimelineCanvas;
+class ProjectOverviewRibbon;
 
 class DesktopMainWindow final : public QMainWindow {
 public:
@@ -108,6 +109,7 @@ private:
     void updateTimeline();
     void requestMissingWaveforms();
     void collectWaveformResults();
+    void refreshProjectOverviewRibbon();
 
     std::unique_ptr<app::AudioApplication> application_;
     std::filesystem::path project_path_;
@@ -148,6 +150,7 @@ private:
     QWidget* editor_toolbar_{nullptr};
     QScrollArea* timeline_scroll_{nullptr};
     TimelineCanvas* timeline_{nullptr};
+    ProjectOverviewRibbon* overview_ribbon_{nullptr};
     QTimer refresh_timer_;
 };
 

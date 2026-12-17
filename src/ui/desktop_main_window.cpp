@@ -1,4 +1,5 @@
 #include "ui/desktop_main_window.hpp"
+#include "ui/project_overview_ribbon.hpp"
 
 #include "audio/audio_types.hpp"
 #include "audio/stereo_compressor.hpp"
@@ -995,84 +996,136 @@ void DesktopMainWindow::buildPages() {
 }
 
 QWidget* DesktopMainWindow::buildProjectPage() {
+    const auto snapshot = projectSnapshot();
     auto* page = new QWidget;
     auto* outer = new QVBoxLayout(page);
     outer->setContentsMargins(0, 0, 0, 0);
     outer->setSpacing(0);
-    outer->addWidget(makeHeading(
-        QStringLiteral("Seu estúdio. Sua música."),
-        QStringLiteral("Abra uma sessão, importe áudio e trabalhe em uma interface de produção dedicada ao Windows.")));
 
-    auto* scroll = new QScrollArea;
+    auto* scroll = new QScrollArea(page);
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+
     auto* content = new QWidget;
     auto* layout = new QVBoxLayout(content);
-    layout->setContentsMargins(34, 10, 34, 34);
-    layout->setSpacing(18);
+    layout->setContentsMargins(34, 42, 34, 38);
+    layout->setSpacing(0);
 
-    auto* hero = makeCard(QStringLiteral("Comece um projeto"));
-    auto* hero_layout = static_cast<QVBoxLayout*>(hero->layout());
-    auto* title = new QLabel(QStringLiteral("Tudo pronto para produzir."), hero);
-    title->setStyleSheet("font-size:28px;font-weight:650;");
-    auto* note = new QLabel(QStringLiteral(
-        "Importe uma música para editar, organize suas faixas e use o motor de áudio nativo para reproduzir, gravar e exportar."));
-    note->setObjectName("Muted");
-    note->setWordWrap(true);
-    hero_layout->addWidget(title);
-    hero_layout->addWidget(note);
-    auto* actions = new QHBoxLayout;
-    auto* open = makeButton(QStringLiteral("Abrir projeto ou música"));
-    auto* fresh = makeButton(QStringLiteral("Novo projeto"));
-    auto* save = makeButton(QStringLiteral("Salvar projeto"));
-    auto* edit = makeButton(QStringLiteral("Ir para o editor"), true);
-    actions->addWidget(open);
-    actions->addWidget(fresh);
-    actions->addWidget(save);
-    actions->addWidget(edit);
-    actions->addStretch(1);
-    hero_layout->addLayout(actions);
-    connect(open, &QPushButton::clicked, this, [this] { openProject(); });
-    connect(fresh, &QPushButton::clicked, this, [this] { newProject(); });
-    connect(save, &QPushButton::clicked, this, [this] { saveProject(); });
-    connect(edit, &QPushButton::clicked, this, [this] { navigate(Page::Editor); });
-    layout->addWidget(hero);
+    auto* title = new QLabel(qstr(snapshot.name), content);
+    title->setWordWrap(true);
+    QFont title_font(QStringLiteral("Segoe UI"));
+    title_font.setPixelSize(56);
+    title_font.setWeight(QFont::DemiBold);
+    title->setFont(title_font);
+    title->setStyleSheet("color:#ededf0; letter-spacing:-.3px;");
+    layout->addWidget(title);
+
+    std::size_t region_count = 0U;
+    for (const auto& track : snapshot.tracks) {
+        region_count += track.regions.size();
+    }
+    const double sample_rate = std::max(
+        1.0, static_cast<double>(snapshot.settings.sample_rate));
+    const double duration_seconds =
+        static_cast<double>(projectDurationFrames(snapshot)) / sample_rate;
+    const QString summary = snapshot.tracks.empty()
+        ? QString("Projeto vazio, %1 BPM, %2 kHz.")
+            .arg(snapshot.settings.tempo_bpm, 0, 'f', 0)
+            .arg(sample_rate / 1000.0, 0, 'f', 1)
+        : QString("%1 faixa(s), %2 região(ões), %3, %4 BPM, %5 kHz.")
+            .arg(static_cast<qulonglong>(snapshot.tracks.size()))
+            .arg(static_cast<qulonglong>(region_count))
+            .arg(fmtTime(duration_seconds))
+            .arg(snapshot.settings.tempo_bpm, 0, 'f', 0)
+            .arg(sample_rate / 1000.0, 0, 'f', 1);
+
+    auto* summary_label = new QLabel(summary, content);
+    summary_label->setObjectName("Muted");
+    summary_label->setStyleSheet("font-size:15px;color:#a4a4ad;margin-top:8px;");
+    summary_label->setWordWrap(true);
+    layout->addWidget(summary_label);
+
+    auto* actions = new QWidget(content);
+    auto* action_layout = new QHBoxLayout(actions);
+    action_layout->setContentsMargins(0, 20, 0, 0);
+    action_layout->setSpacing(10);
+
+    auto* continue_button = makeButton(QStringLiteral("Continuar no editor"), true, actions);
+    auto* open_button = makeButton(QStringLiteral("Abrir projeto"), false, actions);
+    auto* new_button = makeButton(QStringLiteral("Novo projeto vazio"), false, actions);
+    auto* save_button = makeButton(QStringLiteral("Salvar projeto"), false, actions);
+    action_layout->addWidget(continue_button);
+    action_layout->addWidget(open_button);
+    action_layout->addWidget(new_button);
+    action_layout->addWidget(save_button);
+    action_layout->addStretch(1);
+    layout->addWidget(actions);
+
+    connect(continue_button, &QPushButton::clicked, this,
+        [this] { navigate(Page::Editor); });
+    connect(open_button, &QPushButton::clicked, this,
+        [this] { openProject(); });
+    connect(new_button, &QPushButton::clicked, this,
+        [this] { newProject(); });
+    connect(save_button, &QPushButton::clicked, this,
+        [this] { saveProject(); });
+
+    overview_ribbon_ = new ProjectOverviewRibbon(content);
+    overview_ribbon_->setFixedHeight(168);
+    overview_ribbon_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    auto* ribbon_spacing = new QWidget(content);
+    ribbon_spacing->setFixedHeight(26);
+    layout->addWidget(ribbon_spacing);
+    layout->addWidget(overview_ribbon_);
+    refreshProjectOverviewRibbon();
 
     auto* columns = new QHBoxLayout;
-    auto* systems = makeCard(QStringLiteral("Sistemas integrados"));
-    auto* system_layout = static_cast<QVBoxLayout*>(systems->layout());
-    const std::array<QString, 4> bullets{
-        QStringLiteral("Motor WASAPI para reprodução e gravação no Windows."),
-        QStringLiteral("Mixer multipista com ganho, pan, mute, solo e medidores."),
-        QStringLiteral("EQ paramétrico de 8 bandas e compressor por faixa."),
-        QStringLiteral("Importação de mídia, persistência de projetos e exportação WAV.")
+    columns->setContentsMargins(0, 30, 0, 0);
+    columns->setSpacing(44);
+
+    auto add_column = [content](const QString& heading,
+                                const std::vector<QString>& entries) {
+        auto* column = new QWidget(content);
+        auto* column_layout = new QVBoxLayout(column);
+        column_layout->setContentsMargins(0, 0, 0, 0);
+        column_layout->setSpacing(0);
+
+        auto* heading_label = new QLabel(heading, column);
+        heading_label->setStyleSheet(
+            "font-size:15px;font-weight:650;color:#ededf0;margin-bottom:3px;");
+        column_layout->addWidget(heading_label);
+
+        for (const auto& entry : entries) {
+            auto* item = new QLabel(QStringLiteral("•  ") + entry, column);
+            item->setObjectName("Muted");
+            item->setWordWrap(true);
+            item->setStyleSheet(
+                "color:#a4a4ad;border-top:1px solid rgba(255,255,255,.10);"
+                "padding:7px 0;font-size:13px;");
+            column_layout->addWidget(item);
+        }
+        column_layout->addStretch(1);
+        return column;
     };
-    for (const auto& bullet : bullets) {
-        auto* label = new QLabel("•  " + bullet);
-        label->setObjectName("Muted");
-        label->setWordWrap(true);
-        system_layout->addWidget(label);
-    }
-    auto* session = makeCard(QStringLiteral("Sessão atual"));
-    auto* session_layout = static_cast<QVBoxLayout*>(session->layout());
-    auto* project_name = new QLabel;
-    project_name->setObjectName("Value");
-    auto* project_stats = new QLabel;
-    project_stats->setObjectName("Muted");
-    project_stats->setWordWrap(true);
-    session_layout->addWidget(project_name);
-    session_layout->addWidget(project_stats);
-    const auto snapshot = projectSnapshot();
-    project_name->setText(qstr(snapshot.name));
-    project_stats->setText(QString("%1 faixa(s)  •  %2 mídia(s)  •  %3 Hz  •  %4 BPM")
-        .arg(static_cast<qulonglong>(snapshot.tracks.size()))
-        .arg(static_cast<qulonglong>(snapshot.assets.size()))
-        .arg(snapshot.settings.sample_rate)
-        .arg(snapshot.settings.tempo_bpm, 0, 'f', 0));
-    columns->addWidget(systems, 1);
-    columns->addWidget(session, 1);
+
+    auto* features = add_column(QStringLiteral("O que o motor já oferece"), {
+        QStringLiteral("Projetos versionados em JSON, com validação e salvamento seguro."),
+        QStringLiteral("Timeline multipista com regiões de áudio, movimentação, cortes e fades."),
+        QStringLiteral("Mixer por faixa com ganho, pan, mudo, solo e medidores de nível."),
+        QStringLiteral("EQ paramétrico de 8 bandas e compressor estéreo por faixa."),
+        QStringLiteral("Importação de mídia, gravação pela entrada WASAPI e exportação WAV.")
+    });
+    auto* connected = add_column(QStringLiteral("Controles ligados ao aplicativo"), {
+        QStringLiteral("As alterações de faixas, regiões e parâmetros são aplicadas ao projeto C++."),
+        QStringLiteral("Reprodução, pausa, gravação, importação e exportação usam serviços nativos do Windows."),
+        QStringLiteral("A timeline usa análise de waveform em segundo plano e não bloqueia o callback de áudio."),
+        QStringLiteral("Separação por IA, Voice Lab, áudio espacial e masterização avançada ainda não estão disponíveis nesta versão.")
+    });
+    columns->addWidget(features, 1);
+    columns->addWidget(connected, 1);
     layout->addLayout(columns);
-    layout->addStretch(1);
+
     scroll->setWidget(content);
     outer->addWidget(scroll, 1);
     return page;
@@ -2634,7 +2687,67 @@ void DesktopMainWindow::collectWaveformResults() {
             waveform_requests_.erase(completion->asset_id);
         }
     }
-    if (changed && timeline_) timeline_->update();
+    if (changed) {
+        if (timeline_) timeline_->update();
+        refreshProjectOverviewRibbon();
+    }
+}
+
+void DesktopMainWindow::refreshProjectOverviewRibbon() {
+    if (overview_ribbon_ == nullptr) return;
+
+    const auto snapshot = projectSnapshot();
+    std::size_t max_peak_count = 0U;
+    for (const auto& asset : snapshot.assets) {
+        const auto found = waveform_cache_.find(asset.id);
+        if (found == waveform_cache_.end() || found->second.levels.empty()) continue;
+        const auto& level = found->second.levels.front();
+        if (level.channel_count == 0U) continue;
+        const auto available = level.peaks.size() /
+            static_cast<std::size_t>(level.channel_count);
+        max_peak_count = std::max(max_peak_count,
+            std::min(available, static_cast<std::size_t>(level.peak_count)));
+    }
+
+    if (max_peak_count == 0U) {
+        overview_ribbon_->setPeaks({});
+        return;
+    }
+
+    constexpr std::size_t maximum_overview_columns = 4096U;
+    const std::size_t output_count =
+        std::min(max_peak_count, maximum_overview_columns);
+    std::vector<float> combined(output_count, 0.0F);
+
+    for (const auto& asset : snapshot.assets) {
+        const auto found = waveform_cache_.find(asset.id);
+        if (found == waveform_cache_.end() || found->second.levels.empty()) continue;
+        const auto& level = found->second.levels.front();
+        if (level.channel_count == 0U) continue;
+
+        const auto channels = static_cast<std::size_t>(level.channel_count);
+        const auto source_count = std::min(
+            level.peaks.size() / channels,
+            static_cast<std::size_t>(level.peak_count));
+        if (source_count == 0U) continue;
+
+        for (std::size_t column = 0; column < output_count; ++column) {
+            const auto source_index = std::min(
+                source_count - 1U,
+                (column * source_count) / output_count);
+            float peak = 0.0F;
+            for (std::size_t channel = 0; channel < channels; ++channel) {
+                const auto& envelope =
+                    level.peaks[source_index * channels + channel];
+                peak = std::max(peak, std::abs(envelope.minimum));
+                peak = std::max(peak, std::abs(envelope.maximum));
+            }
+            combined[column] = std::max(combined[column],
+                std::clamp(peak, 0.0F, 1.0F));
+        }
+    }
+
+    overview_ribbon_->setPeaks(std::move(combined));
 }
 
 void DesktopMainWindow::refreshTransport() {

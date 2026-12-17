@@ -524,6 +524,40 @@ TEST_CASE("WASAPI regression — Audio engine prepares processor with negotiated
     REQUIRE(engine.stop());
 }
 
+TEST_CASE("WASAPI regression — Audio engine accepts the actual stereo capture channel count negotiated from a mono request") {
+    using namespace vmsound::audio;
+
+    FakeAudioBackend backend;
+    backend.override_negotiated_config = true;
+    backend.negotiated_config_value = AudioDeviceConfig{48000.0, 128U, 2U, 2U};
+    DoublingProcessor processor;
+    AudioEngine engine(backend, processor);
+
+    const AudioDeviceConfig requested{48000.0, 512U, 1U, 2U};
+    REQUIRE(engine.start(requested));
+
+    REQUIRE(backend.received_config.input_channels == 1U);
+    REQUIRE(processor.prepared_config.input_channels == 2U);
+    REQUIRE(engine.active_config().input_channels == 2U);
+
+    std::array<float, 4U> input_left{0.10F, 0.20F, 0.30F, 0.40F};
+    std::array<float, 4U> input_right{0.15F, 0.25F, 0.35F, 0.45F};
+    std::array<float, 4U> output_left{};
+    std::array<float, 4U> output_right{};
+    const float* input_channels[]{input_left.data(), input_right.data()};
+    float* output_channels[]{output_left.data(), output_right.data()};
+    const AudioCallbackData callback_data{
+        input_channels, output_channels, 2U, 2U, 4U
+    };
+    backend.trigger(callback_data);
+
+    REQUIRE(output_left[0] == 0.20F);
+    REQUIRE(output_right[0] == 0.30F);
+    REQUIRE(output_left[3] == 0.80F);
+    REQUIRE(output_right[3] == 0.90F);
+    REQUIRE(engine.stop());
+}
+
 TEST_CASE("WASAPI regression — Audio engine rejects invalid negotiated configuration before processor preparation") {
     using namespace vmsound::audio;
 

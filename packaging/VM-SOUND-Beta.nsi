@@ -1,3 +1,4 @@
+# -*- coding: utf-8 -*-
 Unicode true
 RequestExecutionLevel admin
 SetCompressor /SOLID zlib

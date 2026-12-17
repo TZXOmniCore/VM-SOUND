@@ -1450,9 +1450,17 @@ struct WasapiRenderBackend::Impl final {
                 "Unsupported WASAPI capture format. Supported formats: Float32, PCM16, PCM24 and PCM32.");
             return false;
         }
-        if (resources.capture_channel_count != requested.input_channels) {
+        // Shared-mode WASAPI may return a closest-match format with a channel
+        // count different from the preferred request (for example, a stereo
+        // microphone endpoint when mono was requested). The negotiated count
+        // is published through negotiated_config() and is then used by the
+        // audio graph and recorder. Do not reject a valid mono/stereo format.
+        if (resources.capture_channel_count == 0U ||
+            resources.capture_channel_count > 2U) {
             report_initialization_failure(
-                "The WASAPI capture endpoint channel count differs from the requested input channels.");
+                "The WASAPI capture endpoint negotiated " +
+                    std::to_string(resources.capture_channel_count) +
+                    " input channels. VM SOUND currently supports mono or stereo capture (one or two channels).");
             return false;
         }
         const auto resampler_prepared = resources.capture_resampler.prepare(

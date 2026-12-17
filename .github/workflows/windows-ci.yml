@@ -94,7 +94,7 @@ jobs:
         run: |
           $stage = Join-Path $env:RUNNER_TEMP "VM-SOUND-Beta-0.1.5"
           $installer = Join-Path (Get-Location).Path "VM-SOUND-Beta-0.1.5-Windows-x64-Setup.exe"
-          & makensis "/DSTAGE_DIR=$stage" "/DOUTPUT_FILE=$installer" "packaging/VM-SOUND-Beta.nsi"
+          & makensis "/INPUTCHARSET" "UTF8" "/DSTAGE_DIR=$stage" "/DOUTPUT_FILE=$installer" "packaging/VM-SOUND-Beta.nsi"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path $installer)) { throw "NSIS did not produce the Setup executable." }
       - name: Upload Windows beta artifacts

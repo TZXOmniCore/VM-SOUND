@@ -27,6 +27,7 @@
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QFrame>
+#include <QFont>
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -1379,12 +1380,16 @@ void DesktopMainWindow::buildTransport(QWidget* parent) {
     outer->setContentsMargins(12, 8, 14, 8);
     outer->setSpacing(5);
 
-    auto* progress = new QProgressBar(parent);
-    progress->setObjectName("TransportProgress");
-    progress->setRange(0, 1000);
-    progress->setValue(0);
-    progress->setFixedHeight(3);
-    outer->addWidget(progress);
+    transport_progress_ = new QProgressBar(parent);
+    transport_progress_->setObjectName("TransportProgress");
+    transport_progress_->setRange(0, 1000);
+    transport_progress_->setValue(0);
+    transport_progress_->setTextVisible(false);
+    transport_progress_->setFixedHeight(2);
+    transport_progress_->setStyleSheet(QStringLiteral(
+        "QProgressBar#TransportProgress { border:0; background:transparent; }"
+        "QProgressBar#TransportProgress::chunk { background:#ffb547; border:0; }"));
+    outer->addWidget(transport_progress_);
 
     auto* row = new QHBoxLayout;
     row->setSpacing(12);
@@ -3382,6 +3387,22 @@ void DesktopMainWindow::refreshTransport() {
     const auto position = currentPlayheadFrame();
     const auto duration = projectDurationFrames(snapshot);
     const double sample_rate = std::max(1.0, static_cast<double>(snapshot.settings.sample_rate));
+    if (transport_progress_ != nullptr) {
+        const double fraction = duration > 0U
+            ? std::clamp(static_cast<double>(position) /
+                static_cast<double>(duration), 0.0, 1.0)
+            : 0.0;
+        transport_progress_->setValue(static_cast<int>(
+            std::lround(fraction * 1000.0)));
+    }
+    if (overview_ribbon_ != nullptr) {
+        const float fraction = duration > 0U
+            ? static_cast<float>(std::clamp(
+                static_cast<double>(position) / static_cast<double>(duration),
+                0.0, 1.0))
+            : 0.0F;
+        overview_ribbon_->setPlayheadFraction(fraction);
+    }
     transport_clock_->setText(
         fmtTime(static_cast<double>(position) / sample_rate));
     if (transport_total_) {

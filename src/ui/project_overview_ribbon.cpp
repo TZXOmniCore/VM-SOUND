@@ -54,6 +54,13 @@ void ProjectOverviewRibbon::setPeaks(std::vector<float> peaks) {
     update();
 }
 
+void ProjectOverviewRibbon::setPlayheadFraction(float fraction) {
+    const float clamped = std::clamp(fraction, 0.0F, 1.0F);
+    if (std::abs(clamped - playhead_fraction_) < 0.001F) return;
+    playhead_fraction_ = clamped;
+    update();
+}
+
 void ProjectOverviewRibbon::paintEvent(QPaintEvent* event) {
     Q_UNUSED(event);
 
@@ -93,6 +100,15 @@ void ProjectOverviewRibbon::paintEvent(QPaintEvent* event) {
         painter.setPen(QPen(envelopeColor(peak), 1));
         painter.drawLine(x, center - half_height, x, center + half_height);
     }
+
+    const int playhead_x = std::clamp(
+        static_cast<int>(std::lround(
+            static_cast<double>(playhead_fraction_) * (view_width - 1))),
+        0, view_width - 1);
+    painter.setPen(QPen(QColor(255, 181, 71, 90), 4));
+    painter.drawLine(playhead_x, 0, playhead_x, view_height);
+    painter.setPen(QPen(QColor("#fff1d6"), 1));
+    painter.drawLine(playhead_x, 0, playhead_x, view_height);
 }
 
 } // namespace vmsound::ui

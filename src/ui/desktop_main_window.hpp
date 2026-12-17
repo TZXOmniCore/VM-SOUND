@@ -144,6 +144,7 @@ private:
     QLabel* transport_total_{nullptr};
     QLabel* transport_state_{nullptr};
     QLabel* output_peak_{nullptr};
+    QProgressBar* transport_progress_{nullptr};
     QProgressBar* master_left_{nullptr};
     QProgressBar* master_right_{nullptr};
     QPushButton* play_button_{nullptr};

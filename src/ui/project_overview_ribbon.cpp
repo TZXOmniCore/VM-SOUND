@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <utility>
 
 namespace vmsound::ui {
@@ -27,11 +28,11 @@ namespace {
 }
 
 [[nodiscard]] QColor envelopeColor(float amplitude) {
-    constexpr QColor dark("#243746");
-    constexpr QColor blue("#5ba8ff");
-    constexpr QColor ember("#ff7a45");
-    constexpr QColor amber("#ffb547");
-    constexpr QColor hot("#fff1d6");
+    const QColor dark("#243746");
+    const QColor blue("#5ba8ff");
+    const QColor ember("#ff7a45");
+    const QColor amber("#ffb547");
+    const QColor hot("#fff1d6");
 
     const float value = std::clamp(amplitude, 0.0F, 1.0F);
     if (value < 0.42F) return blend(dark, blue, value / 0.42F);

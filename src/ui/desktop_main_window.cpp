@@ -26,6 +26,9 @@
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QIcon>
+#include <QPen>
+#include <QPixmap>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
@@ -199,6 +202,90 @@ protected:
         for (const auto& bar : bars) painter.drawRoundedRect(bar, radius, radius);
     }
 };
+
+[[nodiscard]] QPixmap renderNavigationGlyph(
+    std::size_t index, const QColor& color) {
+    QPixmap image(48, 48);
+    image.fill(Qt::transparent);
+
+    QPainter painter(&image);
+    painter.setRenderHint(QPainter::Antialiasing, true);
+    painter.scale(2.0, 2.0);
+    painter.setPen(QPen(color, 1.7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter.setBrush(Qt::NoBrush);
+
+    switch (index) {
+    case 0U: // Projeto: casa
+        painter.drawLine(QPointF(3.5, 10.5), QPointF(12.0, 3.5));
+        painter.drawLine(QPointF(12.0, 3.5), QPointF(20.5, 10.5));
+        painter.drawRoundedRect(QRectF(5.5, 10.0, 13.0, 10.0), 1.2, 1.2);
+        painter.drawLine(QPointF(10.0, 20.0), QPointF(10.0, 14.5));
+        painter.drawLine(QPointF(14.0, 20.0), QPointF(14.0, 14.5));
+        break;
+    case 1U: // Editor: trilhas e cursor
+        painter.drawLine(3.5, 6.5, 20.5, 6.5);
+        painter.drawLine(3.5, 12.0, 20.5, 12.0);
+        painter.drawLine(3.5, 17.5, 20.5, 17.5);
+        painter.drawRoundedRect(QRectF(6.0, 4.0, 3.0, 5.0), 1.0, 1.0);
+        painter.drawRoundedRect(QRectF(13.0, 9.5, 3.0, 5.0), 1.0, 1.0);
+        painter.drawLine(18.5, 3.5, 18.5, 20.5);
+        break;
+    case 2U: // Mixer: três faders
+        painter.drawLine(5.0, 3.5, 5.0, 20.5);
+        painter.drawLine(12.0, 3.5, 12.0, 20.5);
+        painter.drawLine(19.0, 3.5, 19.0, 20.5);
+        painter.drawRoundedRect(QRectF(3.0, 7.0, 4.0, 3.5), 1.4, 1.4);
+        painter.drawRoundedRect(QRectF(10.0, 14.0, 4.0, 3.5), 1.4, 1.4);
+        painter.drawRoundedRect(QRectF(17.0, 5.0, 4.0, 3.5), 1.4, 1.4);
+        break;
+    case 3U: // Mídia: pasta
+        painter.drawLine(3.5, 7.0, 9.5, 7.0);
+        painter.drawLine(9.5, 7.0, 11.5, 9.5);
+        painter.drawLine(11.5, 9.5, 20.5, 9.5);
+        painter.drawRoundedRect(QRectF(3.5, 8.0, 17.0, 11.5), 1.5, 1.5);
+        break;
+    case 4U: // Efeitos: controles deslizantes
+        painter.drawLine(3.5, 6.0, 20.5, 6.0);
+        painter.drawLine(3.5, 12.0, 20.5, 12.0);
+        painter.drawLine(3.5, 18.0, 20.5, 18.0);
+        painter.drawEllipse(QPointF(8.0, 6.0), 2.0, 2.0);
+        painter.drawEllipse(QPointF(15.0, 12.0), 2.0, 2.0);
+        painter.drawEllipse(QPointF(10.0, 18.0), 2.0, 2.0);
+        break;
+    case 5U: // Exportar: seta para fora
+        painter.drawLine(12.0, 14.5, 12.0, 3.5);
+        painter.drawLine(7.5, 8.0, 12.0, 3.5);
+        painter.drawLine(12.0, 3.5, 16.5, 8.0);
+        painter.drawLine(4.0, 14.0, 4.0, 20.5);
+        painter.drawLine(4.0, 20.5, 20.0, 20.5);
+        painter.drawLine(20.0, 20.5, 20.0, 14.0);
+        break;
+    default: // Motor: engrenagem simplificada
+        painter.drawEllipse(QPointF(12.0, 12.0), 4.3, 4.3);
+        painter.drawEllipse(QPointF(12.0, 12.0), 1.5, 1.5);
+        for (int spoke = 0; spoke < 8; ++spoke) {
+            const double angle = static_cast<double>(spoke) * 0.7853981633974483;
+            const QPointF inner(12.0 + std::cos(angle) * 5.2,
+                                12.0 + std::sin(angle) * 5.2);
+            const QPointF outer(12.0 + std::cos(angle) * 8.0,
+                                12.0 + std::sin(angle) * 8.0);
+            painter.drawLine(inner, outer);
+        }
+        break;
+    }
+    return image;
+}
+
+[[nodiscard]] QIcon makeNavigationIcon(std::size_t index) {
+    QIcon icon;
+    icon.addPixmap(
+        renderNavigationGlyph(index, QColor("#a4a4ad")),
+        QIcon::Normal, QIcon::Off);
+    icon.addPixmap(
+        renderNavigationGlyph(index, QColor("#ffb547")),
+        QIcon::Selected, QIcon::On);
+    return icon;
+}
 
 class TimelineCanvas final : public QWidget {
 public:
@@ -848,11 +935,6 @@ void DesktopMainWindow::buildNavigation(QWidget* parent) {
         QStringLiteral("Projeto"), QStringLiteral("Editor"), QStringLiteral("Mixer"),
         QStringLiteral("Mídia"), QStringLiteral("Efeitos"), QStringLiteral("Exportar"),
         QStringLiteral("Motor")
-    };
-    const std::array<QString, 7> icons{
-        QStringLiteral("⌂"), QStringLiteral("▤"), QStringLiteral("☷"),
-        QStringLiteral("▧"), QStringLiteral("◈"), QStringLiteral("⇧"),
-        QStringLiteral("⚙")
     };
     for (std::size_t index = 0; index < labels.size(); ++index) {
         auto* button = new QToolButton(parent);

@@ -14,6 +14,7 @@
 #include <QAbstractItemView>
 #include <QDateTime>
 #include <QDragEnterEvent>
+#include <QDragMoveEvent>
 #include <QDragLeaveEvent>
 #include <QDropEvent>
 #include <QMimeData>
@@ -38,10 +39,12 @@
 #include <QMessageBox>
 #include <QPainter>
 #include <QProgressBar>
+#include <QStyle>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSlider>
+#include <QStringList>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QTableWidget>

@@ -13,6 +13,10 @@
 #include <QAbstractSpinBox>
 #include <QAbstractItemView>
 #include <QDateTime>
+#include <QDragEnterEvent>
+#include <QDragLeaveEvent>
+#include <QDropEvent>
+#include <QMimeData>
 #include <QDial>
 #include <QLinearGradient>
 #include <QMouseEvent>
@@ -286,6 +290,101 @@ protected:
         QIcon::Selected, QIcon::On);
     return icon;
 }
+
+class AudioImportDropZone final : public QFrame {
+public:
+    explicit AudioImportDropZone(QWidget* parent = nullptr)
+        : QFrame(parent) {
+        setAcceptDrops(true);
+        setProperty("dragActive", false);
+    }
+
+    std::function<void(const std::vector<std::filesystem::path>&)> onFilesDropped;
+
+protected:
+    void dragEnterEvent(QDragEnterEvent* event) override {
+        if (event->mimeData() == nullptr || !event->mimeData()->hasUrls()) {
+            event->ignore();
+            return;
+        }
+        setDragActive(true);
+        event->acceptProposedAction();
+    }
+
+    void dragMoveEvent(QDragMoveEvent* event) override {
+        if (event->mimeData() != nullptr && event->mimeData()->hasUrls()) {
+            event->acceptProposedAction();
+            return;
+        }
+        event->ignore();
+    }
+
+    void dragLeaveEvent(QDragLeaveEvent* event) override {
+        setDragActive(false);
+        event->accept();
+    }
+
+    void dropEvent(QDropEvent* event) override {
+        setDragActive(false);
+        if (event->mimeData() == nullptr || !event->mimeData()->hasUrls()) {
+            event->ignore();
+            return;
+        }
+
+        std::vector<std::filesystem::path> files;
+        const auto urls = event->mimeData()->urls();
+        files.reserve(static_cast<std::size_t>(urls.size()));
+        for (const auto& url : urls) {
+            if (!url.isLocalFile()) continue;
+            const auto local_path = url.toLocalFile();
+            if (local_path.isEmpty()) continue;
+            files.emplace_back(local_path.toStdWString());
+        }
+
+        if (files.empty()) {
+            event->ignore();
+            return;
+        }
+        event->acceptProposedAction();
+        if (onFilesDropped) onFilesDropped(files);
+    }
+
+private:
+    void setDragActive(bool active) {
+        setProperty("dragActive", active);
+        if (style() != nullptr) {
+            style()->unpolish(this);
+            style()->polish(this);
+        }
+        update();
+    }
+};
+
+class MediaWaveGlyph final : public QWidget {
+public:
+    explicit MediaWaveGlyph(QWidget* parent = nullptr) : QWidget(parent) {
+        setFixedSize(34, 34);
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+    }
+
+protected:
+    void paintEvent(QPaintEvent* event) override {
+        Q_UNUSED(event);
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        painter.setPen(QPen(QColor("#ffb547"), 2.2, Qt::SolidLine,
+            Qt::RoundCap, Qt::RoundJoin));
+        constexpr std::array<int, 9> heights{8, 15, 23, 12, 27, 17, 10, 20, 8};
+        const int center = height() / 2;
+        const int left = 4;
+        const int step = 3;
+        for (std::size_t i = 0; i < heights.size(); ++i) {
+            const int x = left + static_cast<int>(i) * step;
+            const int half = heights[i] / 2;
+            painter.drawLine(x, center - half, x, center + half);
+        }
+    }
+};
 
 class TimelineCanvas final : public QWidget {
 public:
@@ -1451,48 +1550,162 @@ QWidget* DesktopMainWindow::buildEditorPage() {
 }
 
 QWidget* DesktopMainWindow::buildMediaPage() {
+    const auto snapshot = projectSnapshot();
+
     auto* page = new QWidget;
     auto* outer = new QVBoxLayout(page);
     outer->setContentsMargins(0, 0, 0, 0);
     outer->setSpacing(0);
     outer->addWidget(makeHeading(
-        QStringLiteral("Biblioteca de mídia"),
-        QStringLiteral("Os arquivos originais permanecem nos formatos em que foram importados. O projeto guarda as referências e os dados de edição.")));
+        QStringLiteral("Mídia"),
+        QStringLiteral("Importe WAV, AIFF, MP3, AAC, M4A, WMA, FLAC e contêineres compatíveis reconhecidos pelo Windows Media Foundation. A disponibilidade de FLAC e alguns codecs depende dos componentes do Windows instalados.")));
 
-    auto* actions = new QHBoxLayout;
-    actions->setContentsMargins(34, 0, 34, 12);
-    auto* import = makeButton(QStringLiteral("Importar áudio"), true);
-    actions->addWidget(import);
-    actions->addStretch(1);
-    outer->addLayout(actions);
+    auto* dropzone = new AudioImportDropZone(page);
+    dropzone->setObjectName("MediaDropzone");
+    dropzone->setMinimumHeight(92);
+    dropzone->setStyleSheet(QStringLiteral(
+        "QFrame#MediaDropzone {"
+        "background:transparent;"
+        "border:1px dashed rgba(255,255,255,.20);"
+        "border-radius:6px;"
+        "}"
+        "QFrame#MediaDropzone[dragActive=\"true\"] {"
+        "background:rgba(255,181,71,.06);"
+        "border:1px dashed #ffb547;"
+        "}"));
+
+    auto* drop_layout = new QHBoxLayout(dropzone);
+    drop_layout->setContentsMargins(22, 16, 22, 16);
+    drop_layout->setSpacing(14);
+    drop_layout->addWidget(new MediaWaveGlyph(dropzone));
+
+    auto* drop_text = new QWidget(dropzone);
+    auto* drop_text_layout = new QVBoxLayout(drop_text);
+    drop_text_layout->setContentsMargins(0, 0, 0, 0);
+    drop_text_layout->setSpacing(3);
+    auto* drop_title = new QLabel(QStringLiteral("Importe um arquivo de áudio"), drop_text);
+    drop_title->setStyleSheet("font-weight:650;color:#ededf0;");
+    auto* drop_description = new QLabel(
+        QStringLiteral("Os arquivos importados são copiados para a pasta de mídia e decodificados pelo motor nativo. Arraste arquivos do Explorador do Windows para esta área."),
+        drop_text);
+    drop_description->setObjectName("Muted");
+    drop_description->setWordWrap(true);
+    drop_text_layout->addWidget(drop_title);
+    drop_text_layout->addWidget(drop_description);
+    drop_layout->addWidget(drop_text, 1);
+
+    auto* import = makeButton(QStringLiteral("Importar áudio"), true, dropzone);
+    drop_layout->addWidget(import, 0, Qt::AlignVCenter);
     connect(import, &QPushButton::clicked, this, [this] { importAudio(); });
+    dropzone->onFilesDropped = [this](const std::vector<std::filesystem::path>& files) {
+        for (const auto& path : files) {
+            importAudioPath(path);
+        }
+    };
 
-    auto* table = new QTableWidget(page);
-    table->setColumnCount(5);
-    table->setHorizontalHeaderLabels({
-        QStringLiteral("Arquivo"), QStringLiteral("Caminho no projeto"),
-        QStringLiteral("Duração"), QStringLiteral("Canais"), QStringLiteral("Taxa original")
-    });
-    table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
-    table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
-    table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
-    table->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
-    table->horizontalHeader()->setSectionResizeMode(4, QHeaderView::ResizeToContents);
-    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    table->setSelectionBehavior(QAbstractItemView::SelectRows);
-    const auto snapshot = projectSnapshot();
-    table->setRowCount(static_cast<int>(snapshot.assets.size()));
-    for (std::size_t index = 0; index < snapshot.assets.size(); ++index) {
-        const auto& asset = snapshot.assets[index];
-        const auto filename = std::filesystem::path(asset.relative_path).filename().string();
-        table->setItem(static_cast<int>(index), 0, new QTableWidgetItem(qstr(filename)));
-        table->setItem(static_cast<int>(index), 1, new QTableWidgetItem(qstr(asset.relative_path)));
-        table->setItem(static_cast<int>(index), 2, new QTableWidgetItem(fmtTime(asset.duration_seconds)));
-        table->setItem(static_cast<int>(index), 3, new QTableWidgetItem(
-            asset.channels == 1U ? "Mono" : asset.channels == 2U ? "Estéreo" : QString::number(asset.channels)));
-        table->setItem(static_cast<int>(index), 4, new QTableWidgetItem(QString("%1 Hz").arg(asset.source_sample_rate)));
+    auto* drop_spacing = new QWidget(page);
+    drop_spacing->setFixedHeight(18);
+    auto* drop_container = new QWidget(page);
+    auto* drop_container_layout = new QHBoxLayout(drop_container);
+    drop_container_layout->setContentsMargins(34, 0, 34, 0);
+    drop_container_layout->setSpacing(0);
+    drop_container_layout->addWidget(dropzone);
+    outer->addWidget(drop_spacing);
+    outer->addWidget(drop_container);
+
+    auto* table_scroll = new QScrollArea(page);
+    table_scroll->setWidgetResizable(true);
+    table_scroll->setFrameShape(QFrame::NoFrame);
+    table_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+
+    auto* table_host = new QWidget;
+    auto* table_layout = new QVBoxLayout(table_host);
+    table_layout->setContentsMargins(34, 12, 34, 34);
+    table_layout->setSpacing(0);
+
+    if (snapshot.assets.empty()) {
+        auto* empty = new QLabel(
+            QStringLiteral("Nenhuma mídia no projeto ainda."), table_host);
+        empty->setObjectName("Muted");
+        empty->setStyleSheet("color:#8a8a93;padding-top:22px;");
+        table_layout->addWidget(empty);
+        table_layout->addStretch(1);
+    } else {
+        auto* table = new QTableWidget(table_host);
+        table->setObjectName("MediaLibraryTable");
+        table->setColumnCount(6);
+        table->setHorizontalHeaderLabels({
+            QStringLiteral("Arquivo"),
+            QStringLiteral("Usado em"),
+            QStringLiteral("Duração"),
+            QStringLiteral("Canais"),
+            QStringLiteral("Taxa"),
+            QStringLiteral("Situação")
+        });
+        table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+        table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+        for (int column = 2; column < 6; ++column) {
+            table->horizontalHeader()->setSectionResizeMode(
+                column, QHeaderView::ResizeToContents);
+        }
+        table->verticalHeader()->setVisible(false);
+        table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        table->setSelectionBehavior(QAbstractItemView::SelectRows);
+        table->setSelectionMode(QAbstractItemView::SingleSelection);
+        table->setShowGrid(false);
+        table->setAlternatingRowColors(false);
+        table->setWordWrap(false);
+        table->setMinimumHeight(190);
+        table->setRowCount(static_cast<int>(snapshot.assets.size()));
+
+        for (std::size_t index = 0; index < snapshot.assets.size(); ++index) {
+            const auto& asset = snapshot.assets[index];
+            const auto filename = std::filesystem::path(
+                asset.relative_path).filename().string();
+
+            std::vector<std::string> users;
+            for (const auto& track : snapshot.tracks) {
+                const bool used = std::any_of(
+                    track.regions.begin(), track.regions.end(),
+                    [&asset](const auto& region) {
+                        return region.asset_id == asset.id;
+                    });
+                if (used) users.push_back(track.name);
+            }
+
+            const auto row = static_cast<int>(index);
+            auto* file_item = new QTableWidgetItem(qstr(filename));
+            file_item->setToolTip(qstr(asset.relative_path));
+            table->setItem(row, 0, file_item);
+
+            QString used_text = QStringLiteral("Nenhuma faixa");
+            if (!users.empty()) {
+                QStringList names;
+                names.reserve(static_cast<qsizetype>(users.size()));
+                for (const auto& name : users) names.push_back(qstr(name));
+                used_text = names.join(QStringLiteral(", "));
+            }
+            table->setItem(row, 1, new QTableWidgetItem(used_text));
+            table->setItem(row, 2, new QTableWidgetItem(fmtTime(asset.duration_seconds)));
+            table->setItem(row, 3, new QTableWidgetItem(
+                asset.channels == 1U ? QStringLiteral("Mono")
+                : asset.channels == 2U ? QStringLiteral("Estéreo")
+                : QString("%1 canais").arg(asset.channels)));
+            table->setItem(row, 4, new QTableWidgetItem(
+                QString("%1 Hz").arg(asset.source_sample_rate)));
+
+            auto* status = new QTableWidgetItem(QStringLiteral("Carregado pelo motor"));
+            status->setForeground(QColor("#35c9b8"));
+            table->setItem(row, 5, status);
+            table->setRowHeight(row, 42);
+        }
+
+        table_layout->addWidget(table);
+        table_layout->addStretch(1);
     }
-    outer->addWidget(table, 1);
+
+    table_scroll->setWidget(table_host);
+    outer->addWidget(table_scroll, 1);
     return page;
 }
 

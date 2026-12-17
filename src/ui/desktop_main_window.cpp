@@ -1972,9 +1972,9 @@ void DesktopMainWindow::openProject() {
         QStringLiteral("Projetos VM SOUND (*.vmsproj *.json);;Áudio (*.wav *.mp3 *.flac *.aif *.aiff *.m4a *.aac *.wma *.ogg *.opus);;Todos os arquivos (*.*)"));
     if (file.isEmpty()) return;
     const auto path = std::filesystem::path(file.toStdWString());
-    const auto extension = path.extension().wstring();
-    if (extension == L".vmsproj" || extension == L".VMSPROJ" ||
-        extension == L".json" || extension == L".JSON") {
+    const auto extension = QString::fromStdWString(path.extension().wstring()).toLower();
+    if (extension == QStringLiteral(".vmsproj") ||
+        extension == QStringLiteral(".json")) {
         if (application_->is_recording()) {
             QMessageBox::warning(this, QStringLiteral("Gravação ativa"),
                 QStringLiteral("Finalize a gravação antes de abrir outro projeto."));

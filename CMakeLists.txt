@@ -72,6 +72,7 @@ if(WIN32)
 
     qt_add_executable(vmsound WIN32
         src/ui/native_main.cpp
+        resources/vmsound.rc
         src/ui/desktop_main_window.cpp
         src/ui/desktop_main_window.hpp
     )

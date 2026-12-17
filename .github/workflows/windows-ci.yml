@@ -57,6 +57,7 @@ jobs:
           $stage = Join-Path $env:RUNNER_TEMP "VM-SOUND-Beta-0.1.5"
           New-Item -ItemType Directory -Path $stage -Force | Out-Null
           Copy-Item "build/Release/vmsound.exe" $stage
+          Copy-Item "resources/vmsound.ico" (Join-Path $stage "vmsound.ico")
 
           $qtBin = Join-Path $env:QT_ROOT_DIR "bin"
           $env:PATH = "$qtBin;$env:PATH"

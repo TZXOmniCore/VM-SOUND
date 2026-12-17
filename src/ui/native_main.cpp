@@ -6,6 +6,7 @@
 #include "projects/project_store.hpp"
 
 #include <QApplication>
+#include <QIcon>
 #include <QMessageBox>
 #include <QCoreApplication>
 
@@ -69,6 +70,7 @@ int main(int argc, char* argv[]) {
         QCoreApplication::setOrganizationDomain(QStringLiteral("tzxomnicore.local"));
         QCoreApplication::setApplicationName(QStringLiteral("VM SOUND"));
         QCoreApplication::setApplicationVersion(QStringLiteral("0.1.5"));
+        QApplication::setWindowIcon(QIcon(QCoreApplication::applicationDirPath() + QStringLiteral("/vmsound.ico")));
 
         const auto project_path = localAppDataPath() /
             L"VM SOUND" / L"Projects" / L"VM SOUND 0.1.5.vmsproj";

@@ -9,6 +9,9 @@ ShowUninstDetails show
 
 !include "MUI2.nsh"
 
+!define MUI_ICON "${STAGE_DIR}\\vmsound.ico"
+!define MUI_UNICON "${STAGE_DIR}\\vmsound.ico"
+
 !ifndef STAGE_DIR
   !error "STAGE_DIR must point to the staged native application files."
 !endif

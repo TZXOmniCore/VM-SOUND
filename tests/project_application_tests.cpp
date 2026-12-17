@@ -48,6 +48,11 @@ public:
 
     [[nodiscard]] vmsound::core::Result<void> stop() override {
         running_ = false;
+        if (runtime_failed_) {
+            return vmsound::core::Result<void>::failure(
+                vmsound::core::ErrorCode::Backend,
+                "simulated asynchronous backend failure");
+        }
         return vmsound::core::Result<void>::success();
     }
 

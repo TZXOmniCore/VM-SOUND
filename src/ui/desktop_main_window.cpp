@@ -2072,6 +2072,9 @@ QWidget* DesktopMainWindow::buildEffectsPage() {
     auto* eq_curve = new EqResponseCanvas(eq);
     eq_curve->setData(selected.equalizer_bands, snapshot.settings.sample_rate);
     eq_layout->addWidget(eq_curve);
+    auto band_state = std::make_shared<std::array<
+        projects::ProjectEqualizerBandSettings,
+        projects::kProjectEqualizerBandCount>>(selected.equalizer_bands);
     auto* eq_table = new QTableWidget(8, 4, eq);
     eq_table->setHorizontalHeaderLabels({
         QStringLiteral("Ativa"), QStringLiteral("Frequência (Hz)"),
@@ -2093,8 +2096,8 @@ QWidget* DesktopMainWindow::buildEffectsPage() {
         eq_table->setCellWidget(static_cast<int>(index), 2, gain);
         eq_table->setCellWidget(static_cast<int>(index), 3, q);
         auto commit_band = [this, id = selected.id, index, enabled, frequency,
-            gain, q, eq_curve, bands = selected.equalizer_bands,
-            sample_rate = snapshot.settings.sample_rate]() mutable {
+            gain, q, eq_curve, band_state,
+            sample_rate = snapshot.settings.sample_rate] {
             const audio::ParametricEqBandSettings settings{
                 enabled->isChecked(),
                 static_cast<float>(frequency->value()),
@@ -2105,10 +2108,10 @@ QWidget* DesktopMainWindow::buildEffectsPage() {
             if (!changed) {
                 showFailure(QStringLiteral("Equalizador"), changed.error().message);
             } else {
-                bands[index] = {
+                (*band_state)[index] = {
                     settings.enabled, settings.frequency_hz,
                     settings.gain_db, settings.q};
-                eq_curve->setData(bands, sample_rate);
+                eq_curve->setData(*band_state, sample_rate);
                 saveProject();
             }
         };

@@ -6,6 +6,8 @@
 #include <QMainWindow>
 #include <QTimer>
 
+#include <array>
+
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -32,6 +34,7 @@ namespace vmsound::ui {
 
 class TimelineCanvas;
 class ProjectOverviewRibbon;
+class TrackLevelMeter;
 
 class DesktopMainWindow final : public QMainWindow {
 public:
@@ -151,6 +154,7 @@ private:
     QScrollArea* timeline_scroll_{nullptr};
     TimelineCanvas* timeline_{nullptr};
     ProjectOverviewRibbon* overview_ribbon_{nullptr};
+    std::unordered_map<std::string, std::array<TrackLevelMeter*, 2>> track_meters_;
     QTimer refresh_timer_;
 };
 

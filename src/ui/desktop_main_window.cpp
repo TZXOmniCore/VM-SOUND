@@ -389,6 +389,53 @@ protected:
     }
 };
 
+class TrackLevelMeter final : public QWidget {
+public:
+    explicit TrackLevelMeter(QWidget* parent = nullptr) : QWidget(parent) {
+        setFixedWidth(8);
+        setMinimumHeight(112);
+        setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
+        setAttribute(Qt::WA_OpaquePaintEvent, true);
+    }
+
+    void setLevel(float level) {
+        const float normalized = std::isfinite(level)
+            ? std::clamp(level, 0.0F, 1.0F)
+            : 0.0F;
+        if (std::abs(normalized - level_) < 0.002F) return;
+        level_ = normalized;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent* event) override {
+        Q_UNUSED(event);
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, false);
+        painter.fillRect(rect(), QColor("#070708"));
+
+        const int filled_height = static_cast<int>(
+            std::lround(static_cast<double>(height()) * level_));
+        if (filled_height <= 0) return;
+
+        QLinearGradient gradient(0.0, height(), 0.0, 0.0);
+        gradient.setColorAt(0.0, QColor("#35c9b8"));
+        gradient.setColorAt(0.52, QColor("#35c9b8"));
+        gradient.setColorAt(0.76, QColor("#ffb547"));
+        gradient.setColorAt(0.90, QColor("#ff7a45"));
+        gradient.setColorAt(1.0, QColor("#ff4d5e"));
+        painter.fillRect(QRect(0, height() - filled_height, width(), filled_height), gradient);
+
+        painter.setPen(QPen(QColor(7, 6, 13, 190), 1));
+        for (int y = height() - 4; y > 0; y -= 4) {
+            painter.drawLine(0, y, width(), y);
+        }
+    }
+
+private:
+    float level_{0.0F};
+};
+
 class TimelineCanvas final : public QWidget {
 public:
     explicit TimelineCanvas(QWidget* parent = nullptr) : QWidget(parent) {
@@ -1386,6 +1433,7 @@ QWidget* DesktopMainWindow::buildEditorPage() {
     strips->setSpacing(6);
 
     const auto snapshot = projectSnapshot();
+    track_meters_.clear();
     for (const auto& track : snapshot.tracks) {
         auto* strip = new QFrame(mixer_content);
         strip->setObjectName("PanelCard");
@@ -1419,14 +1467,28 @@ QWidget* DesktopMainWindow::buildEditorPage() {
         });
 
         auto* fader_row = new QHBoxLayout;
+        fader_row->setSpacing(6);
         auto* fader = new QSlider(Qt::Vertical, strip);
         fader->setRange(-9000, 1200);
         fader->setValue(static_cast<int>(std::round(track.gain_db * 100.0F)));
         fader->setMinimumHeight(112);
         auto* gain = new QLabel(dbText(track.gain_db), strip);
         gain->setAlignment(Qt::AlignCenter);
+
+        auto* meter_pair = new QWidget(strip);
+        auto* meter_layout = new QHBoxLayout(meter_pair);
+        meter_layout->setContentsMargins(0, 0, 0, 0);
+        meter_layout->setSpacing(3);
+        auto* meter_left = new TrackLevelMeter(meter_pair);
+        auto* meter_right = new TrackLevelMeter(meter_pair);
+        meter_layout->addWidget(meter_left);
+        meter_layout->addWidget(meter_right);
+        track_meters_.insert_or_assign(
+            track.id, std::array<TrackLevelMeter*, 2>{meter_left, meter_right});
+
         fader_row->addStretch(1);
         fader_row->addWidget(fader);
+        fader_row->addWidget(meter_pair);
         fader_row->addWidget(gain);
         fader_row->addStretch(1);
         strip_layout->addLayout(fader_row, 1);
@@ -3082,6 +3144,14 @@ void DesktopMainWindow::refreshTransport() {
     play_button_->setText(playing ? QStringLiteral("Ⅱ") : QStringLiteral("▶"));
     record_button_->setText(application_->is_recording() ? QStringLiteral("■") : QStringLiteral("●"));
     record_button_->setEnabled(capture_available_ || application_->is_recording());
+
+    for (const auto& track : snapshot.tracks) {
+        const auto meters = track_meters_.find(track.id);
+        if (meters == track_meters_.end()) continue;
+        const float track_peak = application_->track_peak_level(track.id).value_or(0.0F);
+        meters->second[0]->setLevel(track_peak);
+        meters->second[1]->setLevel(track_peak);
+    }
 
     const float peak = application_->master_peak_level().value_or(0.0F);
     const float rms = application_->master_rms_level().value_or(0.0F);

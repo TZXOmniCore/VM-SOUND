@@ -36,6 +36,8 @@ public:
         void* user_data) override {
         callback_ = callback;
         user_data_ = user_data;
+        runtime_failed_ = false;
+        runtime_failure_kind_ = vmsound::audio::AudioBackendFailureKind::None;
         return vmsound::core::Result<void>::success();
     }
 
@@ -53,6 +55,20 @@ public:
         running_ = false;
     }
 
+    [[nodiscard]] bool has_runtime_error() const noexcept override {
+        return runtime_failed_;
+    }
+
+    [[nodiscard]] vmsound::audio::AudioBackendFailureKind
+    runtime_failure_kind() const noexcept override {
+        return runtime_failure_kind_;
+    }
+
+    void simulate_runtime_failure() noexcept {
+        runtime_failed_ = true;
+        runtime_failure_kind_ = vmsound::audio::AudioBackendFailureKind::Other;
+    }
+
     void render(const vmsound::audio::AudioCallbackData& data) noexcept {
         if (running_ && callback_ != nullptr) callback_(user_data_, data);
     }
@@ -61,6 +77,9 @@ private:
     vmsound::audio::AudioCallback callback_{nullptr};
     void* user_data_{nullptr};
     bool running_{false};
+    bool runtime_failed_{false};
+    vmsound::audio::AudioBackendFailureKind runtime_failure_kind_{
+        vmsound::audio::AudioBackendFailureKind::None};
 };
 
 void append_tag(std::vector<std::uint8_t>& bytes, const char* tag) {
@@ -215,6 +234,40 @@ struct TemporaryProject final {
 };
 
 } // namespace
+
+TEST_CASE("AudioApplication reconciles a failed audio runtime before restarting") {
+    TemporaryProject temporary;
+    const auto project_file = temporary.create_project_file();
+
+    auto backend = std::make_unique<TestAudioBackend>();
+    auto* backend_view = backend.get();
+    auto opened = vmsound::app::AudioApplication::create_for_project(
+        std::move(backend),
+        project_file,
+        vmsound::audio::AudioDeviceConfig{48000.0, 16U, 0U, 2U});
+
+    REQUIRE(opened);
+    auto application = std::move(opened).value();
+
+    REQUIRE(application->start());
+    REQUIRE(application->state() == vmsound::core::ApplicationState::Running);
+    REQUIRE(application->audio_state() == vmsound::audio::AudioEngineState::Running);
+
+    // Simulate an asynchronous WASAPI failure. The engine reports Failed but
+    // the core Application still owns the active service lifecycle.
+    backend_view->simulate_runtime_failure();
+    REQUIRE(application->audio_state() == vmsound::audio::AudioEngineState::Failed);
+    REQUIRE(application->state() == vmsound::core::ApplicationState::Running);
+
+    // start() must stop/reconcile the previous lifecycle before restarting.
+    REQUIRE(application->start());
+    REQUIRE(application->state() == vmsound::core::ApplicationState::Running);
+    REQUIRE(application->audio_state() == vmsound::audio::AudioEngineState::Running);
+
+    REQUIRE(application->stop());
+    REQUIRE(application->state() == vmsound::core::ApplicationState::Stopped);
+    REQUIRE(application->audio_state() == vmsound::audio::AudioEngineState::Stopped);
+}
 
 TEST_CASE("AudioApplication opens a project and routes timeline transport to the audio graph") {
     TemporaryProject temporary;

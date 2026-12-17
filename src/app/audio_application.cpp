@@ -287,6 +287,27 @@ AudioApplication::~AudioApplication() {
 }
 
 core::Result<void> AudioApplication::start() {
+    // AudioEngine can report Failed after an asynchronous WASAPI runtime error
+    // while core::Application still owns a Running service lifecycle. UI callers
+    // correctly consult audio_state(), so reconcile the outer lifecycle before
+    // attempting another start instead of returning the stale "start from
+    // stopped state" error.
+    if (application_.state() == core::ApplicationState::Running &&
+        audio_state() != audio::AudioEngineState::Running) {
+        const auto stopped = application_.stop();
+
+        // AudioEngine::stop() always closes the callback gate, shuts down the
+        // backend and publishes Stopped, even when the backend reports a stop
+        // error. A restart is safe only after both lifecycle layers agree.
+        if (application_.state() != core::ApplicationState::Stopped ||
+            audio_state() != audio::AudioEngineState::Stopped) {
+            if (!stopped) return stopped;
+            return core::Result<void>::failure(
+                core::ErrorCode::InvalidState,
+                "The previous audio session could not be fully stopped; restart was cancelled.");
+        }
+    }
+
     return application_.start();
 }
 

@@ -294,11 +294,17 @@ core::Result<void> AudioApplication::start() {
     // stopped state" error.
     if (application_.state() == core::ApplicationState::Running &&
         audio_state() != audio::AudioEngineState::Running) {
-        const auto stopped = application_.stop();
+        const bool recording_was_active = is_recording();
 
-        // AudioEngine::stop() always closes the callback gate, shuts down the
-        // backend and publishes Stopped, even when the backend reports a stop
-        // error. A restart is safe only after both lifecycle layers agree.
+        // Use the public stop path so a failed runtime also detaches and
+        // finalizes an active recorder before the graph/backend is restarted.
+        const auto stopped = stop();
+
+        // A failed take must be reported and must not be silently followed by
+        // a fresh session. For non-recording sessions, a backend stop error is
+        // recoverable only when both lifecycle layers reached Stopped.
+        if (recording_was_active && !stopped) return stopped;
+
         if (application_.state() != core::ApplicationState::Stopped ||
             audio_state() != audio::AudioEngineState::Stopped) {
             if (!stopped) return stopped;

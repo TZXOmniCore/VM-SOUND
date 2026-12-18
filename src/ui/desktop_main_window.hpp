@@ -85,7 +85,7 @@ private:
     void openAudioAsSession();
     void newSession();
     void importAudio();
-    [[nodiscard]] bool importAudioPath(const std::filesystem::path& source);
+    bool importAudioPath(const std::filesystem::path& source);
     [[nodiscard]] bool stopAudioForMutation(const QString& operation);
     void addTrack();
     void selectTrack(const std::string& track_id);

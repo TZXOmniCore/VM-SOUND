@@ -264,7 +264,14 @@ TEST_CASE("AudioApplication reconciles a failed audio runtime before restarting"
     REQUIRE(application->audio_state() == vmsound::audio::AudioEngineState::Failed);
     REQUIRE(application->state() == vmsound::core::ApplicationState::Running);
 
-    // start() must stop/reconcile the previous lifecycle before restarting.
+    // A manual stop must reconcile both lifecycle layers even when WASAPI
+    // reports a runtime error while completing shutdown.
+    const auto stopped_after_failure = application->stop();
+    REQUIRE_FALSE(stopped_after_failure);
+    REQUIRE(application->state() == vmsound::core::ApplicationState::Stopped);
+    REQUIRE(application->audio_state() == vmsound::audio::AudioEngineState::Stopped);
+
+    // Starting after a recoverable stop diagnostic must create a fresh engine.
     REQUIRE(application->start());
     REQUIRE(application->state() == vmsound::core::ApplicationState::Running);
     REQUIRE(application->audio_state() == vmsound::audio::AudioEngineState::Running);

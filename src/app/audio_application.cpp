@@ -292,8 +292,14 @@ core::Result<void> AudioApplication::start() {
     // correctly consult audio_state(), so reconcile the outer lifecycle before
     // attempting another start instead of returning the stale "start from
     // stopped state" error.
-    if (application_.state() == core::ApplicationState::Running &&
-        audio_state() != audio::AudioEngineState::Running) {
+    const auto application_state = application_.state();
+    const auto runtime_state = audio_state();
+    const bool lifecycle_mismatch =
+        (application_state == core::ApplicationState::Running &&
+            runtime_state != audio::AudioEngineState::Running) ||
+        (application_state == core::ApplicationState::Stopped &&
+            runtime_state != audio::AudioEngineState::Stopped);
+    if (lifecycle_mismatch) {
         const bool recording_was_active = is_recording();
 
         // Use the public stop path so a failed runtime also detaches and
@@ -318,6 +324,20 @@ core::Result<void> AudioApplication::start() {
 }
 
 core::Result<void> AudioApplication::stop() {
+    const auto stop_runtime = [this]() -> core::Result<void> {
+        auto stopped = application_.stop();
+        // A previous lifecycle error can leave the outer Application marked
+        // Stopped while the AudioEngine still owns a failed WASAPI session.
+        // Reconcile the runtime service directly in that case so later imports,
+        // project replacement and playback do not inherit a stale engine.
+        if (application_.state() == core::ApplicationState::Stopped &&
+            audio_state() != audio::AudioEngineState::Stopped && audio_service_) {
+            const auto runtime_stopped = audio_service_->stop();
+            if (!runtime_stopped) return runtime_stopped;
+        }
+        return stopped;
+    };
+
     if (input_recorder_ && input_recorder_->has_session()) {
         const bool backend_failed =
             audio_state() == audio::AudioEngineState::Failed;
@@ -325,7 +345,7 @@ core::Result<void> AudioApplication::stop() {
             graph_processor_->set_input_recorder(nullptr);
         }
         const auto recording = input_recorder_->stop();
-        const auto application_stop = application_.stop();
+        const auto application_stop = stop_runtime();
         if (!recording) {
             return core::Result<void>::failure(
                 recording.error().code, recording.error().message);
@@ -344,7 +364,7 @@ core::Result<void> AudioApplication::stop() {
         }
         return core::Result<void>::success();
     }
-    return application_.stop();
+    return stop_runtime();
 }
 
 core::Result<void> AudioApplication::start_audio_recording(

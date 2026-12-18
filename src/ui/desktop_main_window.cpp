@@ -1531,9 +1531,9 @@ QWidget* DesktopMainWindow::buildProjectPage() {
     action_layout->setSpacing(10);
 
     auto* continue_button = makeButton(QStringLiteral("Continuar no editor"), true, actions);
-    auto* open_button = makeButton(QStringLiteral("Abrir projeto"), false, actions);
-    auto* new_button = makeButton(QStringLiteral("Novo projeto vazio"), false, actions);
-    auto* save_button = makeButton(QStringLiteral("Salvar projeto"), false, actions);
+    auto* open_button = makeButton(QStringLiteral("Abrir áudio"), false, actions);
+    auto* new_button = makeButton(QStringLiteral("Nova sessão"), false, actions);
+    auto* save_button = makeButton(QStringLiteral("Salvar sessão"), false, actions);
     action_layout->addWidget(continue_button);
     action_layout->addWidget(open_button);
     action_layout->addWidget(new_button);
@@ -1544,9 +1544,9 @@ QWidget* DesktopMainWindow::buildProjectPage() {
     connect(continue_button, &QPushButton::clicked, this,
         [this] { navigate(Page::Editor); });
     connect(open_button, &QPushButton::clicked, this,
-        [this] { openProject(); });
+        [this] { openAudioAsSession(); });
     connect(new_button, &QPushButton::clicked, this,
-        [this] { newProject(); });
+        [this] { newSession(); });
     connect(save_button, &QPushButton::clicked, this,
         [this] { saveProject(); });
 
@@ -1906,9 +1906,14 @@ QWidget* DesktopMainWindow::buildMediaPage() {
     drop_text_layout->addWidget(drop_description);
     drop_layout->addWidget(drop_text, 1);
 
-    auto* import = makeButton(QStringLiteral("Importar áudio"), true, dropzone);
+    auto* import = makeButton(QStringLiteral("Adicionar áudio"), false, dropzone);
+    auto* open_as_session = makeButton(
+        QStringLiteral("Abrir como nova sessão"), true, dropzone);
     drop_layout->addWidget(import, 0, Qt::AlignVCenter);
+    drop_layout->addWidget(open_as_session, 0, Qt::AlignVCenter);
     connect(import, &QPushButton::clicked, this, [this] { importAudio(); });
+    connect(open_as_session, &QPushButton::clicked, this,
+        [this] { openAudioAsSession(); });
     dropzone->onFilesDropped = [this](const std::vector<std::filesystem::path>& files) {
         for (const auto& path : files) {
             importAudioPath(path);
@@ -2626,6 +2631,49 @@ void DesktopMainWindow::showFailure(const QString& title, const std::string& mes
         qstr(message));
 }
 
+bool DesktopMainWindow::stopAudioForMutation(const QString& operation) {
+    if (!application_) return false;
+    if (application_->is_recording()) {
+        QMessageBox::warning(
+            this, operation,
+            QStringLiteral("Finalize a gravação atual antes de continuar."));
+        return false;
+    }
+
+    const bool application_active =
+        application_->state() != core::ApplicationState::Stopped;
+    const bool engine_active =
+        application_->audio_state() != audio::AudioEngineState::Stopped;
+    if (!application_active && !engine_active) return true;
+
+    if (application_->audio_state() == audio::AudioEngineState::Running) {
+        playhead_frame_ = currentPlayheadFrame();
+    }
+
+    const auto stopped = application_->stop();
+    const bool fully_stopped =
+        application_->state() == core::ApplicationState::Stopped &&
+        application_->audio_state() == audio::AudioEngineState::Stopped;
+    if (!fully_stopped) {
+        const std::string diagnostic = stopped
+            ? "A aplicação ou o motor de áudio permaneceu ativo. A operação foi cancelada."
+            : stopped.error().message;
+        showFailure(operation, diagnostic);
+        return false;
+    }
+
+    // WASAPI can report the failure that caused the stop while still completing
+    // shutdown correctly. A completed shutdown is safe for project mutations;
+    // retain the diagnostic for the user without blocking the import/reset.
+    if (!stopped) {
+        QMessageBox::warning(
+            this, operation,
+            qstr(stopped.error().message) +
+                QStringLiteral("\n\nO motor foi encerrado com segurança. A operação poderá continuar."));
+    }
+    return true;
+}
+
 void DesktopMainWindow::saveProject() {
     const auto saved = application_->save_project();
     if (!saved) showFailure(QStringLiteral("Salvar projeto"), saved.error().message);
@@ -2653,125 +2701,188 @@ void DesktopMainWindow::saveProjectAs() {
     refreshViews();
 }
 
-void DesktopMainWindow::openProject() {
-    const auto file = QFileDialog::getOpenFileName(
-        this, QStringLiteral("Abrir projeto ou áudio"), QString(),
-        QStringLiteral("Projetos VM SOUND (*.vmsproj *.json);;Áudio (*.wav *.mp3 *.flac *.aif *.aiff *.m4a *.aac *.wma *.ogg *.opus);;Todos os arquivos (*.*)"));
-    if (file.isEmpty()) return;
-    const auto path = std::filesystem::path(file.toStdWString());
-    const auto extension = QString::fromStdWString(path.extension().wstring()).toLower();
-    if (extension == QStringLiteral(".vmsproj") ||
-        extension == QStringLiteral(".json")) {
-        if (application_->is_recording()) {
-            QMessageBox::warning(this, QStringLiteral("Gravação ativa"),
-                QStringLiteral("Finalize a gravação antes de abrir outro projeto."));
-            return;
-        }
-        if (application_->audio_state() == audio::AudioEngineState::Running) {
-            const auto stopped = application_->stop();
-            if (!stopped) {
-                showFailure(QStringLiteral("Abrir projeto"), stopped.error().message);
-                return;
-            }
-        }
-        application_->cancel_all_waveform_analyses();
-        waveform_requests_.clear();
-        waveform_cache_.clear();
-        const auto opened = application_->replace_project(path);
-        if (!opened) {
-            showFailure(QStringLiteral("Abrir projeto"), opened.error().message);
-            return;
-        }
-        project_path_ = path;
-        selected_track_id_.clear();
-        selected_region_id_.clear();
-        playhead_frame_ = 0U;
-        refreshViews();
-        return;
-    }
-    importAudioPath(path);
-}
-
-void DesktopMainWindow::newProject() {
-    const auto file = QFileDialog::getSaveFileName(
-        this, QStringLiteral("Novo projeto VM SOUND"), QStringLiteral("Novo projeto.vmsproj"),
-        QStringLiteral("Projeto VM SOUND (*.vmsproj)"));
-    if (file.isEmpty()) return;
+void DesktopMainWindow::openAudioAsSession() {
+    const QStringList files = QFileDialog::getOpenFileNames(
+        this,
+        QStringLiteral("Abrir áudio em nova sessão"),
+        QString(),
+        QStringLiteral(
+            "Arquivos de áudio (*.wav *.mp3 *.flac *.aif *.aiff *.aifc *.m4a *.mp4 *.aac *.wma *.ogg *.oga *.opus *.caf);;"
+            "Todos os arquivos (*.*)"));
+    if (files.isEmpty()) return;
     if (application_->is_recording()) {
-        QMessageBox::warning(this, QStringLiteral("Gravação ativa"),
-            QStringLiteral("Finalize a gravação antes de criar outro projeto."));
+        QMessageBox::warning(
+            this, QStringLiteral("Gravação ativa"),
+            QStringLiteral("Finalize a gravação antes de abrir outra sessão."));
         return;
     }
-    if (application_->audio_state() == audio::AudioEngineState::Running) {
-        const auto stopped = application_->stop();
-        if (!stopped) {
-            showFailure(QStringLiteral("Novo projeto"), stopped.error().message);
-            return;
-        }
+
+    const auto current = projectSnapshot();
+    const bool has_current_content = !current.assets.empty() ||
+        std::any_of(current.tracks.begin(), current.tracks.end(),
+            [](const auto& track) { return !track.regions.empty(); });
+    if (has_current_content) {
+        const auto decision = QMessageBox::question(
+            this,
+            QStringLiteral("Substituir sessão atual"),
+            QStringLiteral(
+                "Uma nova sessão será criada para os áudios selecionados. "
+                "A montagem atual será substituída, mas os arquivos de áudio originais não serão apagados.\n\n"
+                "Deseja continuar?"),
+            QMessageBox::Yes | QMessageBox::Cancel,
+            QMessageBox::Cancel);
+        if (decision != QMessageBox::Yes) return;
     }
-    projects::ProjectDocument project;
-    project.id = "vmsound-" + std::to_string(
-        static_cast<std::uint64_t>(QDateTime::currentMSecsSinceEpoch()));
-    const auto project_stem = std::filesystem::path(file.toStdWString()).stem().wstring();
-    project.name = project_stem.empty()
-        ? "Novo projeto"
-        : utf8(QString::fromStdWString(project_stem));
-    project.settings.sample_rate = 48000U;
-    project.settings.tempo_bpm = 120.0;
-    projects::TrackDefinition track;
-    track.id = "track-1";
-    track.name = "Faixa 1";
-    project.tracks.push_back(std::move(track));
-    const auto path = std::filesystem::path(file.toStdWString());
-    const auto saved = projects::ProjectStore::save(path, project);
-    if (!saved) {
-        showFailure(QStringLiteral("Novo projeto"), saved.error().message);
-        return;
-    }
+
+    if (!stopAudioForMutation(QStringLiteral("Abrir áudio"))) return;
+
     application_->cancel_all_waveform_analyses();
     waveform_requests_.clear();
     waveform_cache_.clear();
-    const auto replaced = application_->replace_project(path);
-    if (!replaced) {
-        showFailure(QStringLiteral("Novo projeto"), replaced.error().message);
+
+    projects::ProjectDocument session;
+    session.id = "vmsound-" + std::to_string(
+        static_cast<std::uint64_t>(QDateTime::currentMSecsSinceEpoch()));
+    session.settings = current.settings;
+    session.master_mix = {};
+    session.name = files.size() == 1
+        ? utf8(QFileInfo(files.front()).completeBaseName())
+        : "Sessão de áudio";
+
+    std::vector<std::filesystem::path> audio_files;
+    audio_files.reserve(static_cast<std::size_t>(files.size()));
+    session.tracks.reserve(static_cast<std::size_t>(files.size()));
+    for (qsizetype index = 0; index < files.size(); ++index) {
+        const std::filesystem::path source(files[index].toStdWString());
+        audio_files.push_back(source);
+
+        auto track_name = utf8(QFileInfo(files[index]).completeBaseName());
+        if (track_name.empty()) {
+            track_name = "Faixa " + std::to_string(index + 1);
+        }
+        projects::TrackDefinition track;
+        track.id = "track-" + std::to_string(index + 1);
+        track.name = std::move(track_name);
+        session.tracks.push_back(std::move(track));
+    }
+
+    const auto saved = projects::ProjectStore::save(project_path_, session);
+    if (!saved) {
+        showFailure(QStringLiteral("Nova sessão"), saved.error().message);
         return;
     }
-    project_path_ = path;
+    const auto replaced = application_->replace_project(project_path_);
+    if (!replaced) {
+        showFailure(QStringLiteral("Nova sessão"), replaced.error().message);
+        return;
+    }
+
+    selected_track_id_.clear();
+    selected_region_id_.clear();
+    next_track_id_ = static_cast<std::uint64_t>(session.tracks.size());
+    next_region_id_ = 0U;
+    playhead_frame_ = 0U;
+    if (!session.tracks.empty()) selected_track_id_ = session.tracks.front().id;
+    refreshViews();
+    navigate(Page::Media);
+
+    for (std::size_t index = 0; index < audio_files.size(); ++index) {
+        selected_track_id_ = session.tracks[index].id;
+        if (!importAudioPath(audio_files[index])) {
+            return;
+        }
+    }
+    if (!session.tracks.empty()) {
+        selected_track_id_ = session.tracks.front().id;
+        const auto snapshot = projectSnapshot();
+        if (!snapshot.tracks.empty() && !snapshot.tracks.front().regions.empty()) {
+            selected_region_id_ = snapshot.tracks.front().regions.front().id;
+        }
+    }
+    refreshViews();
+    navigate(Page::Editor);
+}
+
+void DesktopMainWindow::newSession() {
+    if (application_->is_recording()) {
+        QMessageBox::warning(
+            this, QStringLiteral("Gravação ativa"),
+            QStringLiteral("Finalize a gravação antes de criar uma nova sessão."));
+        return;
+    }
+
+    const auto current = projectSnapshot();
+    const bool has_current_content = !current.assets.empty() ||
+        std::any_of(current.tracks.begin(), current.tracks.end(),
+            [](const auto& track) { return !track.regions.empty(); });
+    if (has_current_content) {
+        const auto decision = QMessageBox::question(
+            this,
+            QStringLiteral("Nova sessão"),
+            QStringLiteral(
+                "A sessão atual será fechada e substituída por uma sessão vazia. "
+                "Os arquivos de áudio originais não serão apagados.\n\n"
+                "Deseja continuar?"),
+            QMessageBox::Yes | QMessageBox::Cancel,
+            QMessageBox::Cancel);
+        if (decision != QMessageBox::Yes) return;
+    }
+
+    if (!stopAudioForMutation(QStringLiteral("Nova sessão"))) return;
+
+    application_->cancel_all_waveform_analyses();
+    waveform_requests_.clear();
+    waveform_cache_.clear();
+
+    projects::ProjectDocument session;
+    session.id = "vmsound-" + std::to_string(
+        static_cast<std::uint64_t>(QDateTime::currentMSecsSinceEpoch()));
+    session.name = "Sessão sem título";
+    session.settings = current.settings;
+    session.tracks.push_back({"track-1", "Faixa 1"});
+
+    const auto saved = projects::ProjectStore::save(project_path_, session);
+    if (!saved) {
+        showFailure(QStringLiteral("Nova sessão"), saved.error().message);
+        return;
+    }
+    const auto replaced = application_->replace_project(project_path_);
+    if (!replaced) {
+        showFailure(QStringLiteral("Nova sessão"), replaced.error().message);
+        return;
+    }
+
     selected_track_id_ = "track-1";
     selected_region_id_.clear();
     next_track_id_ = 1U;
-    next_region_id_ = 1U;
+    next_region_id_ = 0U;
     playhead_frame_ = 0U;
     refreshViews();
+    navigate(Page::Project);
 }
 
 void DesktopMainWindow::importAudio() {
     const auto file = QFileDialog::getOpenFileName(
-        this, QStringLiteral("Importar áudio"), QString(),
+        this, QStringLiteral("Adicionar áudio à sessão"), QString(),
         QStringLiteral("Áudio suportado (*.wav *.mp3 *.flac *.aif *.aiff *.aifc *.m4a *.mp4 *.aac *.wma *.ogg *.oga *.opus *.caf);;Todos os arquivos (*.*)"));
     if (!file.isEmpty()) importAudioPath(std::filesystem::path(file.toStdWString()));
 }
 
-void DesktopMainWindow::importAudioPath(const std::filesystem::path& source) {
+bool DesktopMainWindow::importAudioPath(const std::filesystem::path& source) {
     if (application_->is_recording()) {
         QMessageBox::warning(this, QStringLiteral("Gravação ativa"),
             QStringLiteral("Finalize a gravação antes de importar outra mídia."));
-        return;
+        return false;
     }
-    const bool was_running = application_->audio_state() == audio::AudioEngineState::Running;
-    if (was_running) {
-        playhead_frame_ = currentPlayheadFrame();
-        const auto stopped = application_->stop();
-        if (!stopped) {
-            showFailure(QStringLiteral("Importar áudio"), stopped.error().message);
-            return;
-        }
-    }
+    const bool was_running =
+        application_->state() == core::ApplicationState::Running &&
+        application_->audio_state() == audio::AudioEngineState::Running;
+    if (!stopAudioForMutation(QStringLiteral("Adicionar áudio"))) return false;
     const auto imported = application_->import_audio_asset(source);
     if (!imported) {
         if (was_running) (void)application_->start();
-        showFailure(QStringLiteral("Importar áudio"), imported.error().message);
-        return;
+        showFailure(QStringLiteral("Adicionar áudio"), imported.error().message);
+        return false;
     }
     auto snapshot = projectSnapshot();
     if (snapshot.tracks.empty()) {
@@ -2781,8 +2892,8 @@ void DesktopMainWindow::importAudioPath(const std::filesystem::path& source) {
         if (track.name.empty()) track.name = "Áudio importado";
         const auto added = application_->add_track(std::move(track));
         if (!added) {
-            showFailure(QStringLiteral("Importar áudio"), added.error().message);
-            return;
+            showFailure(QStringLiteral("Adicionar áudio"), added.error().message);
+            return false;
         }
         snapshot = projectSnapshot();
     }
@@ -2800,19 +2911,26 @@ void DesktopMainWindow::importAudioPath(const std::filesystem::path& source) {
             imported.value().duration_seconds * snapshot.settings.sample_rate + 1.0e-9)));
     const auto added_region = application_->add_timeline_region(target->id, region);
     if (!added_region) {
-        showFailure(QStringLiteral("Importar áudio"), added_region.error().message);
-        return;
+        showFailure(QStringLiteral("Adicionar áudio"), added_region.error().message);
+        return false;
     }
     selected_track_id_ = target->id;
     selected_region_id_ = region.id;
     const auto saved = application_->save_project();
-    if (!saved) showFailure(QStringLiteral("Salvar projeto"), saved.error().message);
+    if (!saved) {
+        showFailure(QStringLiteral("Salvar sessão"), saved.error().message);
+        return false;
+    }
     if (was_running) {
         const auto started = application_->start();
-        if (!started) showFailure(QStringLiteral("Motor de áudio"), started.error().message);
+        if (!started) {
+            showFailure(QStringLiteral("Motor de áudio"), started.error().message);
+            return false;
+        }
     }
     refreshViews();
     navigate(Page::Editor);
+    return true;
 }
 
 void DesktopMainWindow::addTrack() {
@@ -2821,15 +2939,10 @@ void DesktopMainWindow::addTrack() {
             QStringLiteral("Finalize a gravação antes de adicionar uma faixa."));
         return;
     }
-    const bool was_running = application_->audio_state() == audio::AudioEngineState::Running;
-    if (was_running) {
-        playhead_frame_ = currentPlayheadFrame();
-        const auto stopped = application_->stop();
-        if (!stopped) {
-            showFailure(QStringLiteral("Adicionar faixa"), stopped.error().message);
-            return;
-        }
-    }
+    const bool was_running =
+        application_->state() == core::ApplicationState::Running &&
+        application_->audio_state() == audio::AudioEngineState::Running;
+    if (!stopAudioForMutation(QStringLiteral("Adicionar faixa"))) return;
     auto snapshot = projectSnapshot();
     projects::TrackDefinition track;
     track.id = "track-" + std::to_string(++next_track_id_);
@@ -2841,7 +2954,10 @@ void DesktopMainWindow::addTrack() {
     }
     selected_track_id_ = "track-" + std::to_string(next_track_id_);
     saveProject();
-    if (was_running) (void)application_->start();
+    if (was_running) {
+        const auto restarted = application_->start();
+        if (!restarted) showFailure(QStringLiteral("Retomar motor de áudio"), restarted.error().message);
+    }
     refreshViews();
     navigate(Page::Editor);
 }

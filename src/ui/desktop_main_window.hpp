@@ -82,10 +82,11 @@ private:
     void showFailure(const QString& title, const std::string& message) const;
     void saveProject();
     void saveProjectAs();
-    void openProject();
-    void newProject();
+    void openAudioAsSession();
+    void newSession();
     void importAudio();
-    void importAudioPath(const std::filesystem::path& source);
+    [[nodiscard]] bool importAudioPath(const std::filesystem::path& source);
+    [[nodiscard]] bool stopAudioForMutation(const QString& operation);
     void addTrack();
     void selectTrack(const std::string& track_id);
     void selectRegion(const std::string& track_id, const std::string& region_id);

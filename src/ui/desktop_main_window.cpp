@@ -25,6 +25,7 @@
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QFormLayout>
 #include <QFrame>
 #include <QFont>
@@ -2995,7 +2996,11 @@ bool DesktopMainWindow::withStoppedAudioEngine(
 
     const auto snapshot = projectSnapshot();
     const bool engine_was_running =
+        application_->state() == core::ApplicationState::Running &&
         application_->audio_state() == audio::AudioEngineState::Running;
+    const bool lifecycle_active =
+        application_->state() != core::ApplicationState::Stopped ||
+        application_->audio_state() != audio::AudioEngineState::Stopped;
     const auto previous_playhead = currentPlayheadFrame();
     std::vector<ResumeTrack> resume_tracks;
 
@@ -3085,14 +3090,19 @@ bool DesktopMainWindow::withStoppedAudioEngine(
             }
         }
 
-        const auto stopped = application_->stop();
-        if (!stopped) {
-            showFailure(QStringLiteral("Editar região"), stopped.error().message);
-            // A failed engine shutdown must not strand tracks in the stopped
-            // state when the backend is still able to run.
-            (void)restore_transport();
+        if (!stopAudioForMutation(QStringLiteral("Editar região"))) {
+            // If the old engine is still usable after a failed stop, restore
+            // the per-track transport state captured above.
+            if (application_->audio_state() == audio::AudioEngineState::Running) {
+                (void)restore_transport();
+            }
             return false;
         }
+    } else if (lifecycle_active) {
+        // A failed WASAPI endpoint can leave the outer application active while
+        // no longer reporting AudioEngineState::Running. Reconcile both layers
+        // before calling a project mutation that requires Stopped.
+        if (!stopAudioForMutation(QStringLiteral("Editar região"))) return false;
     }
 
     bool edited = false;

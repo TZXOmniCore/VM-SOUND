@@ -73,7 +73,7 @@ int main(int argc, char* argv[]) {
         QApplication::setWindowIcon(QIcon(QCoreApplication::applicationDirPath() + QStringLiteral("/vmsound.ico")));
 
         const auto project_path = localAppDataPath() /
-            L"VM SOUND" / L"Projects" / L"VM SOUND 0.1.5.workspace";
+            L"VM SOUND" / L"Projects" / L"VM SOUND 0.1.5.vmsproj";
         std::error_code directory_error;
         std::filesystem::create_directories(project_path.parent_path(), directory_error);
         if (directory_error) {

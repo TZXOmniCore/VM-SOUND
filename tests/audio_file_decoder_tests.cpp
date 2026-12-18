@@ -25,6 +25,12 @@ TEST_CASE("Windows decoder routing recognizes Media Foundation audio containers"
     REQUIRE(is_supported_audio_file_extension("mix.m4a"));
     REQUIRE(is_supported_audio_file_extension("mix.aac"));
     REQUIRE(is_supported_audio_file_extension("mix.wma"));
+    REQUIRE(is_supported_audio_file_extension("mix.adts"));
+    REQUIRE(is_supported_audio_file_extension("mix.asf"));
+    REQUIRE(is_supported_audio_file_extension("mix.3gp"));
+    REQUIRE(is_supported_audio_file_extension("mix.3gpp"));
+    REQUIRE(is_supported_audio_file_extension("mix.3gp2"));
+    REQUIRE(is_supported_audio_file_extension("mix.3g2"));
     REQUIRE_FALSE(is_supported_audio_file_extension("mix.ogg"));
     REQUIRE_FALSE(is_supported_audio_file_extension("mix.opus"));
 }

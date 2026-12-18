@@ -1871,7 +1871,7 @@ QWidget* DesktopMainWindow::buildMediaPage() {
     outer->setSpacing(0);
     outer->addWidget(makeHeading(
         QStringLiteral("Mídia"),
-        QStringLiteral("Importe WAV, AIFF, MP3, AAC, M4A, WMA, FLAC e contêineres compatíveis reconhecidos pelo Windows Media Foundation. A disponibilidade de FLAC e alguns codecs depende dos componentes do Windows instalados.")));
+        QStringLiteral("Importe WAV, AIFF, MP3, AAC/ADTS, M4A/MP4, WMA/ASF, FLAC e contêineres 3GP compatíveis com os decodificadores desta versão. Alguns codecs dependem dos componentes do Windows Media Foundation instalados.")));
 
     auto* dropzone = new AudioImportDropZone(page);
     dropzone->setObjectName("MediaDropzone");
@@ -2708,7 +2708,7 @@ void DesktopMainWindow::openAudioAsSession() {
         QStringLiteral("Abrir áudio em nova sessão"),
         QString(),
         QStringLiteral(
-            "Arquivos de áudio (*.wav *.mp3 *.flac *.aif *.aiff *.aifc *.m4a *.mp4 *.aac *.wma *.ogg *.oga *.opus *.caf);;"
+            "Arquivos de áudio (*.wav *.aif *.aiff *.mp3 *.aac *.adts *.m4a *.mp4 *.wma *.asf *.flac *.3gp *.3gpp *.3gp2 *.3g2);;"
             "Todos os arquivos (*.*)"));
     if (files.isEmpty()) return;
     if (application_->is_recording()) {
@@ -2865,7 +2865,7 @@ void DesktopMainWindow::newSession() {
 void DesktopMainWindow::importAudio() {
     const auto file = QFileDialog::getOpenFileName(
         this, QStringLiteral("Adicionar áudio à sessão"), QString(),
-        QStringLiteral("Áudio suportado (*.wav *.mp3 *.flac *.aif *.aiff *.aifc *.m4a *.mp4 *.aac *.wma *.ogg *.oga *.opus *.caf);;Todos os arquivos (*.*)"));
+        QStringLiteral("Áudio suportado (*.wav *.aif *.aiff *.mp3 *.aac *.adts *.m4a *.mp4 *.wma *.asf *.flac *.3gp *.3gpp *.3gp2 *.3g2);;Todos os arquivos (*.*)"));
     if (!file.isEmpty()) importAudioPath(std::filesystem::path(file.toStdWString()));
 }
 

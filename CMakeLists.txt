@@ -93,7 +93,7 @@ if(WIN32)
         target_link_libraries(vmsound_desktop PRIVATE
             VMSound::Core
             "${VMSOUND_WEBVIEW2_LOADER}"
-            shlwapi shell32 ole32
+            shlwapi shell32 ole32 version
         )
         target_compile_definitions(vmsound_desktop PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
         if(MSVC)

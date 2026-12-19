@@ -236,6 +236,7 @@ core::Result<void> AudioInputRecorder::start(
     stop_requested_.store(false, std::memory_order_relaxed);
     worker_failed_.store(false, std::memory_order_relaxed);
     input_discontinuity_detected_.store(false, std::memory_order_relaxed);
+    backend_failure_detected_.store(false, std::memory_order_relaxed);
     written_frames_ = 0U;
     written_bytes_ = 0U;
     worker_error_.clear();
@@ -354,6 +355,15 @@ core::Result<AudioRecordingResult> AudioInputRecorder::stop() {
         cleanup_staging();
         destination_file_.clear();
         return Result<AudioRecordingResult>::failure(ErrorCode::Io, message);
+    }
+
+    if (backend_failure_detected_.load(std::memory_order_acquire)) {
+        cleanup_staging();
+        destination_file_.clear();
+        return Result<AudioRecordingResult>::failure(
+            ErrorCode::Backend,
+            "Recording discarded because the audio engine or render endpoint failed. "
+            "The take could not be guaranteed complete and was not published.");
     }
 
     if (input_discontinuity_detected_.load(std::memory_order_acquire)) {

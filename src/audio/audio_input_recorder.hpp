@@ -48,6 +48,12 @@ public:
     // the take instead of silently publishing a file with missing audio.
     void capture(const AudioProcessContext& context) noexcept;
 
+    // Marks the current take unusable when the owning audio engine or render
+    // endpoint fails. The final WAV is discarded by stop(), never published.
+    void invalidate_due_to_backend_failure() noexcept {
+        backend_failure_detected_.store(true, std::memory_order_release);
+    }
+
     // The graph must detach the sink and quiesce its callback capture tap before
     // stop() releases queue storage. Direct users must provide the same guarantee.
     // Stops accepting data, drains the queue, finalizes WAV and publishes without replacement.
@@ -81,6 +87,7 @@ private:
     std::atomic<bool> session_active_{false};
     std::atomic<bool> worker_failed_{false};
     std::atomic<bool> input_discontinuity_detected_{false};
+    std::atomic<bool> backend_failure_detected_{false};
 
     std::uint32_t sample_rate_{0U};
     std::uint32_t channel_count_{0U};

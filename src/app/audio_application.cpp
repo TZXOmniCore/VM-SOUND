@@ -344,23 +344,19 @@ core::Result<void> AudioApplication::stop() {
         if (graph_processor_ != nullptr) {
             graph_processor_->set_input_recorder(nullptr);
         }
-        const auto recording = input_recorder_->stop();
         const auto application_stop = stop_runtime();
-        if (!recording) {
-            return core::Result<void>::failure(
-                recording.error().code, recording.error().message);
-        }
         if (backend_failed || !application_stop) {
-            std::string message =
-                "The audio backend failed during recording. The finalized WAV may be incomplete and was left at: " +
-                path_for_diagnostic(recording.value().output_file);
+            input_recorder_->invalidate_due_to_backend_failure();
+        }
+        const auto recording = input_recorder_->stop();
+        if (!recording) {
+            std::string message = recording.error().message;
             if (!application_stop) {
-                message += ". Audio shutdown also reported: " +
+                message += " Audio shutdown also reported: " +
                     application_stop.error().message;
             }
             return core::Result<void>::failure(
-                backend_failed ? core::ErrorCode::Backend : application_stop.error().code,
-                std::move(message));
+                recording.error().code, std::move(message));
         }
         return core::Result<void>::success();
     }
@@ -423,19 +419,31 @@ AudioApplication::stop_audio_recording() {
     if (graph_processor_ != nullptr) {
         graph_processor_->set_input_recorder(nullptr);
     }
-    auto recording = input_recorder_->stop();
-    if (!recording) return recording;
 
+    core::Result<void> engine_stop = core::Result<void>::success();
     if (backend_failed) {
-        const auto stopped = application_.stop();
-        std::string message =
-            "The audio backend failed during recording. The finalized WAV may be incomplete and was left at: " +
-            path_for_diagnostic(recording.value().output_file);
-        if (!stopped) {
-            message += ". Audio shutdown also reported: " + stopped.error().message;
+        input_recorder_->invalidate_due_to_backend_failure();
+        engine_stop = application_.stop();
+        if (!engine_stop) {
+            input_recorder_->invalidate_due_to_backend_failure();
         }
+    }
+
+    auto recording = input_recorder_->stop();
+    if (!recording) {
+        if (!engine_stop) {
+            return core::Result<audio::AudioRecordingResult>::failure(
+                recording.error().code,
+                recording.error().message + " Audio shutdown also reported: " +
+                    engine_stop.error().message);
+        }
+        return recording;
+    }
+
+    if (backend_failed || !engine_stop) {
         return core::Result<audio::AudioRecordingResult>::failure(
-            core::ErrorCode::Backend, std::move(message));
+            core::ErrorCode::Backend,
+            "Recording was discarded because the audio engine failed. No WAV was published.");
     }
     return recording;
 }
@@ -490,22 +498,25 @@ AudioApplication::stop_audio_recording_to_track(
     const bool backend_failed =
         audio_state() == audio::AudioEngineState::Failed;
     graph_processor_->set_input_recorder(nullptr);
-    const auto recording = input_recorder_->stop();
-    const auto stopped = application_.stop();
-    if (!recording) {
-        return Result::failure(recording.error().code, recording.error().message);
+    if (backend_failed) {
+        input_recorder_->invalidate_due_to_backend_failure();
     }
+    const auto stopped = application_.stop();
     if (backend_failed || !stopped) {
-        std::string message =
-            "The audio backend failed during recording. The finalized WAV may be incomplete and was left at: " +
-            path_for_diagnostic(recording.value().output_file) +
-            ". The take was not imported into the project.";
+        input_recorder_->invalidate_due_to_backend_failure();
+    }
+    const auto recording = input_recorder_->stop();
+    if (!recording) {
+        std::string message = recording.error().message;
         if (!stopped) {
             message += " Audio shutdown also reported: " + stopped.error().message;
         }
+        return Result::failure(recording.error().code, std::move(message));
+    }
+    if (backend_failed || !stopped) {
         return Result::failure(
             backend_failed ? core::ErrorCode::Backend : stopped.error().code,
-            std::move(message));
+            "Recording was discarded because the audio engine failed or did not shut down cleanly. No WAV was published.");
     }
     if (recording.value().frame_count == 0U) {
         return Result::failure(

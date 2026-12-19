@@ -188,6 +188,26 @@ TEST_CASE("Audio input recorder rejects a take when the capture timeline has a d
     REQUIRE_FALSE(std::filesystem::exists(destination));
 }
 
+TEST_CASE("Audio input recorder discards a take invalidated by a render backend failure") {
+    TemporaryRecordingDirectory temporary;
+    const auto destination = temporary.path() / "backend-failed-take.wav";
+
+    vmsound::audio::AudioInputRecorder recorder;
+    REQUIRE(recorder.start(destination, 48000U, 2U));
+
+    const std::array<float, 4U> left{0.1F, 0.2F, 0.3F, 0.4F};
+    const std::array<float, 4U> right{-0.1F, -0.2F, -0.3F, -0.4F};
+    const float* inputs[]{left.data(), right.data()};
+    recorder.capture({inputs, nullptr, 2U, 0U, 4U, 48000.0});
+
+    recorder.invalidate_due_to_backend_failure();
+    const auto result = recorder.stop();
+    REQUIRE_FALSE(result);
+    REQUIRE(result.error().code == vmsound::core::ErrorCode::Backend);
+    REQUIRE(result.error().message.find("audio engine") != std::string::npos);
+    REQUIRE_FALSE(std::filesystem::exists(destination));
+}
+
 TEST_CASE("Audio input recorder never overwrites an existing destination") {
     TemporaryRecordingDirectory temporary;
     const auto destination = temporary.path() / "protected.wav";

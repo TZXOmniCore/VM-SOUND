@@ -330,9 +330,9 @@ TEST_CASE("AudioApplication never inserts a take after the capture backend fails
         "input-track", "interrupted-region", 0U);
     REQUIRE_FALSE(result);
     REQUIRE(result.error().code == vmsound::core::ErrorCode::Backend);
-    REQUIRE(result.error().message.find(destination.string()) != std::string::npos);
+    REQUIRE(result.error().message.find("audio engine failed") != std::string::npos);
     REQUIRE(application->audio_state() == vmsound::audio::AudioEngineState::Stopped);
-    REQUIRE(std::filesystem::is_regular_file(destination));
+    REQUIRE_FALSE(std::filesystem::exists(destination));
 
     const auto persisted = vmsound::projects::ProjectStore::load(project_file);
     REQUIRE(persisted);
@@ -340,6 +340,40 @@ TEST_CASE("AudioApplication never inserts a take after the capture backend fails
     REQUIRE(persisted.value().tracks.front().regions.empty());
 }
 
+
+TEST_CASE("AudioApplication discards a standalone take when the render backend fails") {
+    vmsound::test::TemporaryDirectory temporary("vmsound-recording-render-failure");
+    const auto project_file = create_empty_recording_project(temporary.path());
+    const auto destination = temporary.path() / "render-failed-take.wav";
+
+    auto backend = std::make_unique<CaptureTestBackend>();
+    auto* backend_view = backend.get();
+    auto opened = vmsound::app::AudioApplication::create_for_project(
+        std::move(backend),
+        project_file,
+        vmsound::audio::AudioDeviceConfig{48000.0, 16U, 2U, 2U});
+    REQUIRE(opened);
+    auto application = std::move(opened).value();
+
+    REQUIRE(application->start());
+    REQUIRE(application->start_audio_recording(destination));
+
+    const std::array<float, 4U> left{0.1F, 0.2F, 0.3F, 0.4F};
+    const std::array<float, 4U> right{-0.1F, -0.2F, -0.3F, -0.4F};
+    const float* inputs[]{left.data(), right.data()};
+    std::array<float, 4U> output_left{};
+    std::array<float, 4U> output_right{};
+    float* outputs[]{output_left.data(), output_right.data()};
+    backend_view->emit(inputs, outputs, 4U);
+    backend_view->signal_runtime_failure();
+
+    const auto result = application->stop_audio_recording();
+    REQUIRE_FALSE(result);
+    REQUIRE(result.error().code == vmsound::core::ErrorCode::Backend);
+    REQUIRE(result.error().message.find("audio engine failed") != std::string::npos);
+    REQUIRE_FALSE(std::filesystem::exists(destination));
+    REQUIRE(application->audio_state() == vmsound::audio::AudioEngineState::Stopped);
+}
 
 TEST_CASE("AudioApplication exposes live microphone input peak and RMS levels") {
     vmsound::test::TemporaryDirectory temporary("vmsound-recording-input-meters");

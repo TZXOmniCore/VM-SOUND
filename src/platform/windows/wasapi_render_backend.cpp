@@ -791,7 +791,9 @@ struct WasapiRenderBackend::Impl final {
         resources.input_ring_write_frame = history_frames;
         resources.input_ring_frames = history_frames;
         resources.input_ring_read_phase = static_cast<double>(history_frames);
-        resources.capture_input_discontinuity_pending = true;
+        // Initial prefill is a normal stream-start condition, not a lost
+        // capture interval. Silence is supplied until the first complete block.
+        resources.capture_input_discontinuity_pending = false;
     }
 
     void disable_capture_stream(WorkerResources& resources) noexcept {
@@ -1098,10 +1100,12 @@ struct WasapiRenderBackend::Impl final {
                         0.0F);
                 }
             }
+            // An initial prefill may legitimately produce silence; only an
+            // actual resynchronization or a disabled capture endpoint invalidates
+            // the input timeline after the stream has begun.
             input_discontinuity =
                 !resources.capture_client ||
-                resources.capture_input_discontinuity_pending ||
-                !capture_input_ready;
+                resources.capture_input_discontinuity_pending;
         }
 
         if (callback != nullptr) {

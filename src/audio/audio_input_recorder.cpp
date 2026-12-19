@@ -230,6 +230,7 @@ core::Result<void> AudioInputRecorder::start(
     active_capture_calls_.store(0U, std::memory_order_relaxed);
     stop_requested_.store(false, std::memory_order_relaxed);
     worker_failed_.store(false, std::memory_order_relaxed);
+    input_discontinuity_detected_.store(false, std::memory_order_relaxed);
     written_frames_ = 0U;
     written_bytes_ = 0U;
     worker_error_.clear();
@@ -254,6 +255,13 @@ void AudioInputRecorder::capture(const AudioProcessContext& context) noexcept {
 
     active_capture_calls_.fetch_add(1U, std::memory_order_seq_cst);
     if (!accepting_.load(std::memory_order_seq_cst)) {
+        active_capture_calls_.fetch_sub(1U, std::memory_order_seq_cst);
+        return;
+    }
+
+    if (context.input_discontinuity ||
+        input_discontinuity_detected_.load(std::memory_order_acquire)) {
+        input_discontinuity_detected_.store(true, std::memory_order_release);
         active_capture_calls_.fetch_sub(1U, std::memory_order_seq_cst);
         return;
     }
@@ -339,6 +347,15 @@ core::Result<AudioRecordingResult> AudioInputRecorder::stop() {
             : worker_error_;
         cleanup_staging();
         return Result<AudioRecordingResult>::failure(ErrorCode::Io, message);
+    }
+
+    if (input_discontinuity_detected_.load(std::memory_order_acquire)) {
+        cleanup_staging();
+        destination_file_.clear();
+        return Result<AudioRecordingResult>::failure(
+            ErrorCode::Io,
+            "Recording discarded because WASAPI reported a capture data discontinuity. "
+            "The take cannot be guaranteed gap-free and was not published.");
     }
 
     const auto dropped = dropped_frames_.load(std::memory_order_acquire);

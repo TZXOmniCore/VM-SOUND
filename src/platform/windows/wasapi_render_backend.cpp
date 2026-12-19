@@ -285,6 +285,7 @@ struct WasapiRenderBackend::Impl final {
         std::size_t input_ring_write_frame{0U};
         std::size_t input_ring_frames{0U};
         double input_ring_read_phase{0.0};
+        bool capture_input_discontinuity_pending{false};
 
         [[nodiscard]] const WAVEFORMATEX* active_format() const noexcept {
             return reinterpret_cast<const WAVEFORMATEX*>(selected_format_storage.data());
@@ -703,6 +704,34 @@ struct WasapiRenderBackend::Impl final {
     }
 
 
+    void reset_capture_input(WorkerResources& resources) noexcept {
+        const auto channels =
+            static_cast<std::size_t>(resources.capture_channel_count);
+        const auto history_frames = resources.capture_resampler.left_taps();
+        if (channels == 0U ||
+            history_frames >= resources.input_ring_capacity_frames) {
+            resources.input_ring_read_frame = 0U;
+            resources.input_ring_write_frame = 0U;
+            resources.input_ring_frames = 0U;
+            resources.input_ring_read_phase = 0.0;
+            resources.capture_input_discontinuity_pending = true;
+            return;
+        }
+
+        // Retain only zeroed FIR history. Samples from before the gap are never
+        // mixed with samples arriving after it.
+        std::fill_n(
+            resources.input_ring_storage.data(),
+            history_frames * channels,
+            0.0F);
+        resources.input_ring_read_frame = 0U;
+        resources.input_ring_write_frame = history_frames;
+        resources.input_ring_frames = history_frames;
+        resources.input_ring_read_phase = static_cast<double>(history_frames);
+        resources.capture_input_discontinuity_pending = true;
+        resources.capture_input_discontinuity_pending = true;
+    }
+
     [[nodiscard]] bool append_capture_packet(
         WorkerResources& resources,
         UINT32 frame_count) {
@@ -710,8 +739,9 @@ struct WasapiRenderBackend::Impl final {
         if (resources.input_ring_frames > resources.input_ring_capacity_frames ||
             frames > resources.input_ring_capacity_frames -
                 resources.input_ring_frames) {
-            report_runtime_failure(
-                "WASAPI capture FIFO overflowed before the render worker could consume input.");
+            // Capture overflow loses input continuity, but it must not terminate
+            // the independent WASAPI render stream. Re-prime the capture FIFO.
+            reset_capture_input(resources);
             return false;
         }
 
@@ -772,13 +802,14 @@ struct WasapiRenderBackend::Impl final {
                 packet_frames <= resources.capture_buffer_frames &&
                 packet_frames <= resources.input_ring_capacity_frames;
 
-            if ((packet_flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) != 0U) {
-                // A discontinuity means the captured timeline has a missing or
-                // unknown interval. Do not silently bridge it and later publish
-                // a take that appears continuous.
+            const bool data_discontinuity =
+                (packet_flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) != 0U;
+            if (data_discontinuity) {
+                // The capture timeline has a missing/unknown interval. Discard
+                // this packet and re-prime the input FIFO. This is a recording
+                // integrity event, not a render-device failure.
                 packet_valid = false;
-                report_runtime_failure(
-                    "WASAPI capture reported DATA_DISCONTINUITY; the take cannot be treated as gap-free.");
+                reset_capture_input(resources);
             }
 
             if (packet_valid) {
@@ -820,10 +851,12 @@ struct WasapiRenderBackend::Impl final {
                     release_result);
                 return false;
             }
-            if (!packet_valid) {
-                report_runtime_failure(
-                    "WASAPI capture packet was empty, invalid or exceeded the preallocated FIFO.");
-                return false;
+
+            if (!packet_valid && !data_discontinuity) {
+                // A malformed/undecodable capture packet or FIFO overflow also
+                // invalidates an active take, but playback continues with a
+                // fresh capture pre-buffer instead of failing the whole engine.
+                reset_capture_input(resources);
             }
         }
     }
@@ -915,13 +948,10 @@ struct WasapiRenderBackend::Impl final {
         if (resources.capture_client && !drain_capture_packets(resources)) {
             return false;
         }
-        // Wait for the FIR history, right-hand lookahead and one complete
-        // render block to be present. This avoids recording startup zeros
-        // simply because the capture endpoint has not delivered enough packets.
-        if (resources.capture_client &&
-            resources.input_ring_frames < resources.input_ring_prefill_frames) {
-            return true;
-        }
+        // Capture may need a short prefill or a resynchronization after a lost
+        // packet. Never stall the independent render clock while waiting for
+        // input: the render callback receives silence and a discontinuity flag
+        // until a complete, resampled input block is available.
 
         UINT32 padding = 0U;
         HRESULT result = resources.audio_client->GetCurrentPadding(&padding);
@@ -971,28 +1001,33 @@ struct WasapiRenderBackend::Impl final {
             std::fill_n(resources.output_channel_pointers[channel], frames_available, 0.0F);
         }
 
-        if (resources.capture_client &&
-            !prepare_callback_input(resources, frames_available)) {
-            HRESULT release_result = S_OK;
-            const bool release_succeeded = detail::release_wasapi_buffer(
-                true,
-                false,
-                [&](detail::WasapiBufferReleaseMode mode) {
-                    const DWORD flags = mode == detail::WasapiBufferReleaseMode::Silent
-                        ? AUDCLNT_BUFFERFLAGS_SILENT
-                        : 0U;
-                    release_result =
-                        resources.render_client->ReleaseBuffer(frames_available, flags);
-                    return SUCCEEDED(release_result);
-                });
-            report_runtime_failure(
-                release_succeeded
-                    ? "WASAPI capture FIFO underflowed before a complete resampled input block was ready."
-                    : describe_hresult(
-                        "IAudioRenderClient::ReleaseBuffer(capture FIFO underflow)",
-                        release_result),
-                release_succeeded ? E_UNEXPECTED : release_result);
-            return false;
+        bool capture_input_ready = false;
+        bool input_discontinuity = false;
+        if (resources.capture_client) {
+            capture_input_ready =
+                resources.input_ring_frames >= resources.input_ring_prefill_frames;
+            if (capture_input_ready) {
+                capture_input_ready =
+                    prepare_callback_input(resources, frames_available);
+                if (!capture_input_ready) {
+                    // A transient underflow means input continuity was lost.
+                    // Re-prime the capture side and keep rendering output.
+                    reset_capture_input(resources);
+                }
+            }
+
+            if (!capture_input_ready) {
+                for (std::uint32_t channel = 0U;
+                     channel < resources.capture_channel_count;
+                     ++channel) {
+                    std::fill_n(
+                        resources.input_callback_channel_pointers[channel],
+                        frames_available,
+                        0.0F);
+                }
+            }
+            input_discontinuity =
+                resources.capture_input_discontinuity_pending || !capture_input_ready;
         }
 
         if (callback != nullptr) {
@@ -1003,8 +1038,12 @@ struct WasapiRenderBackend::Impl final {
                 resources.output_channel_pointers.data(),
                 resources.capture_client ? resources.capture_channel_count : 0U,
                 resources.channel_count,
-                frames_available};
+                frames_available,
+                input_discontinuity};
             callback(callback_user_data, callback_data);
+            if (resources.capture_client && capture_input_ready) {
+                resources.capture_input_discontinuity_pending = false;
+            }
         }
 
         const auto render_capacity =

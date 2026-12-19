@@ -54,12 +54,13 @@ public:
     void emit(
         const float* const* inputs,
         float* const* outputs,
-        std::uint32_t frames) noexcept {
+        std::uint32_t frames,
+        bool input_discontinuity = false) noexcept {
         if (!running_ || callback_ == nullptr) return;
         callback_(
             user_data_,
             {inputs, outputs, config_.input_channels,
-             config_.output_channels, frames});
+             config_.output_channels, frames, input_discontinuity});
     }
 
 private:
@@ -124,6 +125,42 @@ TEST_CASE("AudioApplication records capture buffers from a capture-capable backe
     REQUIRE(result.value().channel_count == 2U);
     REQUIRE(result.value().frame_count == 4U);
     REQUIRE(std::filesystem::is_regular_file(destination));
+    REQUIRE(application->stop());
+}
+
+TEST_CASE("AudioApplication keeps playback alive when capture reports data discontinuity and rejects the take") {
+    vmsound::test::TemporaryDirectory temporary("vmsound-recording-data-discontinuity");
+    const auto project_file = create_empty_recording_project(temporary.path());
+    const auto destination = temporary.path() / "DiscontinuousTake.wav";
+
+    auto backend = std::make_unique<CaptureTestBackend>();
+    auto* backend_view = backend.get();
+    auto opened = vmsound::app::AudioApplication::create_for_project(
+        std::move(backend),
+        project_file,
+        vmsound::audio::AudioDeviceConfig{48000.0, 16U, 2U, 2U});
+    REQUIRE(opened);
+    auto application = std::move(opened).value();
+
+    REQUIRE(application->start());
+    REQUIRE(application->start_audio_recording(destination));
+
+    const std::array<float, 4U> left{0.1F, 0.2F, 0.3F, 0.4F};
+    const std::array<float, 4U> right{-0.1F, -0.2F, -0.3F, -0.4F};
+    const float* inputs[]{left.data(), right.data()};
+    std::array<float, 4U> output_left{};
+    std::array<float, 4U> output_right{};
+    float* outputs[]{output_left.data(), output_right.data()};
+    backend_view->emit(inputs, outputs, 4U);
+    backend_view->emit(inputs, outputs, 4U, true);
+
+    // Capture integrity is separate from render-device health.
+    REQUIRE(application->audio_state() == vmsound::audio::AudioEngineState::Running);
+    const auto recording = application->stop_audio_recording();
+    REQUIRE_FALSE(recording);
+    REQUIRE(recording.error().message.find("data discontinuity") != std::string::npos);
+    REQUIRE_FALSE(std::filesystem::exists(destination));
+    REQUIRE(application->audio_state() == vmsound::audio::AudioEngineState::Running);
     REQUIRE(application->stop());
 }
 

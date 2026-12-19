@@ -178,7 +178,8 @@ void AudioEngine::audio_callback(void* user_data, const AudioCallbackData& data)
         data.input_channel_count,
         data.output_channel_count,
         data.frame_count,
-        engine->active_sample_rate_
+        engine->active_sample_rate_,
+        data.input_discontinuity
     };
     engine->processor_.process(context);
 }

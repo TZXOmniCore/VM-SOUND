@@ -163,6 +163,31 @@ TEST_CASE("Audio input recorder rejects invalid input instead of publishing a da
     REQUIRE_FALSE(std::filesystem::exists(destination));
 }
 
+TEST_CASE("Audio input recorder rejects a take when the capture timeline has a discontinuity") {
+    TemporaryRecordingDirectory temporary;
+    const auto destination = temporary.path() / "discontinuous-take.wav";
+
+    vmsound::audio::AudioInputRecorder recorder;
+    REQUIRE(recorder.start(destination, 48000U, 2U));
+
+    const std::array<float, 4U> left{0.1F, 0.2F, 0.3F, 0.4F};
+    const std::array<float, 4U> right{-0.1F, -0.2F, -0.3F, -0.4F};
+    const float* inputs[]{left.data(), right.data()};
+    recorder.capture({inputs, nullptr, 2U, 0U, 4U, 48000.0, true});
+
+    // Once continuity is lost, later blocks are ignored rather than appended
+    // to a take that could no longer be guaranteed gap-free.
+    recorder.capture({inputs, nullptr, 2U, 0U, 4U, 48000.0});
+
+    const auto result = recorder.stop();
+    REQUIRE_FALSE(result);
+    REQUIRE(result.error().code == vmsound::core::ErrorCode::Io);
+    REQUIRE(result.error().message.find("data discontinuity") != std::string::npos);
+    REQUIRE_FALSE(recorder.has_session());
+    REQUIRE_FALSE(recorder.is_recording());
+    REQUIRE_FALSE(std::filesystem::exists(destination));
+}
+
 TEST_CASE("Audio input recorder never overwrites an existing destination") {
     TemporaryRecordingDirectory temporary;
     const auto destination = temporary.path() / "protected.wav";
@@ -216,6 +241,34 @@ TEST_CASE("Audio graph sends each physical input callback to the recorder exactl
     REQUIRE(result.value().frame_count == 20U);
     REQUIRE(result.value().channel_count == 2U);
     REQUIRE(result.value().data_bytes == 20U * 2U * sizeof(float));
+}
+
+TEST_CASE("Audio graph forwards capture discontinuity and prevents publication of an incomplete take") {
+    TemporaryRecordingDirectory temporary;
+    const auto destination = temporary.path() / "graph-discontinuous-take.wav";
+
+    vmsound::audio::AudioInputRecorder recorder;
+    REQUIRE(recorder.start(destination, 48000U, 2U));
+
+    vmsound::audio::AudioGraphProcessor graph;
+    REQUIRE(graph.add_track(std::make_unique<SilentProcessor>()));
+    REQUIRE(graph.prepare({48000.0, 16U, 2U, 2U}));
+    graph.set_input_recorder(&recorder);
+
+    const std::array<float, 4U> left{0.1F, 0.2F, 0.3F, 0.4F};
+    const std::array<float, 4U> right{-0.1F, -0.2F, -0.3F, -0.4F};
+    const float* inputs[]{left.data(), right.data()};
+    std::array<float, 4U> output_left{};
+    std::array<float, 4U> output_right{};
+    float* outputs[]{output_left.data(), output_right.data()};
+    graph.process({inputs, outputs.data(), 2U, 2U, 4U, 48000.0, true});
+
+    graph.set_input_recorder(nullptr);
+    graph.release();
+    const auto result = recorder.stop();
+    REQUIRE_FALSE(result);
+    REQUIRE(result.error().message.find("data discontinuity") != std::string::npos);
+    REQUIRE_FALSE(std::filesystem::exists(destination));
 }
 
 TEST_CASE("Audio input recorder validates format and sample-rate boundaries") {

@@ -80,6 +80,7 @@ private:
     std::atomic<bool> stop_requested_{false};
     std::atomic<bool> session_active_{false};
     std::atomic<bool> worker_failed_{false};
+    std::atomic<bool> input_discontinuity_detected_{false};
 
     std::uint32_t sample_rate_{0U};
     std::uint32_t channel_count_{0U};

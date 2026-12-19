@@ -266,6 +266,11 @@ void AudioInputRecorder::capture(const AudioProcessContext& context) noexcept {
         return;
     }
 
+    if (backend_failure_detected_.load(std::memory_order_acquire)) {
+        active_capture_calls_.fetch_sub(1U, std::memory_order_seq_cst);
+        return;
+    }
+
     if (context.input_discontinuity ||
         input_discontinuity_detected_.load(std::memory_order_acquire)) {
         input_discontinuity_detected_.store(true, std::memory_order_release);

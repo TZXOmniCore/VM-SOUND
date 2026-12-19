@@ -201,6 +201,8 @@ TEST_CASE("Audio input recorder discards a take invalidated by a render backend 
     recorder.capture({inputs, nullptr, 2U, 0U, 4U, 48000.0});
 
     recorder.invalidate_due_to_backend_failure();
+    // Any callback that arrives after invalidation is ignored immediately.
+    recorder.capture({inputs, nullptr, 2U, 0U, 4U, 48000.0});
     const auto result = recorder.stop();
     REQUIRE_FALSE(result);
     REQUIRE(result.error().code == vmsound::core::ErrorCode::Backend);

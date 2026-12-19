@@ -1,5 +1,3 @@
-#define WIN32_LEAN_AND_MEAN
-#define NOMINMAX
 #include <windows.h>
 #include <windowsx.h>
 #include <shlobj.h>
@@ -140,6 +138,8 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
     case WM_SIZE:
         resize_webview();
         return 0;
+    case WM_NCLBUTTONDBLCLK:
+        return 0; // Prevent the title drag region from becoming a maximize gesture.
     case WM_GETMINMAXINFO: {
         auto* limits = reinterpret_cast<MINMAXINFO*>(lparam);
         limits->ptMinTrackSize.x = kMinimumWidth;

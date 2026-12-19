@@ -41,6 +41,17 @@ jobs:
           foreach ($file in $expected) {
             if (!(Test-Path ("build/Release/ui/" + $file))) { throw "Missing UI asset: $file" }
           }
+      - name: Smoke-test the embedded HTML in WebView2
+        shell: pwsh
+        run: |
+          $process = Start-Process -FilePath "build/Release/vmsound_desktop.exe" -ArgumentList "--smoke-test" -PassThru
+          if (!$process.WaitForExit(30000)) {
+            Stop-Process -Id $process.Id -Force
+            throw "The embedded HTML did not finish its WebView2 smoke test within 30 seconds."
+          }
+          if ($process.ExitCode -ne 0) {
+            throw "The native host did not load the original HTML, CSS and JavaScript successfully (exit code $($process.ExitCode))."
+          }
       - name: Upload desktop UI bundle
         uses: actions/upload-artifact@v4
         with:

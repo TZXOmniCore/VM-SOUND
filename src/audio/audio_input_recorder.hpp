@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 
@@ -77,6 +78,8 @@ private:
     void writer_loop() noexcept;
     void cleanup_staging() noexcept;
 
+    // Serializes control-thread start/stop operations. The audio callback never takes this mutex.
+    std::mutex lifecycle_mutex_;
     std::unique_ptr<CaptureBlock[]> queue_;
     alignas(64) std::atomic<std::uint64_t> write_index_{0U};
     alignas(64) std::atomic<std::uint64_t> read_index_{0U};

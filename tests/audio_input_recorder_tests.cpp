@@ -163,6 +163,26 @@ TEST_CASE("Audio input recorder rejects invalid input instead of publishing a da
     REQUIRE_FALSE(std::filesystem::exists(destination));
 }
 
+TEST_CASE("Audio input recorder serializes control-thread lifecycle and rejects a second active start") {
+    TemporaryRecordingDirectory temporary;
+    const auto destination = temporary.path() / "single-active-session.wav";
+
+    vmsound::audio::AudioInputRecorder recorder;
+    const auto first = recorder.start(destination, 48000U, 2U);
+    REQUIRE(first);
+
+    const auto second = recorder.start(destination, 48000U, 2U);
+    REQUIRE_FALSE(second);
+    REQUIRE(recorder.has_session());
+    REQUIRE(recorder.is_recording());
+
+    const auto stopped = recorder.stop();
+    REQUIRE(stopped);
+    REQUIRE_FALSE(recorder.has_session());
+    REQUIRE_FALSE(recorder.is_recording());
+    REQUIRE(std::filesystem::is_regular_file(destination));
+}
+
 TEST_CASE("Audio input recorder rejects a take when the capture timeline has a discontinuity") {
     TemporaryRecordingDirectory temporary;
     const auto destination = temporary.path() / "discontinuous-take.wav";

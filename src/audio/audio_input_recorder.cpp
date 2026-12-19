@@ -111,6 +111,7 @@ core::Result<void> AudioInputRecorder::start(
     const std::filesystem::path& destination,
     std::uint32_t sample_rate,
     std::uint32_t channel_count) {
+    std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
     using core::ErrorCode;
     using core::Result;
 
@@ -336,6 +337,7 @@ void AudioInputRecorder::capture(const AudioProcessContext& context) noexcept {
 }
 
 core::Result<AudioRecordingResult> AudioInputRecorder::stop() {
+    std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
     using core::ErrorCode;
     using core::Result;
 

@@ -33,8 +33,12 @@ TEST_CASE("Temporary test directories are exclusive, independent and cleaned up"
 
 TEST_CASE("Temporary test directory prefixes cannot escape the temporary root") {
     vmsound::test::TemporaryDirectory directory("../../vmsound unsafe prefix");
-    const auto system_temporary_root =
-        std::filesystem::temp_directory_path().lexically_normal();
+    auto system_temporary_root = std::filesystem::temp_directory_path();
+    if (system_temporary_root != system_temporary_root.root_path() &&
+        system_temporary_root.filename().empty()) {
+        system_temporary_root = system_temporary_root.parent_path();
+    }
+    system_temporary_root = system_temporary_root.lexically_normal();
 
     REQUIRE(directory.path().parent_path().lexically_normal() == system_temporary_root);
     REQUIRE(std::filesystem::is_directory(directory.path()));

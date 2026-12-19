@@ -140,6 +140,7 @@ core::Result<std::size_t> AudioTimelineTrackProcessor::add_region(
     const auto index = region_count_;
     auto& region = regions_[index];
     region.asset = std::move(clip);
+    mono_output_ = mono_output_ && region.asset->channel_count == 1U;
     region.playback = std::move(shared_playback);
     region.timeline_start_frame = timeline_start_frame;
     region.source_start_frame = source_start_frame;
@@ -174,6 +175,7 @@ core::Result<void> AudioTimelineTrackProcessor::remove_region(std::size_t index)
     --region_count_;
 
     duration_frames_ = 0U;
+    mono_output_ = true;
     for (std::size_t region_index = 0U;
          region_index < region_count_;
          ++region_index) {
@@ -181,6 +183,8 @@ core::Result<void> AudioTimelineTrackProcessor::remove_region(std::size_t index)
         duration_frames_ = std::max(
             duration_frames_,
             region.timeline_start_frame + region.timeline_length_frames);
+        mono_output_ = mono_output_ &&
+            region.asset != nullptr && region.asset->channel_count == 1U;
     }
     return core::Result<void>::success();
 }
@@ -257,6 +261,13 @@ core::Result<void> AudioTimelineTrackProcessor::prepare(
     state_.store(TimelinePlaybackState::Stopped, std::memory_order_release);
     prepared_ = true;
     return core::Result<void>::success();
+}
+
+bool AudioTimelineTrackProcessor::is_mono_output() const noexcept {
+    // The value is derived only on the stopped/control thread. An empty track
+    // is silent, and is treated as mono so a mono live-input monitor uses the
+    // same constant-power center pan law as a decoded mono clip.
+    return mono_output_;
 }
 
 void AudioTimelineTrackProcessor::release() noexcept {

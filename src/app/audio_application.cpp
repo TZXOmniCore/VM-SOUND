@@ -23,17 +23,6 @@
 namespace vmsound::app {
 namespace {
 
-[[nodiscard]] std::string path_for_diagnostic(
-    const std::filesystem::path& path) noexcept {
-    try {
-        const auto utf8 = path.u8string();
-        return std::string(
-            reinterpret_cast<const char*>(utf8.data()), utf8.size());
-    } catch (...) {
-        return "<path unavailable>";
-    }
-}
-
 [[nodiscard]] core::Result<std::filesystem::path> canonical_project_file(
     const std::filesystem::path& project_file) {
     if (project_file.empty()) {
@@ -287,37 +276,80 @@ AudioApplication::~AudioApplication() {
 }
 
 core::Result<void> AudioApplication::start() {
+    // AudioEngine can report Failed after an asynchronous WASAPI runtime error
+    // while core::Application still owns a Running service lifecycle. UI callers
+    // correctly consult audio_state(), so reconcile the outer lifecycle before
+    // attempting another start instead of returning the stale "start from
+    // stopped state" error.
+    const auto application_state = application_.state();
+    const auto runtime_state = audio_state();
+    const bool lifecycle_mismatch =
+        (application_state == core::ApplicationState::Running &&
+            runtime_state != audio::AudioEngineState::Running) ||
+        (application_state == core::ApplicationState::Stopped &&
+            runtime_state != audio::AudioEngineState::Stopped);
+    if (lifecycle_mismatch) {
+        const bool recording_was_active = is_recording();
+
+        // Use the public stop path so a failed runtime also detaches and
+        // finalizes an active recorder before the graph/backend is restarted.
+        const auto stopped = stop();
+
+        // A failed take must be reported and must not be silently followed by
+        // a fresh session. For non-recording sessions, a backend stop error is
+        // recoverable only when both lifecycle layers reached Stopped.
+        if (recording_was_active && !stopped) return stopped;
+
+        if (application_.state() != core::ApplicationState::Stopped ||
+            audio_state() != audio::AudioEngineState::Stopped) {
+            if (!stopped) return stopped;
+            return core::Result<void>::failure(
+                core::ErrorCode::InvalidState,
+                "The previous audio session could not be fully stopped; restart was cancelled.");
+        }
+    }
+
     return application_.start();
+}
+
+core::Result<void> AudioApplication::stop_audio_runtime() {
+    auto stopped = application_.stop();
+    // Reconcile a stale outer lifecycle with a still-active or failed engine.
+    if (application_.state() == core::ApplicationState::Stopped &&
+        audio_state() != audio::AudioEngineState::Stopped && audio_service_) {
+        const auto runtime_stopped = audio_service_->stop();
+        if (!runtime_stopped) return runtime_stopped;
+    }
+    return stopped;
 }
 
 core::Result<void> AudioApplication::stop() {
     if (input_recorder_ && input_recorder_->has_session()) {
-        const bool backend_failed =
+        bool backend_failed =
             audio_state() == audio::AudioEngineState::Failed;
         if (graph_processor_ != nullptr) {
             graph_processor_->set_input_recorder(nullptr);
         }
-        const auto recording = input_recorder_->stop();
-        const auto application_stop = application_.stop();
-        if (!recording) {
-            return core::Result<void>::failure(
-                recording.error().code, recording.error().message);
+        backend_failed = backend_failed ||
+            audio_state() == audio::AudioEngineState::Failed;
+        if (backend_failed) input_recorder_->invalidate_due_to_backend_failure();
+        const auto application_stop = stop_audio_runtime();
+        if (!application_stop) {
+            input_recorder_->invalidate_due_to_backend_failure();
         }
-        if (backend_failed || !application_stop) {
-            std::string message =
-                "The audio backend failed during recording. The finalized WAV may be incomplete and was left at: " +
-                path_for_diagnostic(recording.value().output_file);
+        const auto recording = input_recorder_->stop();
+        if (!recording) {
+            std::string message = recording.error().message;
             if (!application_stop) {
-                message += ". Audio shutdown also reported: " +
+                message += " Audio shutdown also reported: " +
                     application_stop.error().message;
             }
             return core::Result<void>::failure(
-                backend_failed ? core::ErrorCode::Backend : application_stop.error().code,
-                std::move(message));
+                recording.error().code, std::move(message));
         }
         return core::Result<void>::success();
     }
-    return application_.stop();
+    return stop_audio_runtime();
 }
 
 core::Result<void> AudioApplication::start_audio_recording(
@@ -371,24 +403,38 @@ AudioApplication::stop_audio_recording() {
             core::ErrorCode::InvalidState,
             "There is no active input recording to stop.");
     }
-    const bool backend_failed =
+    bool backend_failed =
         audio_state() == audio::AudioEngineState::Failed;
     if (graph_processor_ != nullptr) {
         graph_processor_->set_input_recorder(nullptr);
     }
-    auto recording = input_recorder_->stop();
-    if (!recording) return recording;
+    backend_failed = backend_failed ||
+        audio_state() == audio::AudioEngineState::Failed;
 
+    core::Result<void> engine_stop = core::Result<void>::success();
     if (backend_failed) {
-        const auto stopped = application_.stop();
-        std::string message =
-            "The audio backend failed during recording. The finalized WAV may be incomplete and was left at: " +
-            path_for_diagnostic(recording.value().output_file);
-        if (!stopped) {
-            message += ". Audio shutdown also reported: " + stopped.error().message;
+        input_recorder_->invalidate_due_to_backend_failure();
+        engine_stop = stop_audio_runtime();
+        if (!engine_stop) {
+            input_recorder_->invalidate_due_to_backend_failure();
         }
+    }
+
+    auto recording = input_recorder_->stop();
+    if (!recording) {
+        if (!engine_stop) {
+            return core::Result<audio::AudioRecordingResult>::failure(
+                recording.error().code,
+                recording.error().message + " Audio shutdown also reported: " +
+                    engine_stop.error().message);
+        }
+        return recording;
+    }
+
+    if (backend_failed || !engine_stop) {
         return core::Result<audio::AudioRecordingResult>::failure(
-            core::ErrorCode::Backend, std::move(message));
+            core::ErrorCode::Backend,
+            "Recording was discarded because the audio engine failed. No WAV was published.");
     }
     return recording;
 }
@@ -440,25 +486,30 @@ AudioApplication::stop_audio_recording_to_track(
             "The requested recording region ID is already in use.");
     }
 
-    const bool backend_failed =
+    bool backend_failed =
         audio_state() == audio::AudioEngineState::Failed;
     graph_processor_->set_input_recorder(nullptr);
-    const auto recording = input_recorder_->stop();
-    const auto stopped = application_.stop();
-    if (!recording) {
-        return Result::failure(recording.error().code, recording.error().message);
+    backend_failed = backend_failed ||
+        audio_state() == audio::AudioEngineState::Failed;
+    if (backend_failed) {
+        input_recorder_->invalidate_due_to_backend_failure();
     }
+    const auto stopped = stop_audio_runtime();
     if (backend_failed || !stopped) {
-        std::string message =
-            "The audio backend failed during recording. The finalized WAV may be incomplete and was left at: " +
-            path_for_diagnostic(recording.value().output_file) +
-            ". The take was not imported into the project.";
+        input_recorder_->invalidate_due_to_backend_failure();
+    }
+    const auto recording = input_recorder_->stop();
+    if (!recording) {
+        std::string message = recording.error().message;
         if (!stopped) {
             message += " Audio shutdown also reported: " + stopped.error().message;
         }
+        return Result::failure(recording.error().code, std::move(message));
+    }
+    if (backend_failed || !stopped) {
         return Result::failure(
             backend_failed ? core::ErrorCode::Backend : stopped.error().code,
-            std::move(message));
+            "Recording was discarded because the audio engine failed or did not shut down cleanly. No WAV was published.");
     }
     if (recording.value().frame_count == 0U) {
         return Result::failure(
@@ -751,7 +802,7 @@ core::Result<projects::MediaAssetReference> AudioApplication::import_audio_asset
         !audio::is_supported_audio_file_extension(source_file)) {
         return core::Result<projects::MediaAssetReference>::failure(
             core::ErrorCode::InvalidArgument,
-            "Media import accepts WAV or uncompressed AIFF (.aif/.aiff) files only.");
+            "This audio format is not supported by the decoders available in this build.");
     }
     auto normalized_extension = source_file.extension().string();
     std::transform(
@@ -1605,6 +1656,23 @@ core::Result<void> AudioApplication::seek_track_to_frame(
             "The requested project track ID does not exist.");
     }
     return timeline->seek_to_frame(frame);
+}
+
+core::Result<void> AudioApplication::set_project_tempo(
+    double beats_per_minute) {
+    if (!project_document_) {
+        return core::Result<void>::failure(
+            core::ErrorCode::InvalidState,
+            "No project session is loaded.");
+    }
+    if (!std::isfinite(beats_per_minute) ||
+        beats_per_minute < 20.0 || beats_per_minute > 400.0) {
+        return core::Result<void>::failure(
+            core::ErrorCode::Validation,
+            "Project tempo must be finite and between 20 and 400 BPM.");
+    }
+    project_document_->settings.tempo_bpm = beats_per_minute;
+    return core::Result<void>::success();
 }
 
 core::Result<void> AudioApplication::set_track_gain_db(

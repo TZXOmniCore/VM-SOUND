@@ -111,6 +111,7 @@ core::Result<void> AudioInputRecorder::start(
     const std::filesystem::path& destination,
     std::uint32_t sample_rate,
     std::uint32_t channel_count) {
+    std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
     using core::ErrorCode;
     using core::Result;
 
@@ -163,7 +164,6 @@ core::Result<void> AudioInputRecorder::start(
             "Insufficient memory to allocate the real-time recording queue.");
     }
 
-    destination_file_ = std::move(absolute_destination);
     staging_directory_.clear();
     for (std::uint32_t attempt = 0U; attempt < 32U; ++attempt) {
         const auto sequence = staging_sequence.fetch_add(1U, std::memory_order_relaxed);
@@ -182,10 +182,13 @@ core::Result<void> AudioInputRecorder::start(
         }
     }
     if (staging_directory_.empty()) {
+        queue_.reset();
         return Result<void>::failure(
             ErrorCode::Io,
             "Unable to allocate a unique recording staging directory.");
     }
+
+    destination_file_ = std::move(absolute_destination);
 
 #ifndef _WIN32
     std::filesystem::permissions(
@@ -195,6 +198,7 @@ core::Result<void> AudioInputRecorder::start(
         error);
     if (error) {
         cleanup_staging();
+        destination_file_.clear();
         return Result<void>::failure(
             ErrorCode::Io,
             "Unable to restrict recording staging-directory permissions: " +
@@ -207,6 +211,7 @@ core::Result<void> AudioInputRecorder::start(
         temporary_file_, std::ios::binary | std::ios::out | std::ios::trunc);
     if (!output_stream_) {
         cleanup_staging();
+        destination_file_.clear();
         return Result<void>::failure(
             ErrorCode::Io,
             "Unable to create the temporary recording file.");
@@ -219,6 +224,7 @@ core::Result<void> AudioInputRecorder::start(
     if (!output_stream_) {
         output_stream_.close();
         cleanup_staging();
+        destination_file_.clear();
         return Result<void>::failure(
             ErrorCode::Io,
             "Unable to initialize the temporary WAV header.");
@@ -230,6 +236,8 @@ core::Result<void> AudioInputRecorder::start(
     active_capture_calls_.store(0U, std::memory_order_relaxed);
     stop_requested_.store(false, std::memory_order_relaxed);
     worker_failed_.store(false, std::memory_order_relaxed);
+    input_discontinuity_detected_.store(false, std::memory_order_relaxed);
+    backend_failure_detected_.store(false, std::memory_order_relaxed);
     written_frames_ = 0U;
     written_bytes_ = 0U;
     worker_error_.clear();
@@ -239,6 +247,7 @@ core::Result<void> AudioInputRecorder::start(
     } catch (...) {
         output_stream_.close();
         cleanup_staging();
+        destination_file_.clear();
         return Result<void>::failure(
             ErrorCode::Internal,
             "Unable to start the recording writer thread.");
@@ -254,6 +263,18 @@ void AudioInputRecorder::capture(const AudioProcessContext& context) noexcept {
 
     active_capture_calls_.fetch_add(1U, std::memory_order_seq_cst);
     if (!accepting_.load(std::memory_order_seq_cst)) {
+        active_capture_calls_.fetch_sub(1U, std::memory_order_seq_cst);
+        return;
+    }
+
+    if (backend_failure_detected_.load(std::memory_order_acquire)) {
+        active_capture_calls_.fetch_sub(1U, std::memory_order_seq_cst);
+        return;
+    }
+
+    if (context.input_discontinuity ||
+        input_discontinuity_detected_.load(std::memory_order_acquire)) {
+        input_discontinuity_detected_.store(true, std::memory_order_release);
         active_capture_calls_.fetch_sub(1U, std::memory_order_seq_cst);
         return;
     }
@@ -316,6 +337,7 @@ void AudioInputRecorder::capture(const AudioProcessContext& context) noexcept {
 }
 
 core::Result<AudioRecordingResult> AudioInputRecorder::stop() {
+    std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
     using core::ErrorCode;
     using core::Result;
 
@@ -338,16 +360,47 @@ core::Result<AudioRecordingResult> AudioInputRecorder::stop() {
             ? std::string("Recording writer failed before the take could be finalized.")
             : worker_error_;
         cleanup_staging();
+        destination_file_.clear();
         return Result<AudioRecordingResult>::failure(ErrorCode::Io, message);
+    }
+
+    if (backend_failure_detected_.load(std::memory_order_acquire)) {
+        cleanup_staging();
+        destination_file_.clear();
+        return Result<AudioRecordingResult>::failure(
+            ErrorCode::Backend,
+            "Recording discarded because the audio engine failed or the render endpoint became unavailable. "
+            "The take could not be guaranteed complete and was not published.");
+    }
+
+    if (input_discontinuity_detected_.load(std::memory_order_acquire)) {
+        cleanup_staging();
+        destination_file_.clear();
+        return Result<AudioRecordingResult>::failure(
+            ErrorCode::Io,
+            "Recording discarded because WASAPI reported a capture data discontinuity. "
+            "The take cannot be guaranteed gap-free and was not published.");
     }
 
     const auto dropped = dropped_frames_.load(std::memory_order_acquire);
     if (dropped != 0U) {
         cleanup_staging();
+        destination_file_.clear();
         return Result<AudioRecordingResult>::failure(
             ErrorCode::Io,
             "Recording discarded because the real-time capture queue overflowed; " +
                 std::to_string(dropped) + " frames were lost.");
+    }
+
+    std::error_code publish_error;
+    if (!publish_without_replace(
+            temporary_file_, destination_file_, publish_error)) {
+        const auto message =
+            "Unable to publish recording without replacing an existing file: " +
+            publish_error.message();
+        cleanup_staging();
+        destination_file_.clear();
+        return Result<AudioRecordingResult>::failure(ErrorCode::Io, message);
     }
 
     auto result = AudioRecordingResult{
@@ -436,15 +489,9 @@ void AudioInputRecorder::writer_loop() noexcept {
             return;
         }
 
-        std::error_code publish_error;
-        if (!publish_without_replace(
-                temporary_file_, destination_file_, publish_error)) {
-            worker_error_ =
-                "Unable to publish recording without replacing an existing file: " +
-                publish_error.message();
-            worker_failed_.store(true, std::memory_order_release);
-            return;
-        }
+        // Publishing is deliberately owned by stop(), after it has joined this
+        // worker and checked capture continuity / queue overflow. A compromised
+        // take must never race ahead and appear as a valid destination WAV.
     } catch (...) {
         worker_failed_.store(true, std::memory_order_release);
         accepting_.store(false, std::memory_order_release);

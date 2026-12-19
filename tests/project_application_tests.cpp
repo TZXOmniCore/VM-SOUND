@@ -36,6 +36,8 @@ public:
         void* user_data) override {
         callback_ = callback;
         user_data_ = user_data;
+        runtime_failed_ = false;
+        runtime_failure_kind_ = vmsound::audio::AudioBackendFailureKind::None;
         return vmsound::core::Result<void>::success();
     }
 
@@ -46,11 +48,30 @@ public:
 
     [[nodiscard]] vmsound::core::Result<void> stop() override {
         running_ = false;
+        if (runtime_failed_) {
+            return vmsound::core::Result<void>::failure(
+                vmsound::core::ErrorCode::Backend,
+                "simulated asynchronous backend failure");
+        }
         return vmsound::core::Result<void>::success();
     }
 
     void shutdown() noexcept override {
         running_ = false;
+    }
+
+    [[nodiscard]] bool has_runtime_error() const noexcept override {
+        return runtime_failed_;
+    }
+
+    [[nodiscard]] vmsound::audio::AudioBackendFailureKind
+    runtime_failure_kind() const noexcept override {
+        return runtime_failure_kind_;
+    }
+
+    void simulate_runtime_failure() noexcept {
+        runtime_failed_ = true;
+        runtime_failure_kind_ = vmsound::audio::AudioBackendFailureKind::Other;
     }
 
     void render(const vmsound::audio::AudioCallbackData& data) noexcept {
@@ -61,6 +82,9 @@ private:
     vmsound::audio::AudioCallback callback_{nullptr};
     void* user_data_{nullptr};
     bool running_{false};
+    bool runtime_failed_{false};
+    vmsound::audio::AudioBackendFailureKind runtime_failure_kind_{
+        vmsound::audio::AudioBackendFailureKind::None};
 };
 
 void append_tag(std::vector<std::uint8_t>& bytes, const char* tag) {
@@ -216,6 +240,47 @@ struct TemporaryProject final {
 
 } // namespace
 
+TEST_CASE("AudioApplication reconciles a failed audio runtime before restarting") {
+    TemporaryProject temporary;
+    const auto project_file = temporary.create_project_file();
+
+    auto backend = std::make_unique<TestAudioBackend>();
+    auto* backend_view = backend.get();
+    auto opened = vmsound::app::AudioApplication::create_for_project(
+        std::move(backend),
+        project_file,
+        vmsound::audio::AudioDeviceConfig{48000.0, 16U, 0U, 2U});
+
+    REQUIRE(opened);
+    auto application = std::move(opened).value();
+
+    REQUIRE(application->start());
+    REQUIRE(application->state() == vmsound::core::ApplicationState::Running);
+    REQUIRE(application->audio_state() == vmsound::audio::AudioEngineState::Running);
+
+    // Simulate an asynchronous WASAPI failure. The engine reports Failed but
+    // the core Application still owns the active service lifecycle.
+    backend_view->simulate_runtime_failure();
+    REQUIRE(application->audio_state() == vmsound::audio::AudioEngineState::Failed);
+    REQUIRE(application->state() == vmsound::core::ApplicationState::Running);
+
+    // A manual stop must reconcile both lifecycle layers even when WASAPI
+    // reports a runtime error while completing shutdown.
+    const auto stopped_after_failure = application->stop();
+    REQUIRE_FALSE(stopped_after_failure);
+    REQUIRE(application->state() == vmsound::core::ApplicationState::Stopped);
+    REQUIRE(application->audio_state() == vmsound::audio::AudioEngineState::Stopped);
+
+    // Starting after a recoverable stop diagnostic must create a fresh engine.
+    REQUIRE(application->start());
+    REQUIRE(application->state() == vmsound::core::ApplicationState::Running);
+    REQUIRE(application->audio_state() == vmsound::audio::AudioEngineState::Running);
+
+    REQUIRE(application->stop());
+    REQUIRE(application->state() == vmsound::core::ApplicationState::Stopped);
+    REQUIRE(application->audio_state() == vmsound::audio::AudioEngineState::Stopped);
+}
+
 TEST_CASE("AudioApplication opens a project and routes timeline transport to the audio graph") {
     TemporaryProject temporary;
     const auto project_file = temporary.create_project_file();
@@ -294,12 +359,15 @@ TEST_CASE("AudioApplication opens a project and routes timeline transport to the
     std::array<float, 2U> right{};
     std::array<float*, 2U> outputs{left.data(), right.data()};
     backend_view->render({nullptr, outputs.data(), 0U, 2U, 2U});
+    INFO("Rendered timeline samples: left=" << left[0] << "," << left[1]
+         << " right=" << right[0] << "," << right[1]);
 
-    // Mono is distributed with the mixer's equal-power centre pan law.
-    REQUIRE(std::fabs(left[0] + 0.25F) < 1.0e-5F);
-    REQUIRE(std::fabs(right[0] + 0.25F) < 1.0e-5F);
-    REQUIRE(std::fabs(left[1] - 0.125F) < 1.0e-5F);
-    REQUIRE(std::fabs(right[1] - 0.125F) < 1.0e-5F);
+    // The mono timeline source uses the mixer's constant-power centre pan.
+    constexpr float centre_pan_gain = 0.7071067811865475F;
+    REQUIRE(std::fabs(left[0] + 0.5F * centre_pan_gain) < 1.0e-5F);
+    REQUIRE(std::fabs(right[0] + 0.5F * centre_pan_gain) < 1.0e-5F);
+    REQUIRE(std::fabs(left[1] - 0.25F * centre_pan_gain) < 1.0e-5F);
+    REQUIRE(std::fabs(right[1] - 0.25F * centre_pan_gain) < 1.0e-5F);
     REQUIRE(application->track_position_frames("track-main") == 3U);
     REQUIRE(application->master_peak_level().has_value());
     REQUIRE(*application->master_peak_level() > 0.0F);
@@ -499,6 +567,13 @@ TEST_CASE("AudioApplication edits timeline regions transactionally and persists 
     REQUIRE(application->track_duration_frames("track-main") == 18U);
 
     REQUIRE(application->start());
+    const auto move_while_running = application->update_timeline_region(
+        "track-main", "region-second", 17U, 0U, 2U);
+    REQUIRE_FALSE(move_while_running);
+    REQUIRE(move_while_running.error().code == vmsound::core::ErrorCode::InvalidState);
+    REQUIRE(application->track_region("track-main", "region-second")
+                ->timeline_start_frame == 16U);
+
     const auto edit_while_running = application->add_timeline_region(
         "track-main",
         {"region-live", "asset-main", 20U, 0U, 1U});

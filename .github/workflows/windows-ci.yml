@@ -2,7 +2,7 @@ name: Foundation CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, beta/0.1.0, development/0.1.5]
     paths-ignore:
       - '**/*.md'
   pull_request:
@@ -26,16 +26,85 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Install Qt 6.12.1 (MSVC 2022 x64)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.12.1'
+          host: windows
+          target: desktop
+          arch: win64_msvc2022_64
+          cache: true
+          # Qt 6.11+ publishes Updates.xml per architecture. Pin aqtinstall
+          # commit containing the repository-layout fix (miurahr/aqtinstall#1000).
+          aqtsource: 'git+https://github.com/miurahr/aqtinstall.git@076e1659807d0b362a3ed684d54c2e9c775eb9c7'
       - name: Configure
         run: cmake -S . -B build -A x64 -DVMSOUND_BUILD_TESTS=ON
       - name: Build foundation
         run: cmake --build build --config Release --parallel
+      - name: Build VM SOUND desktop beta
+        run: cmake --build build --config Release --target vmsound --parallel
+      - name: Build WASAPI capture smoke tool
+        run: cmake --build build --config Release --target vmsound_wasapi_capture_smoke --parallel
       - name: Build WASAPI smoke tool
         run: cmake --build build --config Release --target vmsound_wasapi_smoke --parallel
       - name: Build WAV playback smoke tool
         run: cmake --build build --config Release --target vmsound_wav_playback_smoke --parallel
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure
+      - name: Package native Windows application
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP "VM-SOUND-Beta-0.1.5"
+          New-Item -ItemType Directory -Path $stage -Force | Out-Null
+          Copy-Item "build/Release/vmsound.exe" $stage
+          Copy-Item "resources/vmsound.ico" (Join-Path $stage "vmsound.ico")
+
+          $qtBin = Join-Path $env:QT_ROOT_DIR "bin"
+          $env:PATH = "$qtBin;$env:PATH"
+          $deployTool = Join-Path $qtBin "windeployqt.exe"
+          if (-not (Test-Path $deployTool)) { throw "windeployqt.exe was not found in the installed Qt toolchain." }
+          & $deployTool --release --no-translations --dir $stage (Join-Path (Get-Location).Path "build/Release/vmsound.exe")
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          New-Item -ItemType Directory -Path (Join-Path $stage "licenses") -Force | Out-Null
+          Copy-Item "third_party/licenses/Qt-LGPL-3.0.txt" (Join-Path $stage "licenses")
+          Copy-Item "third_party/licenses/Qt-THIRD-PARTY-NOTICE.txt" (Join-Path $stage "licenses")
+
+          @(
+            "VM SOUND 0.1.5 — aplicativo Windows nativo",
+            "",
+            "A interface é composta por controles C++/Qt Widgets. Não utiliza navegador, HTML, WebView2 ou Node.js.",
+            "O instalador inclui as bibliotecas Qt e o plugin de plataforma Windows necessários ao aplicativo.",
+            "Requisito: Windows 10/11 x64.",
+            "Projetos, mídias importadas e gravações ficam separados da instalação em LocalAppData."
+          ) | Set-Content -Path (Join-Path $stage "README-BETA.txt") -Encoding UTF8
+          @(
+            "",
+            "Recursos cobertos nesta beta: reprodução WASAPI, timeline multipista, mixer, EQ paramétrico, compressor, importação de áudio compatível com os decodificadores instalados/embutidos, gravação WASAPI e exportação WAV.",
+            "Limitações: interação de edição fina da timeline e desenho de waveform ainda requerem validação; seletor de dispositivos, IA musical, Voice Lab, áudio espacial/surround e masterização avançada não estão incluídos nesta versão.",
+            "O conteúdo de ui/ permanece no repositório como referência visual e não é copiado para o instalador."
+          ) | Add-Content -Path (Join-Path $stage "README-BETA.txt") -Encoding UTF8
+          Compress-Archive -Path (Join-Path $stage "*") -DestinationPath "VM-SOUND-Beta-0.1.5-Windows-x64.zip" -Force
+      - name: Install NSIS 3.13
+        uses: nsis-dev/setup-nsis@v1
+        with:
+          version: "3.13"
+      - name: Build Windows Setup installer
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP "VM-SOUND-Beta-0.1.5"
+          $installer = Join-Path (Get-Location).Path "VM-SOUND-Beta-0.1.5-Windows-x64-Setup.exe"
+          & makensis "/INPUTCHARSET" "UTF8" "/DSTAGE_DIR=$stage" "/DOUTPUT_FILE=$installer" "packaging/VM-SOUND-Beta.nsi"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path $installer)) { throw "NSIS did not produce the Setup executable." }
+      - name: Upload Windows beta artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: VM-SOUND-Beta-0.1.5-Windows-x64
+          path: |
+            VM-SOUND-Beta-0.1.5-Windows-x64.zip
+            VM-SOUND-Beta-0.1.5-Windows-x64-Setup.exe
+          if-no-files-found: error
 
   posix-project-security:
     name: Linux / POSIX project persistence

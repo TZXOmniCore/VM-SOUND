@@ -24,6 +24,11 @@ public:
     // Implementations release resources allocated by prepare().
     virtual void release() noexcept {}
 
+    // Describes the signal presented to a downstream mixer. A true mono signal
+    // uses the mixer's constant-power mono pan law; stereo processors retain
+    // left/right balance semantics. This property is immutable while processing.
+    [[nodiscard]] virtual bool is_mono_output() const noexcept { return false; }
+
     // Real-time contract: no allocation, locks, I/O, logging, exceptions or unbounded work.
     virtual void process(const AudioProcessContext& context) noexcept = 0;
 };

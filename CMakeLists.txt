@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(VMSound VERSION 0.1.0 DESCRIPTION "Windows-first DAW foundation" LANGUAGES CXX)
+project(VMSound VERSION 0.1.5 DESCRIPTION "Windows-first DAW foundation" LANGUAGES CXX)
 
 option(VMSOUND_BUILD_TESTS "Build VM SOUND automated tests" ON)
 
@@ -60,8 +60,32 @@ target_compile_features(vmsound_core PUBLIC cxx_std_20)
 if(WIN32)
     target_sources(vmsound_core PRIVATE
         src/platform/windows/wasapi_render_backend.cpp
+        src/audio/media_foundation_decoder.cpp
     )
-    target_link_libraries(vmsound_core PRIVATE ole32 uuid avrt propsys bcrypt)
+    target_link_libraries(vmsound_core PRIVATE
+        ole32 uuid avrt propsys bcrypt mfplat mfreadwrite mfuuid)
+
+    # The production desktop UI is a native C++ widget tree.
+    # Qt is dynamically linked under LGPLv3; the HTML folder remains a visual
+    # reference only and is not loaded or copied into the installed application.
+    find_package(Qt6 6.12.1 REQUIRED COMPONENTS Widgets)
+
+    qt_add_executable(vmsound WIN32
+        src/ui/native_main.cpp
+        resources/vmsound.rc
+        src/ui/desktop_main_window.cpp
+        src/ui/desktop_main_window.hpp
+        src/ui/project_overview_ribbon.cpp
+        src/ui/project_overview_ribbon.hpp
+    )
+    target_link_libraries(vmsound PRIVATE
+        VMSound::Core
+        Qt6::Widgets
+        ole32 shell32)
+    target_compile_definitions(vmsound PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+    if(MSVC)
+        target_compile_options(vmsound PRIVATE /W4 /permissive- /Zc:preprocessor /EHsc)
+    endif()
 
     add_executable(vmsound_wasapi_smoke EXCLUDE_FROM_ALL tools/wasapi_smoke.cpp)
     target_link_libraries(vmsound_wasapi_smoke PRIVATE VMSound::Core)
@@ -108,6 +132,7 @@ if(VMSOUND_BUILD_TESTS)
         tests/project_application_tests.cpp
         tests/audio_application_recording_tests.cpp
         tests/aiff_decoder_tests.cpp
+        tests/audio_file_decoder_tests.cpp
         tests/sha256_tests.cpp
         tests/waveform_cache_tests.cpp
         tests/waveform_analysis_tests.cpp

@@ -74,13 +74,13 @@ function renderFx() {
       <canvas id="eqCv" role="img" aria-label="Curva de resposta do EQ da faixa ${esc(t.name)}"></canvas>
       <table class="fxt"><thead><tr><th>Banda</th><th>Frequência (Hz)</th><th>Ganho (dB)</th><th>Q</th></tr></thead><tbody>${t.equalizer_bands.map((b, i) => band(i, b)).join('')}</tbody></table>
       <div class="err" id="fxErr" role="alert"></div>
-      <p class="note">Frequência de 20 a 20.000 Hz (uma banda ligada vai até ${nf0.format(nyq)} Hz nesta taxa de ${nf0.format(p.settings.sample_rate)} Hz), ganho de −24 a +24 dB, Q de 0,1 a 18. Na prévia o EQ usa filtros do navegador, uma aproximação do motor.</p></section>
+      <p class="note">Frequência de 20 a 20.000 Hz (uma banda ligada vai até ${nf0.format(nyq)} Hz nesta taxa de ${nf0.format(p.settings.sample_rate)} Hz), ganho de −24 a +24 dB, Q de 0,1 a 18. No aplicativo beta, o EQ é aplicado pelo motor C++ em cada faixa.</p></section>
     <section class="fxs" aria-labelledby="cpH"><h2 id="cpH">Compressor</h2>
       <canvas id="cpCv" role="img" aria-label="Curva de compressão da faixa ${esc(t.name)}"></canvas>
       <div class="pr"><span>Compressor</span><button class="btn" id="cpOn" aria-pressed="${t.compressor.enabled}">${t.compressor.enabled ? 'Ligado' : 'Desligado'}</button></div>
       ${CP.map(([k, lb, u, [a, b], nf]) => `<div class="pr"><label for="cp_${k}">${lb} <small>${nf0.format(a).replace('-', '−')} a ${nf0.format(b)} ${u}</small></label><input class="num" id="cp_${k}" data-k="${k}" inputmode="decimal" value="${nf.format(t.compressor[k])}"></div>`).join('')}
       <div class="err" id="cpErr" role="alert"></div>
-      <p class="note">A curva é calculada dos valores. Na prévia o som não passa pelo compressor. No motor ele atua por faixa, depois do EQ e antes do mixer.</p></section>
+      <p class="note">A curva é calculada dos valores. No aplicativo beta, o compressor estéreo é aplicado no motor por faixa, depois do EQ e antes do mixer.</p></section>
   </div></div>`;
   $('#fxTrack').onchange = e => { selectTrack(e.target.value); renderFx(); };
   const eqRange = { frequency_hz: [LIMITS.eqFreqMin, LIMITS.eqFreqMax, 'A frequência da banda precisa ficar entre 20 e 20.000 Hz.'], gain_db: [-LIMITS.eqGainMax, LIMITS.eqGainMax, 'O ganho da banda precisa ficar entre −24 e +24 dB.'], q: [LIMITS.eqQMin, LIMITS.eqQMax, 'O Q da banda precisa ficar entre 0,1 e 18.'] };
@@ -97,10 +97,10 @@ function renderFx() {
     if (e) { er.textContent = `${e} Ajuste a frequência da banda ${+btn.dataset.i + 1} antes de ligar.`; return; }
     er.textContent = ''; btn.setAttribute('aria-pressed', String(b.enabled)); btn.closest('tr').classList.toggle('on', b.enabled); btn.setAttribute('aria-label', `Banda ${+btn.dataset.i + 1}, ${b.enabled ? 'ligada' : 'desligada'}`); done();
   });
-  $('#cpOn').onclick = () => { t.compressor.enabled = !t.compressor.enabled; $('#cpOn').setAttribute('aria-pressed', String(t.compressor.enabled)); $('#cpOn').textContent = t.compressor.enabled ? 'Ligado' : 'Desligado'; drawComp(t); renderInspector(); };
+  $('#cpOn').onclick = () => { t.compressor.enabled = !t.compressor.enabled; $('#cpOn').setAttribute('aria-pressed', String(t.compressor.enabled)); $('#cpOn').textContent = t.compressor.enabled ? 'Ligado' : 'Desligado'; applyAudio(); drawComp(t); renderInspector(); };
   CP.forEach(([k, lb, u, [a, b], nf]) => { const inp = $('#cp_' + k); inp.onchange = () => {
     const val = numIn(inp.value), er = $('#cpErr'); if (!inR(val, a, b)) { inp.setAttribute('aria-invalid', 'true'); er.textContent = `${lb}: use um valor de ${nf0.format(a).replace('-', '−')} a ${nf0.format(b)} ${u}.`; return; }
-    inp.removeAttribute('aria-invalid'); er.textContent = ''; t.compressor[k] = val; inp.value = nf.format(val); drawComp(t);
+    inp.removeAttribute('aria-invalid'); er.textContent = ''; t.compressor[k] = val; inp.value = nf.format(val); applyAudio(); drawComp(t);
   }; });
   requestAnimationFrame(() => { drawEq(t); drawComp(t); });
 }

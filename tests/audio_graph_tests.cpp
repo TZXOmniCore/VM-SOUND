@@ -71,6 +71,23 @@ public:
     }
 };
 
+class InputDiscontinuityProbeProcessor final : public IAudioProcessor {
+public:
+    void process(const AudioProcessContext& context) noexcept override {
+        last_discontinuity = context.input_discontinuity;
+        if (context.output_channels == nullptr) return;
+        for (std::uint32_t channel = 0U;
+             channel < context.output_channel_count;
+             ++channel) {
+            if (context.output_channels[channel] != nullptr) {
+                std::fill_n(context.output_channels[channel], context.frame_count, 0.0F);
+            }
+        }
+    }
+
+    bool last_discontinuity{false};
+};
+
 class FailingPrepareProcessor final : public IAudioProcessor {
 public:
     core::Result<void> prepare(const AudioDeviceConfig&) override {
@@ -133,6 +150,27 @@ public:
 }
 
 } // namespace
+
+TEST_CASE("Audio graph propagates capture discontinuity to every track processor") {
+    AudioGraphProcessor graph;
+    auto probe = std::make_unique<InputDiscontinuityProbeProcessor>();
+    auto* probe_view = probe.get();
+    REQUIRE(graph.add_track(std::move(probe)));
+    REQUIRE(graph.prepare(stereo_config(16U, 2U, 2U)));
+
+    std::array<float, 4U> input_left{0.1F, 0.2F, 0.3F, 0.4F};
+    std::array<float, 4U> input_right{-0.1F, -0.2F, -0.3F, -0.4F};
+    const float* inputs[]{input_left.data(), input_right.data()};
+    std::array<float, 4U> output_left{};
+    std::array<float, 4U> output_right{};
+    std::array<float*, 2U> outputs{output_left.data(), output_right.data()};
+
+    graph.process({inputs, outputs.data(), 2U, 2U, 4U, 48000.0, true});
+    REQUIRE(probe_view->last_discontinuity);
+
+    graph.process({inputs, outputs.data(), 2U, 2U, 4U, 48000.0, false});
+    REQUIRE_FALSE(probe_view->last_discontinuity);
+}
 
 TEST_CASE("Audio graph prepares and sums independent stereo source tracks") {
     AudioGraphProcessor graph;

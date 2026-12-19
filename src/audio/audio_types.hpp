@@ -28,6 +28,9 @@ struct AudioCallbackData {
     std::uint32_t input_channel_count{0};
     std::uint32_t output_channel_count{0};
     std::uint32_t frame_count{0};
+    // True when this callback's input contains an unknown/missing capture interval.
+    // Output playback remains valid; an active recording must reject this take.
+    bool input_discontinuity{false};
 };
 
 struct AudioProcessContext {
@@ -37,6 +40,7 @@ struct AudioProcessContext {
     std::uint32_t output_channel_count{0};
     std::uint32_t frame_count{0};
     double sample_rate{48000.0};
+    bool input_discontinuity{false};
 };
 
 } // namespace vmsound::audio

@@ -615,6 +615,15 @@ core::Result<std::optional<WaveformPyramid>> WaveformCacheStore::load(
             read_offset += chunk_size;
         }
 
+        // Release the Windows file handle before checksum and structural
+        // validation can remove a corrupt cache entry. The cache is immutable
+        // after publication, so no further reads are needed beyond this point.
+        stream.close();
+        if (stream.fail()) {
+            return core::Result<std::optional<WaveformPyramid>>::failure(
+                core::ErrorCode::Io, "Unable to close waveform cache file after reading.");
+        }
+
         if (cancellation.stop_requested()) {
             return core::Result<std::optional<WaveformPyramid>>::failure(
                 core::ErrorCode::InvalidState, "Waveform cache load was cancelled.");

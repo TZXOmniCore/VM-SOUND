@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 
@@ -48,6 +49,12 @@ public:
     // the take instead of silently publishing a file with missing audio.
     void capture(const AudioProcessContext& context) noexcept;
 
+    // Marks the current take unusable when the owning audio engine or render
+    // endpoint fails. The final WAV is discarded by stop(), never published.
+    void invalidate_due_to_backend_failure() noexcept {
+        backend_failure_detected_.store(true, std::memory_order_release);
+    }
+
     // The graph must detach the sink and quiesce its callback capture tap before
     // stop() releases queue storage. Direct users must provide the same guarantee.
     // Stops accepting data, drains the queue, finalizes WAV and publishes without replacement.
@@ -71,6 +78,8 @@ private:
     void writer_loop() noexcept;
     void cleanup_staging() noexcept;
 
+    // Serializes control-thread start/stop operations. The audio callback never takes this mutex.
+    std::mutex lifecycle_mutex_;
     std::unique_ptr<CaptureBlock[]> queue_;
     alignas(64) std::atomic<std::uint64_t> write_index_{0U};
     alignas(64) std::atomic<std::uint64_t> read_index_{0U};
@@ -80,6 +89,8 @@ private:
     std::atomic<bool> stop_requested_{false};
     std::atomic<bool> session_active_{false};
     std::atomic<bool> worker_failed_{false};
+    std::atomic<bool> input_discontinuity_detected_{false};
+    std::atomic<bool> backend_failure_detected_{false};
 
     std::uint32_t sample_rate_{0U};
     std::uint32_t channel_count_{0U};
@@ -93,6 +104,8 @@ private:
     std::string worker_error_;
 };
 
+static_assert(std::atomic<bool>::is_always_lock_free,
+              "Audio recording integrity flags must be lock-free.");
 static_assert(std::atomic<std::uint64_t>::is_always_lock_free,
               "Audio recording queue indices must be lock-free.");
 static_assert(std::atomic<AudioInputRecorder*>::is_always_lock_free,

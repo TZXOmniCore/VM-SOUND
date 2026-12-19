@@ -25,6 +25,7 @@ function ensureNodes(t) {
   return A.nodes[t.id] = { g, p, aL, aR, eq, in: eq[0] };
 }
 function applyAudio() {
+  if (window.__VM_NATIVE) { if (window.vmNativeScheduleSync) window.vmNativeScheduleSync(); return; }
   if (!A.ctx) return;
   const anySolo = S.project.tracks.some(t => t.solo), now = A.ctx.currentTime, m = S.project.master;
   S.project.tracks.forEach(t => {
@@ -58,7 +59,7 @@ function startSources(pos) {
   const when = c.currentTime + .04; A.t0 = when - pos;
   S.project.tracks.forEach(t => t.regions.forEach(r => startRegion(c, when, pos, t, r)));
 }
-const curPos = () => S.state === 'playing' ? Math.max(S.pos, A.ctx.currentTime - A.t0) : S.pos;
+const curPos = () => window.__VM_NATIVE ? S.pos : (S.state === 'playing' ? Math.max(S.pos, A.ctx.currentTime - A.t0) : S.pos);
 
 /* =========================================================================
    Transporte (estados iguais ao PlaybackStateChangedEvent: Stopped/Playing/Paused)
@@ -71,20 +72,22 @@ function setState(st) {
   $('#clkSt').textContent = ST_TXT[st]; kick();
 }
 function startPlayback() {
+  if (window.__VM_NATIVE) { if (window.vmNativeStartPlayback) window.vmNativeStartPlayback(); return; }
   if (!duration()) { toast('Nenhuma região tem áudio carregado. Importe um WAV, vincule as mídias do projeto ou abra a demonstração.', 'warn'); return; }
   ensureCtx().resume();
   if (S.state === 'playing') { S.pos = curPos(); stopSources(); setState('paused'); return; }
   if (S.pos >= duration() - .01) S.pos = 0;
   startSources(S.pos); setState('playing');
 }
-function stopPlayback() { stopSources(); S.pos = 0; setState('stopped'); updateClock(); }
+function stopPlayback() { if (window.__VM_NATIVE) { if (window.vmNativeStopPlayback) window.vmNativeStopPlayback(); return; } stopSources(); S.pos = 0; setState('stopped'); updateClock(); }
 function seek(t) {
+  if (window.__VM_NATIVE) { if (window.vmNativeSeek) window.vmNativeSeek(t); return; }
   S.pos = clamp(t, 0, duration() || 0);
   if (S.state === 'playing') startSources(S.pos);
   updateClock();
 }
 /* Mudanças que o motor só aceita com ele parado (regiões) refazem as fontes aqui. */
-function restartIfPlaying() { if (S.state === 'playing') { S.pos = curPos(); startSources(S.pos); } }
+function restartIfPlaying() { if (window.__VM_NATIVE) return; if (S.state === 'playing') { S.pos = curPos(); startSources(S.pos); } }
 function updateClock() {
   const p = S.state === 'playing' ? curPos() : S.pos, d = duration();
   $('#clkMain').textContent = fmtTime(p); $('#clkTot').textContent = '/ ' + fmtTime(d);

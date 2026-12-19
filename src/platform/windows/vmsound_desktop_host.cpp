@@ -1,5 +1,4 @@
 #include <windows.h>
-#include <windowsx.h>
 #include <shlobj.h>
 #include <shlwapi.h>
 #include <wrl.h>
@@ -26,6 +25,8 @@ constexpr int kMinimumHeight = 640;
 HWND g_window = nullptr;
 ComPtr<ICoreWebView2Controller> g_controller;
 ComPtr<ICoreWebView2> g_webview;
+EventRegistrationToken g_message_token{};
+EventRegistrationToken g_navigation_token{};
 std::filesystem::path g_ui_directory;
 
 void show_error(const wchar_t* title, HRESULT error) {
@@ -110,6 +111,43 @@ void initialize_webview(HWND window) {
 
                             resize_webview();
 
+                            const HRESULT message_handler = g_webview->add_WebMessageReceived(
+                                Callback<ICoreWebView2WebMessageReceivedEventHandler>(
+                                    [window](ICoreWebView2*, ICoreWebView2WebMessageReceivedEventArgs* args) -> HRESULT {
+                                        LPWSTR message = nullptr;
+                                        if (SUCCEEDED(args->TryGetWebMessageAsString(&message)) && message != nullptr) {
+                                            const bool begin_drag = wcscmp(message, L"vmsound:drag") == 0;
+                                            CoTaskMemFree(message);
+                                            if (begin_drag) {
+                                                ReleaseCapture();
+                                                SendMessageW(window, WM_NCLBUTTONDOWN, HTCAPTION, 0);
+                                            }
+                                        }
+                                        return S_OK;
+                                    }).Get(),
+                                &g_message_token);
+                            if (FAILED(message_handler)) return message_handler;
+
+                            const HRESULT navigation_handler = g_webview->add_NavigationCompleted(
+                                Callback<ICoreWebView2NavigationCompletedEventHandler>(
+                                    [](ICoreWebView2* webview, ICoreWebView2NavigationCompletedEventArgs*) -> HRESULT {
+                                        static constexpr wchar_t drag_script[] = LR"JS(
+                                            (() => {
+                                                const bar = document.getElementById('titlebar');
+                                                if (!bar || bar.dataset.nativeDragBound) return;
+                                                bar.dataset.nativeDragBound = '1';
+                                                bar.addEventListener('mousedown', event => {
+                                                    if (event.button === 0 && !event.target.closest('button')) {
+                                                        window.chrome.webview.postMessage('vmsound:drag');
+                                                    }
+                                                });
+                                            })();
+                                        )JS";
+                                        return webview->ExecuteScript(drag_script, nullptr);
+                                    }).Get(),
+                                &g_navigation_token);
+                            if (FAILED(navigation_handler)) return navigation_handler;
+
                             std::error_code error;
                             const auto index = g_ui_directory / L"index.html";
                             if (!std::filesystem::is_regular_file(index, error) || error) {
@@ -145,19 +183,6 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
         limits->ptMinTrackSize.x = kMinimumWidth;
         limits->ptMinTrackSize.y = kMinimumHeight;
         return 0;
-    }
-    case WM_NCHITTEST: {
-        const LRESULT hit = DefWindowProcW(window, message, wparam, lparam);
-        if (hit != HTCLIENT) return hit;
-        POINT point{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
-        ScreenToClient(window, &point);
-        RECT client{};
-        GetClientRect(window, &client);
-        // Keep the properties button clickable; the rest of the HTML title strip
-        // acts as the native drag region without adding another title bar.
-        if (point.y >= 0 && point.y < 38 && point.x < (client.right - 58))
-            return HTCAPTION;
-        return HTCLIENT;
     }
     case WM_DESTROY:
         if (g_controller) {

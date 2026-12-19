@@ -23,17 +23,6 @@
 namespace vmsound::app {
 namespace {
 
-[[nodiscard]] std::string path_for_diagnostic(
-    const std::filesystem::path& path) noexcept {
-    try {
-        const auto utf8 = path.u8string();
-        return std::string(
-            reinterpret_cast<const char*>(utf8.data()), utf8.size());
-    } catch (...) {
-        return "<path unavailable>";
-    }
-}
-
 [[nodiscard]] core::Result<std::filesystem::path> canonical_project_file(
     const std::filesystem::path& project_file) {
     if (project_file.empty()) {

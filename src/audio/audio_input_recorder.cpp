@@ -181,6 +181,7 @@ core::Result<void> AudioInputRecorder::start(
         }
     }
     if (staging_directory_.empty()) {
+        queue_.reset();
         return Result<void>::failure(
             ErrorCode::Io,
             "Unable to allocate a unique recording staging directory.");
@@ -199,7 +200,7 @@ core::Result<void> AudioInputRecorder::start(
         destination_file_.clear();
         return Result<void>::failure(
             ErrorCode::Io,
-            "Unable to restrict recording staging-directory permissions: "
+            "Unable to restrict recording staging-directory permissions: " +
                 error.message());
     }
 #endif

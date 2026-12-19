@@ -362,7 +362,7 @@ core::Result<AudioRecordingResult> AudioInputRecorder::stop() {
         destination_file_.clear();
         return Result<AudioRecordingResult>::failure(
             ErrorCode::Backend,
-            "Recording discarded because the audio engine or render endpoint failed. "
+            "Recording discarded because the audio engine failed or the render endpoint became unavailable. "
             "The take could not be guaranteed complete and was not published.");
     }
 

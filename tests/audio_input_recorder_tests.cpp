@@ -204,7 +204,7 @@ TEST_CASE("Audio input recorder discards a take invalidated by a render backend 
     const auto result = recorder.stop();
     REQUIRE_FALSE(result);
     REQUIRE(result.error().code == vmsound::core::ErrorCode::Backend);
-    REQUIRE(result.error().message.find("audio engine") != std::string::npos);
+    REQUIRE(result.error().message.find("audio engine failed") != std::string::npos);
     REQUIRE_FALSE(std::filesystem::exists(destination));
 }
 

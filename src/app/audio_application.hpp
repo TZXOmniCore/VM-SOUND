@@ -270,6 +270,8 @@ public:
     }
 
 private:
+    [[nodiscard]] core::Result<void> stop_audio_runtime();
+
     AudioApplication() = default;
 
     [[nodiscard]] core::Result<projects::ProjectDocument>

@@ -323,29 +323,29 @@ core::Result<void> AudioApplication::start() {
     return application_.start();
 }
 
-core::Result<void> AudioApplication::stop() {
-    const auto stop_runtime = [this]() -> core::Result<void> {
-        auto stopped = application_.stop();
-        // A previous lifecycle error can leave the outer Application marked
-        // Stopped while the AudioEngine still owns a failed WASAPI session.
-        // Reconcile the runtime service directly in that case so later imports,
-        // project replacement and playback do not inherit a stale engine.
-        if (application_.state() == core::ApplicationState::Stopped &&
-            audio_state() != audio::AudioEngineState::Stopped && audio_service_) {
-            const auto runtime_stopped = audio_service_->stop();
-            if (!runtime_stopped) return runtime_stopped;
-        }
-        return stopped;
-    };
+core::Result<void> AudioApplication::stop_audio_runtime() {
+    auto stopped = application_.stop();
+    // Reconcile a stale outer lifecycle with a still-active or failed engine.
+    if (application_.state() == core::ApplicationState::Stopped &&
+        audio_state() != audio::AudioEngineState::Stopped && audio_service_) {
+        const auto runtime_stopped = audio_service_->stop();
+        if (!runtime_stopped) return runtime_stopped;
+    }
+    return stopped;
+}
 
+core::Result<void> AudioApplication::stop() {
     if (input_recorder_ && input_recorder_->has_session()) {
-        const bool backend_failed =
+        bool backend_failed =
             audio_state() == audio::AudioEngineState::Failed;
         if (graph_processor_ != nullptr) {
             graph_processor_->set_input_recorder(nullptr);
         }
-        const auto application_stop = stop_runtime();
-        if (backend_failed || !application_stop) {
+        backend_failed = backend_failed ||
+            audio_state() == audio::AudioEngineState::Failed;
+        if (backend_failed) input_recorder_->invalidate_due_to_backend_failure();
+        const auto application_stop = stop_audio_runtime();
+        if (!application_stop) {
             input_recorder_->invalidate_due_to_backend_failure();
         }
         const auto recording = input_recorder_->stop();
@@ -414,16 +414,18 @@ AudioApplication::stop_audio_recording() {
             core::ErrorCode::InvalidState,
             "There is no active input recording to stop.");
     }
-    const bool backend_failed =
+    bool backend_failed =
         audio_state() == audio::AudioEngineState::Failed;
     if (graph_processor_ != nullptr) {
         graph_processor_->set_input_recorder(nullptr);
     }
+    backend_failed = backend_failed ||
+        audio_state() == audio::AudioEngineState::Failed;
 
     core::Result<void> engine_stop = core::Result<void>::success();
     if (backend_failed) {
         input_recorder_->invalidate_due_to_backend_failure();
-        engine_stop = application_.stop();
+        engine_stop = stop_audio_runtime();
         if (!engine_stop) {
             input_recorder_->invalidate_due_to_backend_failure();
         }
@@ -495,13 +497,15 @@ AudioApplication::stop_audio_recording_to_track(
             "The requested recording region ID is already in use.");
     }
 
-    const bool backend_failed =
+    bool backend_failed =
         audio_state() == audio::AudioEngineState::Failed;
     graph_processor_->set_input_recorder(nullptr);
+    backend_failed = backend_failed ||
+        audio_state() == audio::AudioEngineState::Failed;
     if (backend_failed) {
         input_recorder_->invalidate_due_to_backend_failure();
     }
-    const auto stopped = application_.stop();
+    const auto stopped = stop_audio_runtime();
     if (backend_failed || !stopped) {
         input_recorder_->invalidate_due_to_backend_failure();
     }

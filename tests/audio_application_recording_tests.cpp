@@ -375,6 +375,31 @@ TEST_CASE("AudioApplication discards a standalone take when the render backend f
     REQUIRE(application->audio_state() == vmsound::audio::AudioEngineState::Stopped);
 }
 
+TEST_CASE("AudioApplication shutdown discards an active take after render backend failure") {
+    vmsound::test::TemporaryDirectory temporary("vmsound-recording-shutdown-render-failure");
+    const auto project_file = create_empty_recording_project(temporary.path());
+    const auto destination = temporary.path() / "shutdown-render-failed-take.wav";
+
+    auto backend = std::make_unique<CaptureTestBackend>();
+    auto* backend_view = backend.get();
+    auto opened = vmsound::app::AudioApplication::create_for_project(
+        std::move(backend),
+        project_file,
+        vmsound::audio::AudioDeviceConfig{48000.0, 16U, 2U, 2U});
+    REQUIRE(opened);
+    auto application = std::move(opened).value();
+
+    REQUIRE(application->start());
+    REQUIRE(application->start_audio_recording(destination));
+    backend_view->signal_runtime_failure();
+
+    const auto stopped = application->stop();
+    REQUIRE_FALSE(stopped);
+    REQUIRE(stopped.error().message.find("audio engine failed") != std::string::npos);
+    REQUIRE(application->audio_state() == vmsound::audio::AudioEngineState::Stopped);
+    REQUIRE_FALSE(std::filesystem::exists(destination));
+}
+
 TEST_CASE("AudioApplication exposes live microphone input peak and RMS levels") {
     vmsound::test::TemporaryDirectory temporary("vmsound-recording-input-meters");
     const auto project_file = create_empty_recording_project(temporary.path());

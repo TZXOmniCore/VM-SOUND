@@ -5,6 +5,7 @@
 #include <WebView2.h>
 
 #include <algorithm>
+#include <cwchar>
 #include <filesystem>
 #include <string>
 #include <vector>

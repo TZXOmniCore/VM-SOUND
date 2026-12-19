@@ -232,7 +232,8 @@ struct WasapiRenderBackend::Impl final {
     std::string runtime_error;
     std::atomic_bool runtime_failed{false};
     std::atomic<AudioBackendFailureKind> runtime_failure{AudioBackendFailureKind::None};
-    std::atomic_bool device_change_pending{false};
+    std::atomic_bool render_device_change_pending{false};
+    std::atomic_bool capture_device_change_pending{false};
 
     HANDLE render_event{nullptr};
     HANDLE stop_event{nullptr};
@@ -286,6 +287,7 @@ struct WasapiRenderBackend::Impl final {
         std::size_t input_ring_frames{0U};
         double input_ring_read_phase{0.0};
         bool capture_input_discontinuity_pending{false};
+        std::string capture_initialization_error;
 
         [[nodiscard]] const WAVEFORMATEX* active_format() const noexcept {
             return reinterpret_cast<const WAVEFORMATEX*>(selected_format_storage.data());
@@ -294,6 +296,66 @@ struct WasapiRenderBackend::Impl final {
             return reinterpret_cast<const WAVEFORMATEX*>(capture_format_storage.data());
         }
     };
+
+    void report_capture_initialization_failure(
+        WorkerResources& resources,
+        const std::string& message) {
+        if (resources.capture_initialization_error.empty()) {
+            resources.capture_initialization_error = message;
+        }
+    }
+
+    void report_capture_initialization_failure(
+        WorkerResources& resources,
+        const std::string& message,
+        HRESULT result) {
+        (void)result;
+        report_capture_initialization_failure(resources, message);
+    }
+
+    void release_capture_device_resources(WorkerResources& resources) noexcept {
+        if (resources.capture_notifications_registered &&
+            resources.enumerator &&
+            resources.capture_notification_client) {
+            (void)resources.enumerator->UnregisterEndpointNotificationCallback(
+                resources.capture_notification_client.Get());
+            resources.capture_notifications_registered = false;
+        }
+        if (resources.capture_client_started && resources.capture_audio_client) {
+            (void)resources.capture_audio_client->Stop();
+            resources.capture_client_started = false;
+        }
+
+        resources.capture_client.Reset();
+        resources.capture_audio_client.Reset();
+        resources.capture_device.Reset();
+        resources.capture_notification_client.Reset();
+
+        if (resources.local_capture_event != nullptr) {
+            (void)CloseHandle(resources.local_capture_event);
+            resources.local_capture_event = nullptr;
+        }
+    }
+
+    void discard_capture_configuration(WorkerResources& resources) noexcept {
+        release_capture_device_resources(resources);
+        resources.capture_channel_count = 0U;
+        resources.capture_buffer_frames = 0U;
+        resources.capture_packet_planar_storage.clear();
+        resources.capture_packet_channel_pointers.clear();
+        resources.input_callback_planar_storage.clear();
+        resources.input_callback_channel_pointers.clear();
+        resources.input_callback_channel_views.clear();
+        resources.input_ring_storage.clear();
+        resources.input_ring_capacity_frames = 0U;
+        resources.input_ring_prefill_frames = 0U;
+        resources.input_ring_target_frames = 0U;
+        resources.input_ring_read_frame = 0U;
+        resources.input_ring_write_frame = 0U;
+        resources.input_ring_frames = 0U;
+        resources.input_ring_read_phase = 0.0;
+        resources.capture_input_discontinuity_pending = false;
+    }
 
     [[nodiscard]] Result<void> initialize_backend(
         const AudioDeviceConfig& config, AudioCallback audio_callback, void* user_data) {
@@ -329,7 +391,8 @@ struct WasapiRenderBackend::Impl final {
             runtime_error.clear();
             runtime_failure.store(AudioBackendFailureKind::None, std::memory_order_release);
             runtime_failed.store(false, std::memory_order_release);
-            device_change_pending.store(false, std::memory_order_release);
+            render_device_change_pending.store(false, std::memory_order_release);
+            capture_device_change_pending.store(false, std::memory_order_release);
             render_event = nullptr;
             stop_event = nullptr;
         }
@@ -383,7 +446,7 @@ struct WasapiRenderBackend::Impl final {
         if (start_requested || start_completed) {
             return Result<void>::failure(ErrorCode::InvalidState, "WASAPI backend has already been started.");
         }
-        if (device_change_pending.load(std::memory_order_acquire)) {
+        if (render_device_change_pending.load(std::memory_order_acquire)) {
             return Result<void>::failure(
                 ErrorCode::Backend,
                 "The WASAPI endpoint changed during initialization; initialize the backend again before starting.");
@@ -420,7 +483,7 @@ struct WasapiRenderBackend::Impl final {
                 : start_error;
             return Result<void>::failure(ErrorCode::Backend, message);
         }
-        if (device_change_pending.load(std::memory_order_acquire)) {
+        if (render_device_change_pending.load(std::memory_order_acquire)) {
             return Result<void>::failure(
                 ErrorCode::Backend,
                 "The WASAPI endpoint changed during stream startup; initialize the backend again.");
@@ -1202,7 +1265,7 @@ struct WasapiRenderBackend::Impl final {
             return false;
         }
         if ((endpoint_state & DEVICE_STATE_ACTIVE) == 0U) {
-            device_change_pending.store(true, std::memory_order_release);
+            render_device_change_pending.store(true, std::memory_order_release);
         }
 
         // For the default-device mode, verify that the endpoint resolved before
@@ -1210,7 +1273,7 @@ struct WasapiRenderBackend::Impl final {
         if (endpoint_id.empty()) {
             const auto current_default_id = default_audio_device_id(resources.enumerator.Get(), eRender);
             if (current_default_id.empty() || current_default_id != resources.active_endpoint_id) {
-                device_change_pending.store(true, std::memory_order_release);
+                render_device_change_pending.store(true, std::memory_order_release);
             }
         }
 
@@ -1238,7 +1301,7 @@ struct WasapiRenderBackend::Impl final {
             : resources.enumerator->GetDevice(
                   capture_endpoint_id.c_str(), &resources.capture_device);
         if (FAILED(result) || !resources.capture_device) {
-            report_initialization_failure(
+            report_capture_initialization_failure(resources, 
                 FAILED(result)
                     ? describe_hresult("Resolve WASAPI capture endpoint", result)
                     : "Resolving the WASAPI capture endpoint returned a null device interface.",
@@ -1250,7 +1313,7 @@ struct WasapiRenderBackend::Impl final {
         result = resources.capture_device->GetId(&raw_endpoint_id);
         std::unique_ptr<wchar_t, TaskMemStringDeleter> owned_endpoint_id(raw_endpoint_id);
         if (FAILED(result) || !owned_endpoint_id) {
-            report_initialization_failure(
+            report_capture_initialization_failure(resources, 
                 FAILED(result)
                     ? describe_hresult("IMMDevice::GetId(capture endpoint)", result)
                     : "IMMDevice::GetId(capture endpoint) returned a null ID.",
@@ -1263,9 +1326,9 @@ struct WasapiRenderBackend::Impl final {
             resources.active_capture_endpoint_id,
             capture_endpoint_id.empty(),
             eCapture,
-            device_change_pending);
+            capture_device_change_pending);
         if (notification_client == nullptr) {
-            report_initialization_failure(
+            report_capture_initialization_failure(resources, 
                 "Unable to allocate the WASAPI capture endpoint notification client.");
             return false;
         }
@@ -1275,7 +1338,7 @@ struct WasapiRenderBackend::Impl final {
         result = resources.enumerator->RegisterEndpointNotificationCallback(
             resources.capture_notification_client.Get());
         if (FAILED(result)) {
-            report_initialization_failure(
+            report_capture_initialization_failure(resources, 
                 describe_hresult(
                     "IMMDeviceEnumerator::RegisterEndpointNotificationCallback(capture)",
                     result),
@@ -1287,13 +1350,13 @@ struct WasapiRenderBackend::Impl final {
         DWORD endpoint_state = 0U;
         result = resources.capture_device->GetState(&endpoint_state);
         if (FAILED(result)) {
-            report_initialization_failure(
+            report_capture_initialization_failure(resources, 
                 describe_hresult("IMMDevice::GetState(capture endpoint)", result),
                 result);
             return false;
         }
         if ((endpoint_state & DEVICE_STATE_ACTIVE) == 0U) {
-            device_change_pending.store(true, std::memory_order_release);
+            capture_device_change_pending.store(true, std::memory_order_release);
         }
 
         if (capture_endpoint_id.empty()) {
@@ -1301,7 +1364,7 @@ struct WasapiRenderBackend::Impl final {
                 default_audio_device_id(resources.enumerator.Get(), eCapture);
             if (current_default_id.empty() ||
                 current_default_id != resources.active_capture_endpoint_id) {
-                device_change_pending.store(true, std::memory_order_release);
+                capture_device_change_pending.store(true, std::memory_order_release);
             }
         }
 
@@ -1309,7 +1372,7 @@ struct WasapiRenderBackend::Impl final {
             __uuidof(IAudioClient), CLSCTX_ALL, nullptr,
             &resources.capture_audio_client);
         if (FAILED(result) || !resources.capture_audio_client) {
-            report_initialization_failure(
+            report_capture_initialization_failure(resources, 
                 FAILED(result)
                     ? describe_hresult(
                         "IMMDevice::Activate(IAudioClient capture)", result)
@@ -1409,7 +1472,7 @@ struct WasapiRenderBackend::Impl final {
             resources.capture_audio_client->GetMixFormat(&raw_mix_format);
         std::unique_ptr<WAVEFORMATEX, TaskMemDeleter> mix_format(raw_mix_format);
         if (FAILED(result) || !mix_format) {
-            report_initialization_failure(
+            report_capture_initialization_failure(resources, 
                 FAILED(result)
                     ? describe_hresult("IAudioClient::GetMixFormat(capture)", result)
                     : "IAudioClient::GetMixFormat(capture) returned a null format.",
@@ -1445,14 +1508,14 @@ struct WasapiRenderBackend::Impl final {
 
         if (FAILED(support_result) &&
             support_result != AUDCLNT_E_UNSUPPORTED_FORMAT) {
-            report_initialization_failure(
+            report_capture_initialization_failure(resources, 
                 describe_hresult(
                     "IAudioClient::IsFormatSupported(capture)", support_result),
                 support_result);
             return false;
         }
         if (support_result == S_FALSE && !closest_match) {
-            report_initialization_failure(
+            report_capture_initialization_failure(resources, 
                 "WASAPI capture negotiation returned S_FALSE without a closest-match format.");
             return false;
         }
@@ -1468,7 +1531,7 @@ struct WasapiRenderBackend::Impl final {
 
         const auto selected_size = wave_format_size(selected_format);
         if (selected_size < sizeof(WAVEFORMATEX) || selected_size > 1024U) {
-            report_initialization_failure(
+            report_capture_initialization_failure(resources, 
                 "WASAPI returned an invalid capture wave format descriptor.");
             return false;
         }
@@ -1482,7 +1545,7 @@ struct WasapiRenderBackend::Impl final {
                 resources.active_capture_format(),
                 resources.capture_pcm_format,
                 resources.capture_channel_count)) {
-            report_initialization_failure(
+            report_capture_initialization_failure(resources, 
                 "Unsupported WASAPI capture format. Supported formats: Float32, PCM16, PCM24 and PCM32.");
             return false;
         }
@@ -1493,7 +1556,7 @@ struct WasapiRenderBackend::Impl final {
         // audio graph and recorder. Do not reject a valid mono/stereo format.
         if (resources.capture_channel_count == 0U ||
             resources.capture_channel_count > 2U) {
-            report_initialization_failure(
+            report_capture_initialization_failure(resources, 
                 "The WASAPI capture endpoint negotiated " +
                     std::to_string(resources.capture_channel_count) +
                     " input channels. VM SOUND currently supports mono or stereo capture (one or two channels).");
@@ -1503,7 +1566,7 @@ struct WasapiRenderBackend::Impl final {
             static_cast<double>(resources.active_capture_format()->nSamplesPerSec),
             static_cast<double>(resources.active_format()->nSamplesPerSec));
         if (!resampler_prepared) {
-            report_initialization_failure(
+            report_capture_initialization_failure(resources, 
                 "Unable to prepare the capture input sample-rate converter: " +
                     resampler_prepared.error().message);
             return false;
@@ -1622,7 +1685,7 @@ struct WasapiRenderBackend::Impl final {
         resources.local_capture_event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
         if (resources.local_capture_event == nullptr) {
             const DWORD error = GetLastError();
-            report_initialization_failure(
+            report_capture_initialization_failure(resources, 
                 "Unable to create WASAPI capture event. Win32 error: " +
                     std::to_string(error));
             return false;
@@ -1633,7 +1696,7 @@ struct WasapiRenderBackend::Impl final {
             AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_NOPERSIST,
             0, 0, resources.active_capture_format(), nullptr);
         if (FAILED(result)) {
-            report_initialization_failure(
+            report_capture_initialization_failure(resources, 
                 describe_hresult("IAudioClient::Initialize(capture/shared/event)", result),
                 result);
             return false;
@@ -1642,7 +1705,7 @@ struct WasapiRenderBackend::Impl final {
         result = resources.capture_audio_client->SetEventHandle(
             resources.local_capture_event);
         if (FAILED(result)) {
-            report_initialization_failure(
+            report_capture_initialization_failure(resources, 
                 describe_hresult("IAudioClient::SetEventHandle(capture)", result),
                 result);
             return false;
@@ -1652,7 +1715,7 @@ struct WasapiRenderBackend::Impl final {
             &resources.capture_buffer_frames);
         if (FAILED(result) || resources.capture_buffer_frames == 0U ||
             resources.capture_buffer_frames > 262144U) {
-            report_initialization_failure(
+            report_capture_initialization_failure(resources, 
                 FAILED(result)
                     ? describe_hresult("IAudioClient::GetBufferSize(capture)", result)
                     : "WASAPI capture endpoint returned an unsupported buffer frame count.",
@@ -1663,7 +1726,7 @@ struct WasapiRenderBackend::Impl final {
         result = resources.capture_audio_client->GetService(
             IID_PPV_ARGS(&resources.capture_client));
         if (FAILED(result) || !resources.capture_client) {
-            report_initialization_failure(
+            report_capture_initialization_failure(resources, 
                 FAILED(result)
                     ? describe_hresult(
                         "IAudioClient::GetService(IAudioCaptureClient)", result)
@@ -1678,7 +1741,7 @@ struct WasapiRenderBackend::Impl final {
             static_cast<std::size_t>(resources.capture_channel_count);
         if (capture_frames >
             std::numeric_limits<std::size_t>::max() / channels) {
-            report_initialization_failure(
+            report_capture_initialization_failure(resources, 
                 "WASAPI capture buffer dimensions overflow addressable memory.");
             return false;
         }
@@ -1704,7 +1767,7 @@ struct WasapiRenderBackend::Impl final {
             maximum_fifo_frames);
         if (resources.input_ring_capacity_frames >
             std::numeric_limits<std::size_t>::max() / channels) {
-            report_initialization_failure(
+            report_capture_initialization_failure(resources, 
                 "WASAPI capture FIFO dimensions overflow addressable memory.");
             return false;
         }
@@ -1723,7 +1786,7 @@ struct WasapiRenderBackend::Impl final {
             maximum_output_source_frames +
             resources.capture_resampler.right_taps() + 2U;
         if (required_prefill >= resources.input_ring_capacity_frames) {
-            report_initialization_failure(
+            report_capture_initialization_failure(resources, 
                 "The negotiated capture/render ratio requires more input prefill than the bounded FIFO can hold.");
             return false;
         }
@@ -1747,7 +1810,7 @@ struct WasapiRenderBackend::Impl final {
             static_cast<std::size_t>(resources.buffer_frames);
         if (render_callback_frames >
             std::numeric_limits<std::size_t>::max() / channels) {
-            report_initialization_failure(
+            report_capture_initialization_failure(resources, 
                 "WASAPI callback input buffer dimensions overflow addressable memory.");
             return false;
         }
@@ -1785,9 +1848,32 @@ struct WasapiRenderBackend::Impl final {
         if (!select_render_format(resources)) return false;
         if (!initialize_render_stream(resources)) return false;
         if (requested.input_channels > 0U) {
-            if (!initialize_capture_endpoint(resources)) return false;
-            if (!select_capture_format(resources)) return false;
-            if (!initialize_capture_stream(resources)) return false;
+            bool capture_initialized = false;
+            try {
+                capture_initialized =
+                    initialize_capture_endpoint(resources) &&
+                    select_capture_format(resources) &&
+                    initialize_capture_stream(resources);
+            } catch (const std::exception& exception) {
+                report_capture_initialization_failure(
+                    resources,
+                    std::string("WASAPI capture initialization exception: ") +
+                        exception.what());
+            } catch (...) {
+                report_capture_initialization_failure(
+                    resources,
+                    "WASAPI capture initialization raised an unknown exception.");
+            }
+
+            if (!capture_initialized) {
+                discard_capture_configuration(resources);
+            } else if (capture_device_change_pending.exchange(
+                           false, std::memory_order_acq_rel)) {
+                report_capture_initialization_failure(
+                    resources,
+                    "The WASAPI capture endpoint changed during initialization; capture is disabled until the next initialization.");
+                discard_capture_configuration(resources);
+            }
         }
 
         AudioDeviceConfig negotiated = requested;
@@ -1838,7 +1924,7 @@ struct WasapiRenderBackend::Impl final {
     }
 
     [[nodiscard]] bool start_audio_client(WorkerResources& resources) {
-        if (device_change_pending.load(std::memory_order_acquire)) {
+        if (render_device_change_pending.load(std::memory_order_acquire)) {
             report_start_rejection(
                 "The WASAPI endpoint changed before stream startup; initialize the backend again.");
             return false;
@@ -2143,7 +2229,7 @@ AudioBackendFailureKind WasapiRenderBackend::runtime_failure_kind() const noexce
 }
 
 bool WasapiRenderBackend::has_device_change_pending() const noexcept {
-    return impl_->device_change_pending.load(std::memory_order_acquire);
+    return impl_->render_device_change_pending.load(std::memory_order_acquire);
 }
 
 } // namespace vmsound::audio

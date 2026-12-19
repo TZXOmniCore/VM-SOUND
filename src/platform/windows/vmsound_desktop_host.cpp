@@ -143,7 +143,10 @@ void initialize_webview(HWND window) {
                                                 });
                                             })();
                                         )JS";
-                                        return webview->ExecuteScript(drag_script, nullptr);
+                                        return webview->ExecuteScript(
+                                            drag_script,
+                                            Callback<ICoreWebView2ExecuteScriptCompletedHandler>(
+                                                [](HRESULT, LPCWSTR) -> HRESULT { return S_OK; }).Get());
                                     }).Get(),
                                 &g_navigation_token);
                             if (FAILED(navigation_handler)) return navigation_handler;

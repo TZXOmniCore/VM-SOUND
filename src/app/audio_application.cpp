@@ -360,7 +360,7 @@ core::Result<void> AudioApplication::stop() {
         }
         return core::Result<void>::success();
     }
-    return stop_runtime();
+    return stop_audio_runtime();
 }
 
 core::Result<void> AudioApplication::start_audio_recording(

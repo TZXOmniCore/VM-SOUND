@@ -1237,7 +1237,7 @@ struct WasapiRenderBackend::Impl final {
 
         auto* notification_client = new (std::nothrow) WasapiEndpointNotificationClient(
             resources.active_endpoint_id, endpoint_id.empty(), eRender,
-            device_change_pending);
+            render_device_change_pending);
         if (notification_client == nullptr) {
             report_initialization_failure(
                 "Unable to allocate the WASAPI endpoint notification client.");

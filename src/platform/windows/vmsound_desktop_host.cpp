@@ -38,7 +38,7 @@ std::filesystem::path executable_directory() {
     std::vector<wchar_t> buffer(32768);
     const DWORD length = GetModuleFileNameW(nullptr, buffer.data(),
                                              static_cast<DWORD>(buffer.size()));
-    if (length == 0 || length >= buffer.size()) return {};
+    if (length == 0 || length >= static_cast<DWORD>(buffer.size())) return {};
     return std::filesystem::path(buffer.data()).parent_path();
 }
 
@@ -228,8 +228,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_command) {
     const HMONITOR monitor = MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
     MONITORINFO monitor_info{sizeof(monitor_info)};
     if (GetMonitorInfoW(monitor, &monitor_info)) {
-        const int width = std::min(1440, monitor_info.rcWork.right - monitor_info.rcWork.left);
-        const int height = std::min(900, monitor_info.rcWork.bottom - monitor_info.rcWork.top);
+        const int width = std::min(1440, static_cast<int>(monitor_info.rcWork.right - monitor_info.rcWork.left));
+        const int height = std::min(900, static_cast<int>(monitor_info.rcWork.bottom - monitor_info.rcWork.top));
         bounds.right = width;
         bounds.bottom = height;
     }

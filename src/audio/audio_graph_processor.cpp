@@ -495,7 +495,8 @@ void AudioGraphProcessor::process(const AudioProcessContext& context) noexcept {
                 context.input_channel_count,
                 2U,
                 static_cast<std::uint32_t>(block_frames),
-                context.sample_rate
+                context.sample_rate,
+                context.input_discontinuity
             };
             track.processor->process(track_context);
 

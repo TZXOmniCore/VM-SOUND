@@ -58,6 +58,63 @@ target_link_libraries(vmsound_core PUBLIC nlohmann_json::nlohmann_json)
 target_compile_features(vmsound_core PUBLIC cxx_std_20)
 
 if(WIN32)
+    option(VMSOUND_BUILD_DESKTOP_APP "Build the native VM SOUND Windows desktop application" ON)
+    set(VMSOUND_WEBVIEW2_VERSION "1.0.4402.50" CACHE STRING "Pinned Microsoft WebView2 SDK version")
+
+    if(VMSOUND_BUILD_DESKTOP_APP)
+        set(VMSOUND_WEBVIEW2_ROOT "${CMAKE_BINARY_DIR}/_deps/webview2")
+        set(VMSOUND_WEBVIEW2_HEADER "${VMSOUND_WEBVIEW2_ROOT}/build/native/include/WebView2.h")
+        set(VMSOUND_WEBVIEW2_LOADER "${VMSOUND_WEBVIEW2_ROOT}/build/native/x64/WebView2LoaderStatic.lib")
+
+        if(NOT EXISTS "${VMSOUND_WEBVIEW2_HEADER}" OR NOT EXISTS "${VMSOUND_WEBVIEW2_LOADER}")
+            set(_webview2_package "${CMAKE_BINARY_DIR}/_deps/webview2-${VMSOUND_WEBVIEW2_VERSION}.nupkg")
+            file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/_deps")
+            file(DOWNLOAD
+                "https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/${VMSOUND_WEBVIEW2_VERSION}"
+                "${_webview2_package}"
+                TLS_VERIFY ON
+                SHOW_PROGRESS
+                STATUS _webview2_download_status
+            )
+            list(GET _webview2_download_status 0 _webview2_download_code)
+            if(NOT _webview2_download_code EQUAL 0)
+                list(GET _webview2_download_status 1 _webview2_download_message)
+                message(FATAL_ERROR "Unable to download the pinned WebView2 SDK: ${_webview2_download_message}")
+            endif()
+            file(ARCHIVE_EXTRACT INPUT "${_webview2_package}" DESTINATION "${VMSOUND_WEBVIEW2_ROOT}")
+        endif()
+
+        if(NOT EXISTS "${VMSOUND_WEBVIEW2_HEADER}" OR NOT EXISTS "${VMSOUND_WEBVIEW2_LOADER}")
+            message(FATAL_ERROR "The WebView2 NuGet package does not contain the expected x64 native SDK files.")
+        endif()
+
+        add_executable(vmsound_desktop WIN32 src/platform/windows/vmsound_desktop_host.cpp)
+        target_include_directories(vmsound_desktop PRIVATE "${VMSOUND_WEBVIEW2_ROOT}/build/native/include")
+        target_link_libraries(vmsound_desktop PRIVATE
+            VMSound::Core
+            "${VMSOUND_WEBVIEW2_LOADER}"
+            shlwapi shell32 ole32 uuid version
+        )
+        target_compile_definitions(vmsound_desktop PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+        if(MSVC)
+            target_compile_options(vmsound_desktop PRIVATE /W4 /permissive- /Zc:preprocessor /EHsc)
+        endif()
+        add_custom_command(TARGET vmsound_desktop POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_directory
+                "${CMAKE_SOURCE_DIR}/ui"
+                "$<TARGET_FILE_DIR:vmsound_desktop>/ui"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${VMSOUND_WEBVIEW2_ROOT}/LICENSE.txt"
+                "$<TARGET_FILE_DIR:vmsound_desktop>/THIRD-PARTY-WEBVIEW2-LICENSE.txt"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${VMSOUND_WEBVIEW2_ROOT}/NOTICE.txt"
+                "$<TARGET_FILE_DIR:vmsound_desktop>/THIRD-PARTY-WEBVIEW2-NOTICE.txt"
+            COMMENT "Copying the original VM SOUND UI assets and WebView2 notices beside the desktop executable"
+        )
+    endif()
+endif()
+
+if(WIN32)
     target_sources(vmsound_core PRIVATE
         src/platform/windows/wasapi_render_backend.cpp
     )

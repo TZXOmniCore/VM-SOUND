@@ -30,6 +30,23 @@ jobs:
         run: cmake -S . -B build -A x64 -DVMSOUND_BUILD_TESTS=ON
       - name: Build foundation
         run: cmake --build build --config Release --parallel
+      - name: Verify desktop UI bundle
+        shell: pwsh
+        run: |
+          if (!(Test-Path "build/Release/vmsound_desktop.exe")) { throw "Desktop executable was not produced." }
+          if (!(Test-Path "build/Release/ui/index.html")) { throw "Original UI entry point was not copied beside the executable." }
+          $expected = @("css/app.css", "js/00-util.js", "js/10-project-model.js", "js/20-demo-audio.js", "js/30-preview-audio.js", "js/40-meters-waveform.js", "js/50-controls.js", "js/60-views.js", "js/62-view-fx.js", "js/64-view-export.js", "js/70-actions.js")
+          foreach ($file in $expected) {
+            if (!(Test-Path ("build/Release/ui/" + $file))) { throw "Missing UI asset: $file" }
+          }
+      - name: Upload desktop UI bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: VM-SOUND-Desktop-UI-Windows-x64
+          if-no-files-found: error
+          path: |
+            build/Release/vmsound_desktop.exe
+            build/Release/ui/**
       - name: Build WASAPI smoke tool
         run: cmake --build build --config Release --target vmsound_wasapi_smoke --parallel
       - name: Build WAV playback smoke tool

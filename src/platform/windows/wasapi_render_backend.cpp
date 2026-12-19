@@ -794,6 +794,12 @@ struct WasapiRenderBackend::Impl final {
         resources.capture_input_discontinuity_pending = true;
     }
 
+    void disable_capture_stream(WorkerResources& resources) noexcept {
+        release_capture_device_resources(resources);
+        reset_capture_input(resources);
+        resources.capture_input_discontinuity_pending = true;
+    }
+
     [[nodiscard]] bool append_capture_packet(
         WorkerResources& resources,
         UINT32 frame_count) {
@@ -829,11 +835,13 @@ struct WasapiRenderBackend::Impl final {
             HRESULT result =
                 resources.capture_client->GetNextPacketSize(&next_packet_frames);
             if (FAILED(result)) {
-                report_runtime_failure(
+                report_capture_initialization_failure(
+                    resources,
                     describe_hresult(
                         "IAudioCaptureClient::GetNextPacketSize", result),
                     result);
-                return false;
+                disable_capture_stream(resources);
+                return true;
             }
             if (next_packet_frames == 0U) return true;
 
@@ -849,10 +857,12 @@ struct WasapiRenderBackend::Impl final {
                 &device_position,
                 &qpc_position);
             if (FAILED(result)) {
-                report_runtime_failure(
+                report_capture_initialization_failure(
+                    resources,
                     describe_hresult("IAudioCaptureClient::GetBuffer", result),
                     result);
-                return false;
+                disable_capture_stream(resources);
+                return true;
             }
 
             (void)device_position;
@@ -905,11 +915,13 @@ struct WasapiRenderBackend::Impl final {
             const HRESULT release_result =
                 resources.capture_client->ReleaseBuffer(packet_frames);
             if (FAILED(release_result)) {
-                report_runtime_failure(
+                report_capture_initialization_failure(
+                    resources,
                     describe_hresult(
                         "IAudioCaptureClient::ReleaseBuffer", release_result),
                     release_result);
-                return false;
+                disable_capture_stream(resources);
+                return true;
             }
 
             if (!packet_valid && !data_discontinuity) {
@@ -1063,8 +1075,8 @@ struct WasapiRenderBackend::Impl final {
 
         bool capture_input_ready = false;
         bool input_discontinuity = false;
-        if (resources.capture_client) {
-            capture_input_ready =
+        if (resources.capture_channel_count > 0U) {
+            capture_input_ready = resources.capture_client &&
                 resources.input_ring_frames >= resources.input_ring_prefill_frames;
             if (capture_input_ready) {
                 capture_input_ready =
@@ -1087,16 +1099,18 @@ struct WasapiRenderBackend::Impl final {
                 }
             }
             input_discontinuity =
-                resources.capture_input_discontinuity_pending || !capture_input_ready;
+                !resources.capture_client ||
+                resources.capture_input_discontinuity_pending ||
+                !capture_input_ready;
         }
 
         if (callback != nullptr) {
             const AudioCallbackData callback_data{
-                resources.capture_client
+                resources.capture_channel_count > 0U
                     ? resources.input_callback_channel_views.data()
                     : nullptr,
                 resources.output_channel_pointers.data(),
-                resources.capture_client ? resources.capture_channel_count : 0U,
+                resources.capture_channel_count,
                 resources.channel_count,
                 frames_available,
                 input_discontinuity};
@@ -1149,23 +1163,48 @@ struct WasapiRenderBackend::Impl final {
         // When both auto-reset events are signaled, process a render deadline
         // first and drain capture packets in render_one_buffer(). This avoids
         // sustained capture notifications starving the output clock.
-        HANDLE wait_handles[3]{
-            resources.local_stop_event,
-            resources.local_render_event,
-            resources.capture_client ? resources.local_capture_event : nullptr
-        };
-        const DWORD handle_count = resources.capture_client ? 3U : 2U;
         constexpr DWORD render_handle_index = 1U;
         constexpr DWORD capture_handle_index = 2U;
         constexpr DWORD stop_poll_interval_ms = 250U;
 
         for (;;) {
+            if (render_device_change_pending.load(std::memory_order_acquire)) {
+                report_runtime_failure(
+                    "The active WASAPI render endpoint changed; output must be reopened.");
+                return;
+            }
+
+            if (capture_device_change_pending.exchange(
+                    false, std::memory_order_acq_rel) &&
+                resources.capture_client) {
+                report_capture_initialization_failure(
+                    resources,
+                    "The active WASAPI capture endpoint changed; capture has been disabled while output continues.");
+                disable_capture_stream(resources);
+            }
+
+            HANDLE wait_handles[3]{
+                resources.local_stop_event,
+                resources.local_render_event,
+                resources.capture_client ? resources.local_capture_event : nullptr
+            };
+            const DWORD handle_count = resources.capture_client ? 3U : 2U;
             const DWORD wait_result = WaitForMultipleObjects(
                 handle_count, wait_handles, FALSE, stop_poll_interval_ms);
             if (wait_result == WAIT_FAILED) {
                 const DWORD wait_error = GetLastError();
+                if (resources.capture_client &&
+                    resources.local_capture_event != nullptr &&
+                    WaitForSingleObject(resources.local_capture_event, 0U) == WAIT_FAILED) {
+                    report_capture_initialization_failure(
+                        resources,
+                        "The WASAPI capture event became invalid. Win32 error: " +
+                            std::to_string(wait_error));
+                    disable_capture_stream(resources);
+                    continue;
+                }
                 report_runtime_failure(
-                    "WASAPI event wait failed. Win32 error: " +
+                    "WASAPI render/stop event wait failed. Win32 error: " +
                     std::to_string(wait_error));
                 return;
             }
@@ -1935,14 +1974,27 @@ struct WasapiRenderBackend::Impl final {
             (void)AvSetMmThreadPriority(resources.mmcss_handle, AVRT_PRIORITY_HIGH);
         }
 
+        if (capture_device_change_pending.exchange(
+                false, std::memory_order_acq_rel) &&
+            resources.capture_client) {
+            report_capture_initialization_failure(
+                resources,
+                "The WASAPI capture endpoint changed before startup; capture is disabled while output continues.");
+            disable_capture_stream(resources);
+        }
+
         if (resources.capture_audio_client) {
             const HRESULT capture_start_result =
                 resources.capture_audio_client->Start();
             if (FAILED(capture_start_result)) {
-                report_start_result(capture_start_result);
-                return false;
+                report_capture_initialization_failure(
+                    resources,
+                    describe_hresult("IAudioClient::Start(capture)", capture_start_result),
+                    capture_start_result);
+                disable_capture_stream(resources);
+            } else {
+                resources.capture_client_started = true;
             }
-            resources.capture_client_started = true;
         }
 
         const HRESULT result = resources.audio_client->Start();
@@ -1953,25 +2005,9 @@ struct WasapiRenderBackend::Impl final {
     }
 
     void cleanup_worker_resources(WorkerResources& resources) noexcept {
-        if (resources.capture_notifications_registered &&
-            resources.enumerator &&
-            resources.capture_notification_client) {
-            const HRESULT unregister_result =
-                resources.enumerator->UnregisterEndpointNotificationCallback(
-                    resources.capture_notification_client.Get());
-            if (FAILED(unregister_result)) {
-                try {
-                    report_runtime_failure(
-                        describe_hresult(
-                            "IMMDeviceEnumerator::UnregisterEndpointNotificationCallback(capture)",
-                            unregister_result),
-                        unregister_result);
-                } catch (...) {
-                    publish_worker_failure_fallback();
-                }
-            }
-            resources.capture_notifications_registered = false;
-        }
+        // Capture is optional. Its shutdown diagnostics must not overwrite or fail
+        // the independent render stream's lifecycle.
+        release_capture_device_resources(resources);
         if (resources.notifications_registered &&
             resources.enumerator &&
             resources.notification_client) {
@@ -1990,24 +2026,6 @@ struct WasapiRenderBackend::Impl final {
                 }
             }
             resources.notifications_registered = false;
-        }
-        if (resources.capture_client_started && resources.capture_audio_client) {
-            HRESULT stop_result = E_UNEXPECTED;
-            (void)detail::run_wasapi_cleanup_noexcept(
-                [&]() noexcept {
-                    stop_result = resources.capture_audio_client->Stop();
-                    return SUCCEEDED(stop_result);
-                },
-                [&]() noexcept {
-                    try {
-                        report_runtime_failure(
-                            describe_hresult("IAudioClient::Stop(capture)", stop_result),
-                            stop_result);
-                    } catch (...) {
-                        publish_worker_failure_fallback();
-                    }
-                });
-            resources.capture_client_started = false;
         }
         if (resources.client_started && resources.audio_client) {
             HRESULT stop_result = E_UNEXPECTED;
@@ -2041,20 +2059,6 @@ struct WasapiRenderBackend::Impl final {
         }
         close_worker_events(resources.local_render_event, resources.local_stop_event);
         resources.local_render_event = nullptr;
-        if (resources.local_capture_event != nullptr) {
-            DWORD capture_close_error = ERROR_GEN_FAILURE;
-            (void)detail::run_wasapi_cleanup_noexcept(
-                [&]() noexcept {
-                    if (CloseHandle(resources.local_capture_event)) return true;
-                    capture_close_error = GetLastError();
-                    return false;
-                },
-                [&]() noexcept {
-                    report_win32_cleanup_failure_noexcept(
-                        "CloseHandle(capture event)", capture_close_error);
-                });
-            resources.local_capture_event = nullptr;
-        }
         resources.local_stop_event = nullptr;
     }
 

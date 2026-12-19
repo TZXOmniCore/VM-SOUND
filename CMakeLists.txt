@@ -103,7 +103,13 @@ if(WIN32)
             COMMAND ${CMAKE_COMMAND} -E copy_directory
                 "${CMAKE_SOURCE_DIR}/ui"
                 "$<TARGET_FILE_DIR:vmsound_desktop>/ui"
-            COMMENT "Copying the original VM SOUND UI assets beside the desktop executable"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${VMSOUND_WEBVIEW2_ROOT}/LICENSE.txt"
+                "$<TARGET_FILE_DIR:vmsound_desktop>/THIRD-PARTY-WEBVIEW2-LICENSE.txt"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${VMSOUND_WEBVIEW2_ROOT}/NOTICE.txt"
+                "$<TARGET_FILE_DIR:vmsound_desktop>/THIRD-PARTY-WEBVIEW2-NOTICE.txt"
+            COMMENT "Copying the original VM SOUND UI assets and WebView2 notices beside the desktop executable"
         )
     endif()
 endif()

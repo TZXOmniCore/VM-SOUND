@@ -10,9 +10,6 @@
 #include <string>
 #include <vector>
 
-#pragma comment(lib, "WebView2LoaderStatic.lib")
-#pragma comment(lib, "Shlwapi.lib")
-#pragma comment(lib, "Shell32.lib")
 
 namespace {
 using Microsoft::WRL::Callback;

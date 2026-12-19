@@ -1,5 +1,6 @@
 #include <windows.h>
 #include <shlobj.h>
+#include <shellapi.h>
 #include <shlwapi.h>
 #include <wrl.h>
 #include <WebView2.h>
@@ -19,6 +20,8 @@ constexpr wchar_t kWindowClass[] = L"VMSoundDesktopWindow";
 constexpr wchar_t kAppTitle[] = L"VM SOUND";
 constexpr int kMinimumWidth = 1024;
 constexpr int kMinimumHeight = 640;
+constexpr UINT kSmokeFinishedMessage = WM_APP + 17;
+constexpr UINT_PTR kSmokeTimer = 17;
 
 HWND g_window = nullptr;
 ComPtr<ICoreWebView2Controller> g_controller;
@@ -26,11 +29,18 @@ ComPtr<ICoreWebView2> g_webview;
 EventRegistrationToken g_message_token{};
 EventRegistrationToken g_navigation_token{};
 std::filesystem::path g_ui_directory;
+bool g_smoke_test = false;
+int g_smoke_exit_code = 0;
 
 void show_error(const wchar_t* title, HRESULT error) {
     wchar_t message[256]{};
     swprintf_s(message, L"Falha ao iniciar a interface do VM SOUND.\nCódigo: 0x%08X",
                static_cast<unsigned int>(error));
+    if (g_smoke_test && IsWindow(g_window)) {
+        g_smoke_exit_code = 1;
+        PostMessageW(g_window, kSmokeFinishedMessage, 0, 0);
+        return;
+    }
     MessageBoxW(g_window, message, title, MB_OK | MB_ICONERROR);
 }
 
@@ -128,23 +138,55 @@ void initialize_webview(HWND window) {
 
                             const HRESULT navigation_handler = g_webview->add_NavigationCompleted(
                                 Callback<ICoreWebView2NavigationCompletedEventHandler>(
-                                    [](ICoreWebView2* webview, ICoreWebView2NavigationCompletedEventArgs*) -> HRESULT {
-                                        static constexpr wchar_t drag_script[] = LR"JS(
+                                    [window](ICoreWebView2* webview, ICoreWebView2NavigationCompletedEventArgs* args) -> HRESULT {
+                                        BOOL navigation_succeeded = FALSE;
+                                        if (FAILED(args->get_IsSuccess(&navigation_succeeded)) || !navigation_succeeded) {
+                                            if (g_smoke_test) {
+                                                g_smoke_exit_code = 1;
+                                                PostMessageW(window, kSmokeFinishedMessage, 0, 0);
+                                            }
+                                            return S_OK;
+                                        }
+
+                                        static constexpr wchar_t integration_script[] = LR"JS(
                                             (() => {
                                                 const bar = document.getElementById('titlebar');
-                                                if (!bar || bar.dataset.nativeDragBound) return;
-                                                bar.dataset.nativeDragBound = '1';
-                                                bar.addEventListener('mousedown', event => {
-                                                    if (event.button === 0 && !event.target.closest('button')) {
-                                                        window.chrome.webview.postMessage('vmsound:drag');
-                                                    }
-                                                });
+                                                if (bar && !bar.dataset.nativeDragBound) {
+                                                    bar.dataset.nativeDragBound = '1';
+                                                    bar.addEventListener('mousedown', event => {
+                                                        if (event.button === 0 && !event.target.closest('button')) {
+                                                            window.chrome.webview.postMessage('vmsound:drag');
+                                                        }
+                                                    });
+                                                }
+                                                return !!(
+                                                    bar &&
+                                                    document.getElementById('btnInsp') &&
+                                                    document.getElementById('app') &&
+                                                    document.getElementById('main') &&
+                                                    document.styleSheets.length > 0 &&
+                                                    window.__vm &&
+                                                    typeof window.__vm.play === 'function'
+                                                );
                                             })();
                                         )JS";
-                                        return webview->ExecuteScript(
-                                            drag_script,
+                                        const HRESULT script_result = webview->ExecuteScript(
+                                            integration_script,
                                             Callback<ICoreWebView2ExecuteScriptCompletedHandler>(
-                                                [](HRESULT, LPCWSTR) -> HRESULT { return S_OK; }).Get());
+                                                [window](HRESULT error, LPCWSTR result) -> HRESULT {
+                                                    if (g_smoke_test) {
+                                                        const bool loaded = SUCCEEDED(error) && result != nullptr &&
+                                                            wcscmp(result, L"true") == 0;
+                                                        g_smoke_exit_code = loaded ? 0 : 1;
+                                                        PostMessageW(window, kSmokeFinishedMessage, 0, 0);
+                                                    }
+                                                    return S_OK;
+                                                }).Get());
+                                        if (FAILED(script_result) && g_smoke_test) {
+                                            g_smoke_exit_code = 1;
+                                            PostMessageW(window, kSmokeFinishedMessage, 0, 0);
+                                        }
+                                        return script_result;
                                     }).Get(),
                                 &g_navigation_token);
                             if (FAILED(navigation_handler)) return navigation_handler;
@@ -152,17 +194,14 @@ void initialize_webview(HWND window) {
                             std::error_code error;
                             const auto index = g_ui_directory / L"index.html";
                             if (!std::filesystem::is_regular_file(index, error) || error) {
-                                MessageBoxW(window,
-                                    L"Não foi possível localizar ui\\index.html ao lado do executável.",
-                                    kAppTitle, MB_OK | MB_ICONERROR);
+                                show_error(kAppTitle, HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND));
                                 return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
                             }
 
                             std::vector<wchar_t> uri(32768);
                             DWORD uri_length = static_cast<DWORD>(uri.size());
                             if (UrlCreateFromPathW(index.c_str(), uri.data(), &uri_length, 0) != S_OK) {
-                                MessageBoxW(window, L"Não foi possível abrir o arquivo da interface.",
-                                            kAppTitle, MB_OK | MB_ICONERROR);
+                                show_error(kAppTitle, E_FAIL);
                                 return E_FAIL;
                             }
                             return g_webview->Navigate(uri.data());
@@ -185,13 +224,27 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
         limits->ptMinTrackSize.y = kMinimumHeight;
         return 0;
     }
+    case kSmokeFinishedMessage:
+        if (g_smoke_test) {
+            KillTimer(window, kSmokeTimer);
+            DestroyWindow(window);
+            return 0;
+        }
+        return 0;
+    case WM_TIMER:
+        if (g_smoke_test && wparam == kSmokeTimer) {
+            g_smoke_exit_code = 1;
+            DestroyWindow(window);
+            return 0;
+        }
+        break;
     case WM_DESTROY:
         if (g_controller) {
             g_controller->Close();
             g_controller.Reset();
             g_webview.Reset();
         }
-        PostQuitMessage(0);
+        PostQuitMessage(g_smoke_test ? g_smoke_exit_code : 0);
         return 0;
     default:
         return DefWindowProcW(window, message, wparam, lparam);
@@ -200,6 +253,15 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_command) {
+    int argument_count = 0;
+    LPWSTR* arguments = CommandLineToArgvW(GetCommandLineW(), &argument_count);
+    if (arguments != nullptr) {
+        for (int i = 1; i < argument_count; ++i) {
+            if (wcscmp(arguments[i], L"--smoke-test") == 0) g_smoke_test = true;
+        }
+        LocalFree(arguments);
+    }
+
     const HRESULT com_result = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     if (FAILED(com_result)) {
         MessageBoxW(nullptr, L"Não foi possível inicializar o COM para a interface.",
@@ -245,8 +307,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_command) {
         return 1;
     }
 
-    ShowWindow(g_window, show_command);
+    ShowWindow(g_window, g_smoke_test ? SW_SHOW : show_command);
     UpdateWindow(g_window);
+    if (g_smoke_test) SetTimer(g_window, kSmokeTimer, 20000, nullptr);
     initialize_webview(g_window);
 
     MSG message{};

@@ -729,7 +729,6 @@ struct WasapiRenderBackend::Impl final {
         resources.input_ring_frames = history_frames;
         resources.input_ring_read_phase = static_cast<double>(history_frames);
         resources.capture_input_discontinuity_pending = true;
-        resources.capture_input_discontinuity_pending = true;
     }
 
     [[nodiscard]] bool append_capture_packet(
@@ -739,9 +738,7 @@ struct WasapiRenderBackend::Impl final {
         if (resources.input_ring_frames > resources.input_ring_capacity_frames ||
             frames > resources.input_ring_capacity_frames -
                 resources.input_ring_frames) {
-            // Capture overflow loses input continuity, but it must not terminate
-            // the independent WASAPI render stream. Re-prime the capture FIFO.
-            reset_capture_input(resources);
+            // The caller resets the capture FIFO after releasing this packet.
             return false;
         }
 

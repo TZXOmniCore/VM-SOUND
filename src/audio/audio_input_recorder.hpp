@@ -94,6 +94,8 @@ private:
     std::string worker_error_;
 };
 
+static_assert(std::atomic<bool>::is_always_lock_free,
+              "Audio recording integrity flags must be lock-free.");
 static_assert(std::atomic<std::uint64_t>::is_always_lock_free,
               "Audio recording queue indices must be lock-free.");
 static_assert(std::atomic<AudioInputRecorder*>::is_always_lock_free,

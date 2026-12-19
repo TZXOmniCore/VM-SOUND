@@ -1,11 +1,13 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <windowsx.h>
 #include <shlobj.h>
 #include <shlwapi.h>
 #include <wrl.h>
 #include <WebView2.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -200,8 +202,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_command) {
     const HMONITOR monitor = MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
     MONITORINFO monitor_info{sizeof(monitor_info)};
     if (GetMonitorInfoW(monitor, &monitor_info)) {
-        const int width = min(1440, monitor_info.rcWork.right - monitor_info.rcWork.left);
-        const int height = min(900, monitor_info.rcWork.bottom - monitor_info.rcWork.top);
+        const int width = std::min(1440, monitor_info.rcWork.right - monitor_info.rcWork.left);
+        const int height = std::min(900, monitor_info.rcWork.bottom - monitor_info.rcWork.top);
         bounds.right = width;
         bounds.bottom = height;
     }

@@ -20,7 +20,7 @@ using Microsoft::WRL::ComPtr;
 
 constexpr wchar_t kWindowClass[] = L"VMSoundDesktopWindow";
 constexpr wchar_t kAppTitle[] = L"VM SOUND";
-constexpr int kMinimumWidth = 980;
+constexpr int kMinimumWidth = 1024;
 constexpr int kMinimumHeight = 640;
 
 HWND g_window = nullptr;
@@ -155,7 +155,7 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
         GetClientRect(window, &client);
         // Keep the properties button clickable; the rest of the HTML title strip
         // acts as the native drag region without adding another title bar.
-        if (point.y >= 0 && point.y < 54 && point.x < (client.right - 58))
+        if (point.y >= 0 && point.y < 38 && point.x < (client.right - 58))
             return HTCAPTION;
         return HTCLIENT;
     }

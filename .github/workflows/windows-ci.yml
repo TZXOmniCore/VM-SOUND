@@ -35,6 +35,8 @@ jobs:
         run: |
           if (!(Test-Path "build/Release/vmsound_desktop.exe")) { throw "Desktop executable was not produced." }
           if (!(Test-Path "build/Release/ui/index.html")) { throw "Original UI entry point was not copied beside the executable." }
+          if (!(Test-Path "build/Release/THIRD-PARTY-WEBVIEW2-LICENSE.txt")) { throw "WebView2 license notice was not copied." }
+          if (!(Test-Path "build/Release/THIRD-PARTY-WEBVIEW2-NOTICE.txt")) { throw "WebView2 third-party notice was not copied." }
           $expected = @("css/app.css", "js/00-util.js", "js/10-project-model.js", "js/20-demo-audio.js", "js/30-preview-audio.js", "js/40-meters-waveform.js", "js/50-controls.js", "js/60-views.js", "js/62-view-fx.js", "js/64-view-export.js", "js/70-actions.js")
           foreach ($file in $expected) {
             if (!(Test-Path ("build/Release/ui/" + $file))) { throw "Missing UI asset: $file" }
@@ -47,6 +49,8 @@ jobs:
           path: |
             build/Release/vmsound_desktop.exe
             build/Release/ui/**
+            build/Release/THIRD-PARTY-WEBVIEW2-LICENSE.txt
+            build/Release/THIRD-PARTY-WEBVIEW2-NOTICE.txt
       - name: Build WASAPI smoke tool
         run: cmake --build build --config Release --target vmsound_wasapi_smoke --parallel
       - name: Build WAV playback smoke tool

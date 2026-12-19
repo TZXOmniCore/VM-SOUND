@@ -14,8 +14,9 @@ A versão Iniciante e a versão Expert precisam oferecer **o mesmo conjunto de f
 - `ui/js/60-views.js` informa que EQ e compressor não afetam o som na prévia / compressor só armazena valores.
 - `ui/js/62-view-fx.js` mantém parâmetros EQ/compressor no documento de projeto e chama `applyAudio()`, mas isso não prova que a cadeia nativa WASAPI use esses parâmetros.
 - `src/audio/audio_graph_processor.cpp` contém processamento de EQ e compressor por faixa no grafo nativo.
-- `src/platform/windows/vmsound_desktop_host.cpp` recebe atualmente mensagens WebView2 para arrastar a janela; a inspeção não encontrou uma ponte de comandos DSP entre UI e motor.
-- A prévia Web Audio não pode ser confundida com o motor nativo do executável. O caminho de reprodução, monitoramento e exportação precisa ser integrado e validado.
+- `src/platform/windows/vmsound_desktop_host.cpp` recebe atualmente mensagens WebView2 apenas para arrastar a janela; não encaminha comandos DSP.
+- O `CMakeLists.txt` compila `vmsound_desktop` somente com `src/platform/windows/vmsound_desktop_host.cpp`. Embora o alvo faça link com `VMSound::Core`, o host inspecionado não instancia `AudioApplication`, não cria backend WASAPI e não carrega projeto no motor. Portanto, o executável de desktop atualmente hospeda a UI, mas não conecta o transporte/edição dessa UI ao motor C++.
+- A prévia Web Audio é quem reproduz o áudio na página de prévia. Isso explica a discrepância relatada: ouvir o arquivo não comprova que o motor C++ está tocando ou recebendo os ajustes. A integração nativa do host é um bloqueador P0, anterior à adição de novos efeitos.
 
 ## Experiência principal de edição
 O primeiro fluxo visível após abrir/importar uma música deve ser o **Editor**, não uma tela com aparência de player.

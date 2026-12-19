@@ -331,3 +331,19 @@ kbd{font:500 11px var(--num);border:1px solid var(--line2);border-bottom-width:2
 .xbar{height:10px;background:var(--bg0);border:1px solid var(--line2);border-radius:3px;overflow:hidden;margin-bottom:12px}
 .xbar i{display:block;height:100%;background:var(--amber);transform-origin:left;transform:scaleX(0);transition:transform .2s linear}
 .warnt{color:#e8c26a}
+
+
+/* ---------- VM SOUND 1.6: workspace mode selector ---------- */
+.workspace-mode{display:flex;align-items:center;gap:4px;padding:3px;border:1px solid var(--line2);border-radius:6px;background:var(--bg0)}
+.workspace-mode-label{padding:0 7px;color:var(--tx3);font-size:11px}
+.workspace-mode button{height:28px;padding:0 11px;border-radius:4px;color:var(--tx2);font-size:12px;font-weight:600;white-space:nowrap}
+.workspace-mode button:hover{background:var(--bg3);color:var(--tx)}
+.workspace-mode button[aria-pressed=true]{background:var(--amber);color:#211706}
+body[data-workspace-mode=beginner] .fx-grid{gap:20px}
+body[data-workspace-mode=beginner] .fxs{border:1px solid var(--line);border-radius:8px;padding:16px;background:var(--bg1)}
+body[data-workspace-mode=beginner] .fxs h2{font-size:16px}
+body[data-workspace-mode=beginner] .fxs .note{font-size:12.5px}
+body[data-workspace-mode=beginner] .fxs .num{min-height:32px}
+body[data-workspace-mode=beginner] .bandbtn{min-height:32px}
+body[data-workspace-mode=beginner] .pr{min-height:44px}
+@media(max-width:760px){.workspace-mode-label{display:none}.workspace-mode button{padding:0 8px}}

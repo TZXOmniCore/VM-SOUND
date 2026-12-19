@@ -261,7 +261,7 @@ TEST_CASE("Audio graph forwards capture discontinuity and prevents publication o
     std::array<float, 4U> output_left{};
     std::array<float, 4U> output_right{};
     float* outputs[]{output_left.data(), output_right.data()};
-    graph.process({inputs, outputs.data(), 2U, 2U, 4U, 48000.0, true});
+    graph.process({inputs, outputs, 2U, 2U, 4U, 48000.0, true});
 
     graph.set_input_recorder(nullptr);
     graph.release();
